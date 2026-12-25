@@ -198,6 +198,7 @@ local order = requests[1]
 assert(order.kind == "attack" and order.villageId == "home" and order.targetVillageId == "salt")
 assert(order.route == "woods" and order.musterDivisor == 2 and order.withNobles == false)
 assert(order.expectedGuard == 12 and order.expectedOwner == "theirs" and order.expectedReport == "scout2")
+assert(order.expectedTravelSeconds == 30, "the reviewed woods ETA was missing")
 local army = order.expectedArmy
 assert(army.spear == 7 and army.archer == 2 and army.scout == 0 and army.ram == 0 and army.noble == 0)
 print("PASS  one confirmed launch carries the reviewed army and destination")

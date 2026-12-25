@@ -472,15 +472,7 @@ local function kingdomNameFor(kingdomId: string?): string
 	return "an unknown realm"
 end
 
--- Map distance in tiles between two villages, for "how far is that raid".
-local function tileDistance(a: any, b: any): number
-	if not a or not b then
-		return 0
-	end
-	local dx = (tonumber(a.x) or 0) - (tonumber(b.x) or 0)
-	local dy = (tonumber(a.y) or 0) - (tonumber(b.y) or 0)
-	return math.sqrt(dx * dx + dy * dy)
-end
+local tileDistance = MarchBriefing.tileDistance
 
 local function clockText(seconds: number): string
 	local whole = math.max(math.floor(seconds), 0)
@@ -1792,6 +1784,7 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 							kind = "attack", villageId = villageId, targetVillageId = targetId, plan = table.clone(attackPlan),
 							withNobles = conquering, musterDivisor = divisor, route = orders.route, expectedArmy = expected,
 							expectedOwner = targetOwner, expectedReport = report.id, expectedGuard = total - fighters,
+							expectedTravelSeconds = eta,
 						})
 						buildTablePanel()
 					end)

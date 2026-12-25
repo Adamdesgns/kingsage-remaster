@@ -18,6 +18,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local shared = ReplicatedStorage:WaitForChild("WorldShared")
 local Buildings = require(shared:WaitForChild("Buildings"))
+local MarchBriefing = require(shared:WaitForChild("MarchBriefing"))
 local BattleConfig = require(shared:WaitForChild("BattleConfig"))
 local OrderFeedback = require(shared:WaitForChild("OrderFeedback"))
 local PracticeSiegeConfig = require(shared:WaitForChild("PracticeSiegeConfig"))
@@ -71,6 +72,7 @@ type QueueRequest = {
 	expectedOwner: string?,
 	expectedReport: string?,
 	expectedGuard: number?,
+	expectedTravelSeconds: number?,
 	battleId: string?,
 	marchId: string?,
 	squad: string?,
@@ -394,6 +396,15 @@ local function buildCommand(request: QueueRequest, snapshot: any, kingdomId: str
 		if withNobles and nobles < 1 then
 			return nil, nil, "No noblemen here — they are trained at an Academy."
 		end
+		-- A local review precondition only. The service still computes
+		-- departure, arrival and detection from its own world clock.
+		if request.expectedTravelSeconds ~= nil then
+			local distance = MarchBriefing.tileDistance(from, target)
+			local forecast = MarchBriefing.estimate(snapshot.attackTravel, army, distance)
+			if not forecast or request.expectedTravelSeconds ~= forecast[route] then
+				return nil, nil, "Travel time changed. Review the march again."
+			end
+		end
 		local plan = sanitizePlan(request.plan)
 		return {
 			type = "march.launch",
@@ -602,14 +613,7 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 			return { ok = false, message = "That order made no sense." }
 		end
 		if not ownsVillage(snapshot, identity.kingdomId, request.villageId) then
-			local found = findVillage(snapshot, request.villageId)
-			warn(string.format(
-				"[World] ownership check failed: prompt villageId=%s, my kingdom=%s, that village belongs to=%s, villages in snapshot=%d",
-				tostring(request.villageId),
-				tostring(identity.kingdomId),
-				tostring(found and found.kingdomId or "NOT IN SNAPSHOT"),
-				#((snapshot and snapshot.world and snapshot.world.villages) or {})
-			))
+			warn("[World] ownership check failed")
 			return { ok = false, message = "That is not your village." }
 		end
 	end
@@ -752,14 +756,12 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 		end
 	end
 	result = result or { ok = false, message = COPY_KEPT_CHANGING }
-	-- A refused order used to be invisible in Studio: the player saw a toast
-	-- for three seconds and the Output said nothing, so a whole play session
-	-- could pass with NOTHING reaching the realm and no way to tell why.
+	-- Keep the diagnostic useful without echoing identities, targets or
+	-- private receipt text. The player still gets the full feedback.
 	if not result.ok then
-		warn(string.format("[World] %s %s for %s (village=%s target=%s): %s", failure, tostring(request.kind),
-			player.Name, tostring(request.villageId), tostring(request.targetVillageId), result.message))
+		warn(string.format("[World] %s %s", failure, command.type))
 	else
-		print(string.format("[World] accepted %s for %s (village=%s)", tostring(request.kind), player.Name, tostring(request.villageId)))
+		print(string.format("[World] accepted %s", command.type))
 	end
 	-- A missing practice response is safe to recompute on an immediate
 	-- manual retry. A live order may already have charged the player.
@@ -780,7 +782,7 @@ function CommandService.queue(player: Player, request: QueueRequest): QueueResul
 	if ok then
 		return result
 	end
-	warn("[World] queue error: " .. tostring(result))
+	warn("[World] queue error")
 	local practice = typeof(request) == "table" and request.kind == "practiceSiege"
 	return { ok = false, message = if practice then COPY_PRACTICE_RETRY else OrderFeedback.UNCERTAIN }
 end

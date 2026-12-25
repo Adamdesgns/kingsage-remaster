@@ -3,6 +3,16 @@
 -- snapshot. No client duration, sighting or return timestamp travels upstream.
 local MarchBriefing = {}
 
+-- Map distance in tiles between two villages, for "how far is that raid".
+function MarchBriefing.tileDistance(a: any, b: any): number
+	if not a or not b then
+		return 0
+	end
+	local dx = (tonumber(a.x) or 0) - (tonumber(b.x) or 0)
+	local dy = (tonumber(a.y) or 0) - (tonumber(b.y) or 0)
+	return math.sqrt(dx * dx + dy * dy)
+end
+
 function MarchBriefing.estimate(travel: any, army: { [string]: number }, tiles: number)
 	if not travel or not travel.speeds then return nil end
 	local slowest, pace = "", 0

@@ -46,6 +46,7 @@ local function harness(response: any, options: any?): any
 		Buildings = {},
 		BattleConfig = setmetatable({}, { __index = function() error("practice consulted production battle rules") end }),
 		PracticeSiegeConfig = Config,
+		MarchBriefing = require("../src/shared/MarchBriefing"),
 		OrderFeedback = require("../src/shared/OrderFeedback"),
 		ApiClient = api,
 		WorldSession = session,

@@ -6,8 +6,10 @@ local OrderFeedback = require("../src/shared/OrderFeedback")
 local army = { axe = 16 }
 local state = {
 	world = { version = 1, villages = {
-		{ id = "home", kingdomId = "ours", army = army }, { id = "salt", kingdomId = "theirs" },
+		{ id = "home", kingdomId = "ours", army = army, x = 0, y = 0 },
+		{ id = "salt", kingdomId = "theirs", x = 6, y = 8 },
 	} },
+	attackTravel = { baseSeconds = 10, perTile = 1, referenceSpeed = 18, woodsPercent = 150, speeds = { axe = 18 } },
 	scoutReports = { { targetVillageId = "salt" } },
 	battleSessions = { { id = "field", status = "open" } },
 }
@@ -15,7 +17,7 @@ local posts, logs, replies = {}, {}, {} :: { any }
 local refetches, guid = 0, 0
 local function log(line) table.insert(logs, line) end
 local modules: any = {
-	Buildings = Buildings, OrderFeedback = OrderFeedback,
+	Buildings = Buildings, OrderFeedback = OrderFeedback, MarchBriefing = require("../src/shared/MarchBriefing"),
 	BattleConfig = { SQUADS = { { id = "vanguard" } }, ORDER_CAP = 5, ORDER_SPACE = 5000 },
 	WorldSession = {
 		getStatus = function() return "online" end,
@@ -60,6 +62,9 @@ local function send(request, responses, outcome, message, pulls)
 	assert(#posts == #responses and refetches == pulls, "unexpected retry or state pull")
 	assert(result.ok == (outcome == "accepted") and result.message == message, result.message)
 	assert(#logs == 1 and logs[1]:find("[World] " .. outcome .. " ", 1, true), tostring(logs[1]))
+	for _, private in { player.Name, "home", "salt", message } do
+		assert(not logs[1]:find(private, 1, true), "the diagnostic included private order detail")
+	end
 	if request == attack then
 		assert(posts[1].command.type == "march.launch" and posts[1].command.payload.army.axe == 8)
 		assert(service.queue(player, request) == result and #posts == #responses, "repeat submitted another march")
@@ -94,7 +99,10 @@ print("PASS  confirmed acceptance, refusals, rate limit, version and field seque
 -- still change what the player believed they were leaving or attacking.
 local watched = table.clone(attack)
 watched.expectedOwner, watched.expectedReport, watched.expectedGuard = "theirs", "report", 8
-for _, change in { "owner", "scout", "guard", "unrelated" } do
+watched.expectedTravelSeconds = 30
+for _, change in { "owner", "scout", "guard", "speed", "distance", "missing", "unrelated" } do
+	state.attackTravel = { baseSeconds = 10, perTile = 1, referenceSpeed = 18, woodsPercent = 150, speeds = { axe = 18 } }
+	state.world.villages[2].x = 6
 	state.scoutReports[1].id = "report"
 	state.world.villages[2].kingdomId = "theirs"
 	army.axe = 16
@@ -103,15 +111,33 @@ for _, change in { "owner", "scout", "guard", "unrelated" } do
 	modules.WorldSession.refetch = function()
 		if change == "owner" then state.world.villages[2].kingdomId = "third"
 		elseif change == "scout" then state.scoutReports[1].id = "newer"
-		elseif change == "guard" then army.axe = 17 end
+		elseif change == "guard" then army.axe = 17
+		elseif change == "speed" then state.attackTravel.woodsPercent = 140
+		elseif change == "distance" then state.world.villages[2].x = 10
+		elseif change == "missing" then state.attackTravel = nil end
 		state.world.version += 1
 	end
 	replies = { reject("WORLD_VERSION_CONFLICT", "Refresh."), accept }
 	local current = service.queue({ Name = "Commander" }, watched)
 	if change == "unrelated" then
 		assert(current.ok and #posts == 2)
+		assert(posts[2].command.payload.expectedTravelSeconds == nil, "a local review became a submitted duration")
 	else
 		assert(not current.ok and current.message:find("Review") and #posts == 1, change)
 	end
 end
-print("PASS  version retry checks target, intelligence and guard even with the same eight fighters")
+print("PASS  version retry checks target, intelligence, guard and travel even with the same eight fighters")
+for _, seconds in { 29, 31, -1, "30" } do
+	table.clear(posts)
+	local changed = table.clone(watched)
+	changed.expectedTravelSeconds = seconds
+	local result = service.queue({ Name = "Commander" }, changed)
+	assert(not result.ok and result.message:find("Review") and #posts == 0, "bad ETA reached the transport")
+end
+print("PASS  a changed or malformed estimate needs a fresh review before the first post")
+
+table.clear(logs)
+local denied = service.queue({ Name = "Commander" }, { kind = "attack", villageId = "salt", targetVillageId = "home" })
+assert(not denied.ok and #logs == 1)
+assert(not logs[1]:find("salt") and not logs[1]:find("ours") and not logs[1]:find("theirs"))
+print("PASS  diagnostics record the result without naming the ruler, villages or private feedback")
