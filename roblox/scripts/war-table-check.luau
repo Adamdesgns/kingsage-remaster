@@ -311,3 +311,29 @@ press("Review")
 press("Send now")
 assert(messages[#messages] == environment.OrderFeedback.UNCERTAIN)
 print("PASS  lost remote response uses the unconfirmed-order warning")
+
+-- The same settled receipt must read correctly on opposite sides. A
+-- surrender does not replace the date or put loot in the home stores.
+snapshot.marches = {}
+snapshot.scoutReports = {}
+local result = {
+	winner = "attacker", attackerCasualties = { spear = 2 }, defenderCasualties = { axe = 4 },
+	yielded = { archer = 3 }, orderBonus = 0.06, loot = { wood = 11, stone = 2, iron = 0 },
+}
+local report = { id = "battle", status = "resolved", resolvedAt = "10", defenderVillageId = "salt",
+	attackerKingdomId = "ours", defenderKingdomId = "theirs", acceptedOrders = 3, outcome = result }
+snapshot.battleSessions = { report }
+refresh()
+assert(hasText("Victory") and hasText("3 soldiers surrendered") and hasText("1 min ago"))
+assert(hasText("3 orders") and hasText("+6%") and hasText("13 resources taken"))
+report.defenderKingdomId, report.attackerKingdomId = "ours", "theirs"
+refresh()
+assert(hasText("Defeat") and hasText("3 soldiers surrendered") and hasText("1 min ago"))
+assert(hasText("3 orders") and hasText("+6%") and hasText("13 resources lost"))
+report.status, result.loot, result.yielded = "retreated", {}, {}
+refresh()
+assert(hasText("They withdrew") and hasText("1 min ago") and not hasText("+6%"))
+report.defenderKingdomId = "other"
+refresh()
+assert(not button("Watch it play out") and not hasText("They withdrew"))
+print("PASS  reports retain the date, distinguish capture of loot from delivery, and show only participant battles")

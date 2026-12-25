@@ -1987,7 +1987,7 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 	sectionHeader(scroll, nextOrder(), "BATTLE REPORTS")
 	local battles: { any } = {}
 	for _, battle in ((snapshot and snapshot.battleSessions) or {}) do
-		if battle.outcome then
+		if battle.outcome and kingdomId and (battle.attackerKingdomId == kingdomId or battle.defenderKingdomId == kingdomId) then
 			table.insert(battles, battle)
 		end
 	end
@@ -2034,21 +2034,26 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 
 		local body = wrappedLabel(card, "Body", "")
 		body.LayoutOrder = 1
-		body.Text = string.format(
-			"%s — %s %s\nYour losses: %s\nTheir losses: %s\n%s%s",
-			battleVerdict(battle, kingdomId),
-			if iAttacked then "attack on" else "defence of",
-			villageLabel(tostring(battle.defenderVillageId)),
-			armySummary(mine, "none"),
-			armySummary(theirs, "none"),
-			if lootTotal > 0 then string.format("Plunder: %d resources\n", lootTotal) else "",
-			if yieldedCount > 0
-				then string.format("%d %s surrendered and now serve %s",
-					yieldedCount,
-					if yieldedCount == 1 then "soldier" else "soldiers",
-					if iAttacked then "you" else "them")
-				else ageText(battle.resolvedAt)
-		)
+		local lines = {
+			string.format("%s — %s %s", battleVerdict(battle, kingdomId),
+				if iAttacked then "attack on" else "defence of", villageLabel(tostring(battle.defenderVillageId))),
+			"Your losses: " .. armySummary(mine, "none"),
+			"Their losses: " .. armySummary(theirs, "none"),
+		}
+		if battle.status == "resolved" and typeof(outcome.orderBonus) == "number" and typeof(battle.acceptedOrders) == "number" then
+			local count = battle.acceptedOrders
+			table.insert(lines, string.format("%d %s · +%d%% attack", count,
+				if count == 1 then "order" else "orders", math.round(outcome.orderBonus * 100)))
+		end
+		if lootTotal > 0 then
+			table.insert(lines, string.format("%d resources %s", lootTotal, if iAttacked then "taken" else "lost"))
+		end
+		if yieldedCount > 0 then
+			table.insert(lines, string.format("%d %s surrendered and now serve %s",
+				yieldedCount, if yieldedCount == 1 then "soldier" else "soldiers", if iAttacked then "you" else "them"))
+		end
+		table.insert(lines, ageText(battle.resolvedAt))
+		body.Text = table.concat(lines, "\n")
 	end
 
 	-- --- the herald: the realm's notifications, finally shown to the player
