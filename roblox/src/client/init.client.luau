@@ -1725,7 +1725,13 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 			label = "Back", color = Color3.fromRGB(68, 64, 58), onClick = function() selectTarget(nil) end,
 		})
 		if report then
-			local intel = noteRow(scroll, nextOrder(), "Scouted " .. ageText(report.createdAt) .. "  ·  " ..
+			local seen = report.targetKingdomName
+			local identified = typeof(seen) == "string" and seen ~= ""
+			local caption = if identified then "Scout saw " .. seen else "Scouted"
+			if identified and kingdomFor(tostring(selected.kingdomId)) and owner ~= seen then
+				caption ..= "  ·  Map shows " .. owner
+			end
+			local intel = noteRow(scroll, nextOrder(), caption .. "  ·  " .. ageText(report.createdAt) .. "\n" ..
 				armySummary(report.observedArmy, "empty garrison"), 32)
 			intel.AutomaticSize = Enum.AutomaticSize.Y
 			local divisor = Buildings.MUSTER_DIVISORS[orders.size]
@@ -1983,10 +1989,17 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 
 		local body = wrappedLabel(card, "Body", "")
 		local observed = report.observedBuildings or {}
+		local seen = report.targetKingdomName
+		local caption = if typeof(seen) == "string" and seen ~= "" then "Scout saw " .. seen else "Ruler unknown"
+		local current = report.targetVillageId and villageById(report.targetVillageId)
+		local realm = current and kingdomFor(current.kingdomId)
+		if realm and realm.name and realm.name ~= "" and realm.name ~= seen then
+			caption ..= "\nCurrent map: " .. realm.name
+		end
 		body.Text = string.format(
-			"%s  (%s)\n%s\nWood %d · Stone %d · Iron %d\nRampart Lv %d · Headquarters Lv %d\n%s\nseen %s",
+			"%s\n%s\n%s\nWood %d · Stone %d · Iron %d\nRampart Lv %d · Headquarters Lv %d\n%s\nseen %s",
 			tostring(report.targetVillageName),
-			tostring(report.targetKingdomName),
+			caption,
 			armySummary(report.observedArmy),
 			math.floor(tonumber(report.observedResources and report.observedResources.wood) or 0),
 			math.floor(tonumber(report.observedResources and report.observedResources.stone) or 0),

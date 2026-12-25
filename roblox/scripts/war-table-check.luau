@@ -132,11 +132,18 @@ captured()
 assert(#requests == 0 and button("Review"), "Reused approval for a new owner")
 press("Review")
 assert(hasText("different ruler"))
+assert(hasText("Scout saw Hill") and hasText("Map shows Fen"), "the old observation lost its ruler")
+assert(hasText("Scout saw Hill") and hasText("Current map: Fen"), "the historical card lacks the current map name")
 snapshot.scoutReports[1].id = "scout2"
 refresh()
 assert(button("Review"), "Reused approval for new intelligence")
+snapshot.world.villages[3].kingdomId = "unknown"
+refresh()
+assert(hasText("Scout saw Hill") and not hasText("Current map:") and not hasText("Map shows"))
 snapshot.world.villages[3].kingdomId = "theirs"
 refresh()
+assert(not hasText("Map shows Fen") and not hasText("Current map: Fen"))
+assert(hasText("Scout saw Hill"))
 press("Review")
 home.army.ram = 0
 refresh()
