@@ -1,3 +1,19 @@
+# Kingsmarch | The Winter Road
+
+**December 25, 2026** · `feat/merlin-siege-codex` · Built on `11a6c44`
+
+Walk to Merlin and choose **The Winter Road**. Take the first letter through Ring Fort. Cast **Rain Sight** and guide the next rider by tapping a landmark or the time below it. The first ride stays at 2:11. The same stones flood on the second journey. The oak gets the letter to Pendragon Beacon with thirteen seconds left. Read the two letters together.
+
+The nine-region atlas supplies the routes. The memory carries fixed, tested travel times with no added network request, live weather, city action or real cargo. Only the center crossing is delayed. The offline rehearsal holds a rider on the near bank for three minutes starting 25.070 seconds into the trip. All 311,001 millisecond samples were compared with a dry journey plus that wait. The map is a schematic. No real geography or enemy data is shown.
+
+Also available in the same book are **Ring Fort** and **The Last Light**. Choosing a road in Saltmarsh still starts **The Thirteenth Chair**. Find Captain Elin at the gate for defense practice. Use **War → Practice siege** to draw freely. On foot, tap **Orders** or **Reports** for the Herald.
+
+Run `npm run verify:kingsmarch` with Node, Lune and Rojo. The last complete pass covered 156 core tests, 178 server tests including 78 Roblox checks, 71 Luau files, 35 connection checks and all three place builds. Both map and story callbacks ran at simulated sizes with no real players. Finish the [field test](docs/verification/2026-12-25-ring-fort.md) in Studio and on a phone before accepting the planner. G-01 still needs the recording and five unfamiliar players. Main and published worlds remain untouched.
+
+Next, look for remaining issues with the practice controls at narrow widths, watch interruptions and direct visual feedback. For the next offline frontier exercise, test a public repair with private contribution receipts. Keep live player transfer, rewards, ownership decisions, mobile sign-off and starter settings separate. The dated entries below are earlier checkpoints.
+
+---
+
 # Kingsmarch | Cast from the beacon towers
 
 **December 25, 2026** · `feat/merlin-siege-codex` · Built on `abf2b08`

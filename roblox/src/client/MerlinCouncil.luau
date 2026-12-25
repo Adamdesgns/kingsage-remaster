@@ -7,6 +7,13 @@ local Story = require(script.Parent:WaitForChild("MerlinStory"))
 
 local Beacon = require(script.Parent:WaitForChild("BeaconMemory"))
 local BeaconScene = require(script.Parent:WaitForChild("BeaconScene"))
+-- A missing optional page must not hold up spawning or other chapters.
+local function optional(name: string): any
+	local module = script.Parent:FindFirstChild(name)
+	if not module then return nil end
+	local ok, value = pcall(require, module)
+	return if ok and typeof(value) == "table" then value else nil
+end
 local Council = {}
 local ink = Color3.fromRGB(22, 28, 43)
 local cream = Color3.fromRGB(252, 240, 211)
@@ -120,6 +127,8 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 	local story = scene :: Story.State
 	local chapter = if carving then nil else Beacon.begin(lantern, Story.time)
 	local reading = false
+	local winter: any = nil
+	local Winter, WinterMap = optional("WinterMemory"), optional("WinterMap")
 	local frame = box(gui, "MerlinCouncil", ink, 5)
 	frame.Active = true
 	frame.AnchorPoint = Vector2.new(0, 0)
@@ -135,7 +144,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		local a, b = GuiService:GetGuiInset()
 		local size = camera.ViewportSize - a - b
 		local width = math.clamp(math.floor(size.X) - 20, 1, 464)
-		local height = math.clamp(math.floor(size.Y) - 20, 1, if carving then 298 elseif reading then 524 else 428)
+		local height = math.clamp(math.floor(size.Y) - 20, 1, if carving then 298 elseif reading or winter then 524 else 428)
 		frame.Size = UDim2.fromOffset(width, height)
 		frame.Position = UDim2.fromOffset(a.X + math.floor((size.X - width) / 2), a.Y + size.Y - height - 10)
 	end
@@ -158,7 +167,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		revision += 1
 		local current = revision
 		resize()
-		local page: any = if reading and chapter then chapter.page() else story.page()
+		local page: any = if winter then winter.page() elseif reading and chapter then chapter.page() else story.page()
 		local old = frame:FindFirstChild("Leaf")
 		if old then old:Destroy() end
 		local leaf = box(frame, "Leaf", ink, 6)
@@ -170,9 +179,12 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		end)
 		close.Size = UDim2.fromOffset(66, 44)
 		close.Position = UDim2.new(1, -66, 0, 0)
-		local speaker = label(leaf, "Speaker", if reading then "MERLIN    /    BEACON" elseif carving then "SALTMARSH" else "MERLIN    /    SALTMARSH", 12, gold)
+		local speaker = label(leaf, "Speaker", if winter then "MERLIN    /    WINTER" elseif reading then "MERLIN    /    BEACON" elseif carving then "SALTMARSH" else "MERLIN    /    SALTMARSH", 12, gold)
 		speaker.Size = UDim2.new(1, -70, 0, 24)
-		if reading then
+		if winter then
+			local note = label(leaf, "FirstRide", page.note, 13, sage)
+			note.Position, note.Size = UDim2.fromOffset(0, 24), UDim2.new(1, -70, 0, 21)
+		elseif reading then
 			local moment = label(leaf, "Bell", "Bell held   ·   " .. tostring(page.moment - 1) .. "s earlier", 13, sage)
 			moment.Position, moment.Size = UDim2.fromOffset(0, 24), UDim2.new(1, -70, 0, 21)
 		elseif not carving then
@@ -218,7 +230,27 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			bar(chart, "Road", page.road, page.limit, page.scale, 0)
 			bar(chart, "Woods", page.woods, page.limit, page.scale, 28)
 		end
-		if reading then
+		local function winterChoice(id: string)
+			if current ~= revision or not winter then return end
+			if id == "book" then
+				winter = nil
+				draw()
+			elseif winter.choose(id) then
+				draw()
+			end
+		end
+		if winter then
+			local map = box(body, "WinterRoadMap", ink, 6)
+			map.LayoutOrder = 0
+			map.Size = UDim2.new(1, -8, 0, 160)
+			local ok = pcall(WinterMap.mount, map, page.raining, page.picked, winterChoice)
+			if not ok then map:Destroy() end
+			if not page.picked then
+				local back = button(body, "ReturnToBook", "Back to book", false, function() winterChoice("book") end)
+				back.LayoutOrder = 4
+				back.Size = UDim2.new(1, -8, 0, 44)
+			end
+		elseif reading then
 			local hill = box(body, "Pendragon", ink, 6)
 			hill.LayoutOrder = 0
 			hill.Size = UDim2.new(1, -8, 0, 136)
@@ -250,10 +282,9 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			bar(chart, "Oak", clock.oak.returnMs, clock.remainingMs, page.span, 0)
 			bar(chart, "Ash", clock.ash.returnMs, clock.remainingMs, page.span, 28)
 		elseif not carving and (train or chapter) then
-			-- Put the optional spells within reach before the chart. Neither
-			-- chapter depends on the road choice or consumes a permanent turn.
+			-- The private chapters leave the player's Saltmarsh choice alone.
 			local chapters = box(body, "PlayAsMerlin", ink, 6)
-			chapters.LayoutOrder = 0
+			chapters.LayoutOrder = -1
 			chapters.Size = UDim2.new(1, -8, 0, 52)
 			local split = train ~= nil and chapter ~= nil
 			local size = if split then UDim2.new(0.5, -3, 1, 0) else UDim2.fromScale(1, 1)
@@ -265,6 +296,14 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 				end)
 				lesson.Size = size
 			end
+			if Winter and WinterMap and Winter.begin and WinterMap.mount then
+				local road = button(body, "WinterRoad", "Play as Merlin   /   The Winter Road", false, function()
+					if current ~= revision then return end
+					winter = Winter.begin()
+					draw()
+				end)
+				road.LayoutOrder, road.Size = 0, UDim2.new(1, -8, 0, 44)
+			end
 			if chapter then
 				local light = button(chapters, "LastLight", "Play as Merlin\nThe Last Light", false, function()
 					if current ~= revision then return end
@@ -275,15 +314,21 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 				if split then light.Position = UDim2.new(0.5, 3, 0, 0) end
 			end
 		end
-		local foot = label(leaf, "Foot", if carving then "A carving on the old road" elseif reading and not page.lit then "Practice only. Tap a tower to cast." else "Practice only. No troops spent.", 13, muted)
+		local hint = if carving then "A carving on the old road"
+			elseif winter then "Practice   ·   Minutes and seconds"
+			elseif reading and not page.lit then "Practice only. Tap a tower to cast."
+			else "Practice only. No troops spent."
+		local foot = label(leaf, "Foot", hint, 13, muted)
 		foot.Size = UDim2.new(1, 0, 0, 24)
 		foot.Position = UDim2.new(0, 0, 1, -78)
 		local first: TextButton? = nil
 		local n = #page.actions
 		for i, action in page.actions do
-			local item = button(leaf, action.id, action.text, i == 1 and action.id ~= "road", function()
+			local item = button(leaf, action.id, action.text, i == 1 and action.id ~= "road" and not (winter and not page.picked), function()
 				if current ~= revision then return end
-				if reading and chapter then
+				if winter then
+					winterChoice(action.id)
+				elseif reading and chapter then
 					if action.id == "book" then
 						reading = false
 						chapter = Beacon.begin(lantern, Story.time)

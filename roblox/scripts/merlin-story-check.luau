@@ -36,6 +36,12 @@ for i, moment in beacon.moments do
 	assert(moment.remainingMs == (25 - at) * 1000 and moment.latestMs == (30 - at) * 1000)
 end
 print("PASS  beacon and real watch relief agree before, on and after the boundary")
+local Winter = require("../src/client/WinterMemory")
+local forecast = process.exec("node", { "--experimental-strip-types", "--input-type=module", "-e",
+	"import { WINTER_MEMORY } from './packages/game-core/src/frontier-winter.ts'; console.log(JSON.stringify(WINTER_MEMORY))" })
+assert(forecast.ok, forecast.stderr)
+assert(serde.encode("json", Winter.ink) == serde.encode("json", serde.decode("json", forecast.stdout)),
+	"The printed roads have drifted from the generated atlas")
 local BeaconMemory = require("../src/client/BeaconMemory")
 local Story = require("../src/client/MerlinStory")
 for _, broken in { {}, { version = 99 }, false, "stale" } do
@@ -120,10 +126,20 @@ local battleCall = { Visible = false, GetPropertyChangedSignal = function() retu
 local latest: any = { status = "online", snapshot = { merlinMemory = memory } }
 local info = {}
 local trials, drills = 0, 0
+local mapFault = false
+local actualMap = luau.load(fs.readFile("roblox/src/client/WinterMap.luau"), { environment = {
+	Instance = { new = create }, Color3 = rb.Color3, ColorSequence = rb.ColorSequence,
+	Vector2 = rb.Vector2, Enum = rb.Enum, UDim = rb.UDim, UDim2 = rb.UDim2,
+} })()
 local env: any = {
 	game = { GetService = function(_, key) return assert(services[key], key) end },
-	workspace = world, script = { Parent = { WaitForChild = function(_, key) return key end } },
+	workspace = world, script = { Parent = { WaitForChild = function(_, key) return key end, FindFirstChild = function(_, key) return key end } },
 	require = function(key)
+		if key == "WinterMemory" then return Winter end
+		if key == "WinterMap" then
+			if mapFault then error("Missing optional map") end
+			return actualMap
+		end
 		if key == "BeaconMemory" then return BeaconMemory end
 		if key == "BeaconScene" then return { mount = function(parent, lit)
 			parent.lit = lit
@@ -243,12 +259,62 @@ speak()
 assert(not find("LastLight"), "malformed beacon must never replace Arthur's story")
 press("CloseStory")
 latest.snapshot.merlinBeacon = beacon
+mapFault = true
+speak()
+assert(not find("WinterRoad") and find("LastLight") and find("MagicLesson"))
+press("CloseStory")
+mapFault = false
 speak()
 local spells = node("PlayAsMerlin")
 assert(spells.LayoutOrder < node("Heading").LayoutOrder and spells.Size.Y.Offset >= 44)
 assert(node("LastLight").Position.X.Scale == 0.5 and node("MagicLesson").Size.X.Scale == 0.5)
 press("woods")
 local previous = node("Line").Text
+local function roadButton(id) return assert(node("Leaf"):FindFirstChild(id)) end
+local function mapButton(id) return assert(node("WinterMap"):FindFirstChild(id)) end
+press("WinterRoad")
+assert(not find("MagicLesson") and not find("LastLight"))
+press("ReturnToBook")
+assert(node("Line").Text == previous)
+press("WinterRoad")
+assert(roadButton("west").Text:find("4:27") and roadButton("center").Text:find("2:11") and roadButton("east").Text:find("4:54"))
+local dry = mapButton("west")
+dry.Activated:fire()
+assert(node("Line").Text:find("2:16 quicker") and not find("rain"))
+press("retryRoad")
+roadButton("center").Activated:fire()
+assert(mapButton("center"):FindFirstChild("Selected"))
+press("rain")
+dry.Activated:fire()
+assert(node("FloodedStones") and mapButton("center"):IsA("TextButton"))
+assert(roadButton("center").Text:find("5:11") and node("FirstRide").Text:find("2:11"))
+local oldCenter = roadButton("center")
+mapButton("center").Activated:fire()
+assert(node("Prompt").Text:find("31s late"))
+press("retryRoad")
+oldCenter.Activated:fire()
+roadButton("east").Activated:fire()
+assert(node("Prompt").Text:find("14s late"))
+press("retryRoad")
+mapButton("west").Activated:fire()
+assert(node("Line").Text:find("Let Rhys through") and node("Prompt").Text:find("13 seconds"))
+press("restartRoad")
+assert(not find("FloodedStones") and roadButton("center").Text:find("2:11"))
+mapButton("east").Activated:fire()
+press("book")
+assert(node("Line").Text == previous)
+press("WinterRoad")
+local closedChoice = mapButton("center")
+latest.snapshot.watchReports = {{status = "approaching"}}
+refresh()
+closedChoice.Activated:fire()
+closed()
+latest.snapshot.watchReports = nil
+refresh()
+print("PASS  Winter Road uses the actual forecast, preserves both riders and drops stale map taps after warning")
+speak()
+press("woods")
+assert(node("Line").Text == previous)
 press("LastLight")
 assert(node("Line").Text:find("Oak calls 7") and node("Prompt").Text:find("13s to 18s"))
 local staleAsh, oldTarget = node("ash"), node("Cast_ash")
