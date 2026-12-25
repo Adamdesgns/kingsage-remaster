@@ -16,7 +16,9 @@ local scriptText = table.concat({
 	section("local function myKingdomId(", "local gui = Instance.new"),
 	section("local function makeLabel(", "\nend") .. "\nend",
 	section("local attackPlan:", "local function openTableView("),
-	"return buildTablePanel",
+	section("local watchRecallId:", "-- One listener also handles"),
+	section("battleCall.Activated:Connect(function()", "-- QA/demo hook, twin"),
+	"return buildTablePanel, refreshBattleCall, function(view) inTableView = view end",
 }, "\n")
 
 local home: any = { id = "home", name = "Keep", x = 4, y = 4, kingdomId = "ours", isCapital = true,
@@ -79,13 +81,16 @@ local function hasText(text: string): boolean
 end
 local timers: { () -> () } = {}
 local function noop() end
+local banner: any = { Activated = {} }
+function banner.Activated:Connect(callback) banner.click = callback end
 local environment = {
+	battleCall = banner,
 	Buildings = require("../src/shared/Buildings"), MarchBriefing = require("../src/shared/MarchBriefing"),
 	-- The fixture uses decimal seconds for world timestamps.
 	TimeUtil = { isoToEpoch = tonumber }, nowServerSeconds = function() return now end,
 	MarchMap = { draw = noop }, practiceSiege = { hide = noop },
 	MerlinStory = require("../src/client/MerlinStory"), OrderFeedback = require("../src/shared/OrderFeedback"),
-	latest = { snapshot = snapshot }, panelRows = {}, resourceBar = { Visible = false },
+	latest = { snapshot = snapshot, status = "online" }, panelRows = {}, resourceBar = { Visible = false },
 	camera = { ViewportSize = rb.Vector2.new(390, 844) },
 	GuiService = { GetGuiInset = function() return rb.Vector2.zero, rb.Vector2.zero end },
 	Instance = { new = newInstance }, Color3 = rb.Color3, Vector2 = rb.Vector2, Enum = rb.Enum,
@@ -101,7 +106,7 @@ local environment = {
 		return { ok = true, message = "Accepted" }
 	end },
 }
-local refresh = luau.load(scriptText, { environment = environment, debugName = "WarTable" })()
+local refresh, paintWatch, setTable = luau.load(scriptText, { environment = environment, debugName = "WarTable" })()
 refresh()
 press("Inspect")
 assert(not button("Review") and not button("Send now"), "Unscouted target offered an attack")
@@ -223,6 +228,82 @@ press("9 bound for Saltmarsh")
 press("Turn back?")
 assert(#requests == 2 and requests[2].kind == "marchCancel" and requests[2].marchId == "column")
 print("PASS  watch recall checks its deadline again before sending an order")
+
+-- An input queued on a destroyed button must never stand in for an explicit
+-- second tap on the confirmation visible to the player.
+local beforeRecall = #requests
+local firstTap = assert(button("9 bound for Saltmarsh")).click
+firstTap()
+firstTap()
+assert(#requests == beforeRecall and button("Turn back?"), "a double tap on the old button recalled the army")
+local staleConfirm = assert(button("Turn back?")).click
+snapshot.watchReports[1].earliestArrival = "135"
+refresh()
+staleConfirm()
+assert(#requests == beforeRecall, "a changed warning reused a stale confirmation")
+press("9 bound for Saltmarsh")
+assert(#requests == beforeRecall and button("Turn back?"))
+snapshot.marches[1].status = "returning"
+press("Turn back?")
+assert(#requests == beforeRecall, "a returning force was recalled again")
+snapshot.marches[1].status = "outbound"
+refresh()
+press("9 bound for Saltmarsh")
+assert(#requests == beforeRecall, "the vanished warning left a recall armed")
+local confirm = assert(button("Turn back?")).click
+confirm()
+confirm()
+assert(#requests == beforeRecall + 1 and not button("Turn back?"))
+print("PASS  only a fresh confirmation for the current warning recalls a still outbound column")
+
+setTable(false)
+paintWatch()
+assert(banner.Visible and banner.Text:find("Recall 9"))
+banner.click()
+assert(banner.Text:find("Confirm") and #requests == beforeRecall + 1)
+snapshot.watchReports[1].direction = "S"
+banner.click()
+assert(#requests == beforeRecall + 1, "a new sighting reused old consent")
+paintWatch()
+banner.click()
+assert(banner.Text:find("Confirm"))
+environment.latest.status = "offline"
+paintWatch()
+assert(not banner.Visible)
+environment.latest.status = "online"
+paintWatch()
+assert(not banner.Text:find("Confirm"))
+banner.click()
+snapshot.marches[2] = { id = "later", status = "awaiting_battle", targetVillageId = "salt" }
+banner.click()
+assert(#requests == beforeRecall + 1 and banner.Text:find("waits"), "recall opened a real battle")
+snapshot.marches[2] = nil
+paintWatch()
+banner.click()
+if banner.Text:find("Confirm") then banner.click() end
+assert(#requests == beforeRecall + 2 and requests[#requests].kind == "marchCancel")
+setTable(true)
+refresh()
+print("PASS  the watch banner rechecks the sighting, connection and battle before recalling")
+
+local manualCount = #requests
+press("9 bound for Saltmarsh")
+assert(button("Turn back?") and button("Recall"), "a warning must not arm the ordinary march list")
+local manual = assert(button("Recall")).click
+manual()
+manual()
+assert(#requests == manualCount and button("RECALL - sure?"))
+snapshot.marches[1].arrivesAt = tostring(now)
+press("RECALL - sure?")
+assert(#requests == manualCount, "the original march already arrived")
+snapshot.marches[1].arrivesAt = "180"
+snapshot.watchReports = {}
+refresh()
+press("Recall")
+assert(#requests == manualCount)
+press("RECALL - sure?")
+assert(#requests == manualCount + 1 and requests[#requests].marchId == "column")
+print("PASS  the march list requires its own confirmation and never recalls at contact")
 
 -- A lost reply may mean the command already ran. Never invite a blind retry.
 environment.queueCommand.InvokeServer = function() error("lost reply") end

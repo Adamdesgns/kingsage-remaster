@@ -114,7 +114,8 @@ local function bannerClient(now: () -> number)
 	local availability = assert(string.match(client, "local function refreshLocalPromptAvailability%(%).-\nend"))
 	local refresh = assert(string.match(client, "local function refreshBattleCall%(%).-\nend"))
 	local sync = assert(string.match(client, "stateSync%.OnClientEvent:Connect%(function.-\nend%)"))
-	luau.load(table.concat({ availability, refresh, "local refreshHud = refreshBattleCall", sync }, "\n"),
+	local arming = assert(string.match(client, "local armedRecallId:.-local function recallArmed.-\nend"))
+	luau.load(table.concat({ availability, arming, refresh, "local refreshHud = refreshBattleCall", sync }, "\n"),
 		{ environment = environment })()
 	return listener, battleCall, banner, prompts
 end

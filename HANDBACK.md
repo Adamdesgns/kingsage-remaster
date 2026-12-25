@@ -1,6 +1,6 @@
 # Kingsmarch | Merlin’s Echo at Ring Fort
 
-**December 25, 2026** · `feat/merlin-siege-codex` · Built on `3dc6123`
+**December 25, 2026** · `feat/merlin-siege-codex` · Built on `0e986d8`
 
 Choose **Play as Merlin → Ring Fort** and cast **Second Sight**. Cast **Echo** on **Gate**, **East**, then **Riders**. The gate opens on step 4. The east tower falls on step 6. The Riders still hit the stone on step 9. Choose **End**, then select GATE as the landing and cast **Waylight**. Echo now shows the same gate and tower events, but this time the Riders enter on step 9. **Turn back time** restores the first vision. Echo reads the accepted report without sending a second order. The button tests use the actual resolver at 320 and 390 pixels.
 
@@ -9,6 +9,8 @@ Choose **Play as Merlin → Ring Fort** and cast **Second Sight**. Cast **Echo**
 Walk to Merlin and open **The Empty Saddle**. Try **Keep pair → Rewind → Send pair → Far Sight → Compare**. The horses leave Rowan’s mill after 10 seconds and reach Elin’s fort at 50 seconds. The bell rings at 60. [Compare the two stables](docs/verification/empty-saddle.svg). The drawing stays at the bell while Merlin asks when Rowan can send two more messengers. From the first request, his level-one stable needs 2h 30m for one horse and 5h for a pair, even from empty.
 
 Only the offline rehearsal handles a sale. One writer reserves two fictional horses and six test tokens, settles on arrival and releases both reservations if the buyer’s stable is full or the delivery misses the bell. That refund is immediate. No return trip is modeled. The private story sends no order, grants no reward and changes no city. Prices, timing and the reserve policy are examples for discussion.
+
+**Watch and recall.** A queued second activation of an old War button could recall a column on the first offer. The current confirmation must belong to the visible row and match the same march and warning. The march list has a separate confirmation. A changed window, a lost connection, a returning column or a new battle at the banner blocks the old tap. The client checks the latest snapshot at the tap. Run `lune run roblox/scripts/war-table-check.luau` for the simulated callbacks.
 
 **First war, offline proposal only.** Run `node --experimental-strip-types --test packages/game-core/test/first-war-rehearsal.test.ts`. Two fictional founders in one region see the same map, their own departing force and guard, and a warning that both shields end only at joint acceptance. A single trusted writer rechecks both cities on confirmation. A withdrawal, changed guard or deadline prevents departure. The proposal expires even if a stale reply arrives exactly at the deadline. When both confirm, each receives a private receipt with the same departure and their own travel and sighting times. Lost replies recover those receipts.
 
@@ -46,7 +48,7 @@ At the bottom of the practice board the full 44-pixel flag target now stays on t
 
 Offline only, two distinct fictional contributors can rebuild the crossing. In rain, the next trip takes 131 seconds instead of 311. A trip already accepted keeps its time. The plaque shows the year and only the names still opted in. Stock and receipts stay private. This single-writer simulation has no account or economy connection.
 
-Walking away from an open book or lesson now closes it even when the player was already moving. The existing quarter-second check uses the prompt’s own radius and current ownership. The War Table has no dependency on Merlin’s distance. Next, check the toughest small-screen layouts in Studio and run the no-coaching field test. Check the two-tap recall when the watch banner changes between presses or a stale War button fires twice. Keep live transfer, rewards, ownership decisions, mobile sign-off and starter settings separate. Dated entries below are earlier checkpoints.
+Walking away from an open book or lesson now closes it even when the player was already moving. The existing quarter-second check uses the prompt’s own radius and current ownership. The War Table has no dependency on Merlin’s distance. Next, check the toughest small-screen layouts in Studio and run the no-coaching field test. For offline work, test the thirteenth chair against a completed repair, a revoked officer and a blocked guest. Keep live transfer, rewards, ownership decisions, mobile sign-off and starter settings separate. Dated entries below are earlier checkpoints.
 
 ---
 

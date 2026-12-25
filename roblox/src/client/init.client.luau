@@ -1465,10 +1465,6 @@ local function buildMapTab(scroll: ScrollingFrame, village: any, villageId: stri
 	end
 end
 
--- Two-tap recall arming, file scope so it survives the heartbeat rebuild.
-local armedRecallId: string? = nil
-local armedRecallAt = 0
-
 -- Both the War tab and the warning banner show sightings from the same
 -- private snapshot. A warning suggests help but never issues an order.
 local function watchText(report: any, now: number): string
@@ -1476,13 +1472,29 @@ local function watchText(report: any, now: number): string
 		report.direction, MarchBriefing.window(report, now, TimeUtil.isoToEpoch))
 end
 
-local function recall(id: string)
-	if armedRecallId == id and os.clock() - armedRecallAt < 6 then
-		armedRecallId = nil
+-- A warning and the ordinary march list are separate decisions. Bind the
+-- second tap to the visible offer, even when a heartbeat replaces the row.
+local armedRecallId: string? = nil
+local armedRecallAt = 0
+local armedRecallContext: string? = nil
+
+local function recallContext(report: any): string
+	if not report then return "march" end
+	return table.concat({ "watch", report.targetVillageId, report.direction or "", report.earliestArrival or "", report.latestArrival or "" }, "|")
+end
+
+local function recallArmed(id: string, context: string): boolean
+	return armedRecallId == id and armedRecallContext == context and os.clock() - armedRecallAt < 6
+end
+
+local function recall(id: string, context: string, confirming: boolean)
+	if latest.status ~= "online" or latest.outdated then return end
+	if confirming then
+		if not recallArmed(id, context) then return end
+		armedRecallId, armedRecallContext = nil, nil
 		invokeQueue({ kind = "marchCancel", marchId = id })
 	else
-		armedRecallId = id
-		armedRecallAt = os.clock()
+		armedRecallId, armedRecallContext, armedRecallAt = id, context, os.clock()
 	end
 	if inTableView then buildTablePanel() end
 end
@@ -1578,17 +1590,23 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 			table.insert(panelRows, { label = label, baseText = "", refresh = paint })
 			local force = MarchBriefing.relief(snapshot, report, nowServerSeconds(), TimeUtil.isoToEpoch)
 			if force then
-				local armed = armedRecallId == force.id and os.clock() - armedRecallAt < 6
+				local context = recallContext(report)
+				local armed = recallArmed(force.id, context)
 				local row = actionRow(scroll, nextOrder(), string.format("%d bound for %s", force.count,
 					villageLabel(force.destination)), if armed then "Turn back?" else "Recall",
 					Color3.fromRGB(125, 67, 40), function()
-						local stillReady = MarchBriefing.relief(latest.snapshot, report, nowServerSeconds(), TimeUtil.isoToEpoch)
-						if stillReady and stillReady.id == force.id then
-							recall(force.id)
-						else
-							toast("The timing changed. Check your marches.", false)
-							buildTablePanel()
+						if scroll.Parent ~= tablePanel or not inTableView or activeTab ~= "war" then return end
+						for _, current in latest.snapshot.watchReports or {} do
+							if recallContext(current) ~= context then continue end
+							local stillReady = MarchBriefing.relief(latest.snapshot, current, nowServerSeconds(), TimeUtil.isoToEpoch)
+							if stillReady and stillReady.id == force.id then
+								recall(force.id, context, armed)
+								return
+							end
 						end
+						armedRecallId, armedRecallContext = nil, nil
+						toast("The timing changed. Check your marches.", false)
+						buildTablePanel()
 					end)
 				row.Size = UDim2.new(1, -8, 0, 48)
 				local name = row:FindFirstChild("Name") :: TextLabel
@@ -1845,12 +1863,23 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 				-- Recall is two taps (arm, confirm) - the cost of a stray tap
 				-- is a doubled road, which is real on a 900-second Count march.
 				local marchId = tostring(march.id)
-				local armed = armedRecallId == marchId and (os.clock() - armedRecallAt) < 6
+				local context = recallContext(nil)
+				local armed = recallArmed(marchId, context)
 				actionRow(scroll, nextOrder(),
 					if armed then "Turn back now?" else "",
 					if armed then "RECALL - sure?" else "Recall",
 					if armed then Color3.fromRGB(120, 60, 40) else Color3.fromRGB(70, 55, 45), function()
-						recall(marchId)
+						if scroll.Parent ~= tablePanel or not inTableView or activeTab ~= "war" then return end
+						for _, current in latest.snapshot.marches or {} do
+							local arrival = TimeUtil.isoToEpoch(current.arrivesAt)
+							if tostring(current.id) == marchId and current.status == "outbound"
+								and current.kingdomId == myKingdomId() and arrival and arrival > nowServerSeconds() then
+								recall(marchId, context, armed)
+								return
+							end
+						end
+						armedRecallId, armedRecallContext = nil, nil
+						buildTablePanel()
 					end)
 			end
 		elseif status == "awaiting_battle" then
@@ -2514,10 +2543,13 @@ battleCall:GetPropertyChangedSignal("Visible"):Connect(function()
 end)
 player.CharacterRemoving:Connect(herald.close)
 local watchRecallId: string? = nil
+local watchRecallContext: string? = nil
+local watchRecallConfirming = false
 
 local function refreshBattleCall()
-	watchRecallId = nil
-	if inBattleView or latest.status ~= "online" then
+	watchRecallId, watchRecallContext, watchRecallConfirming = nil, nil, false
+	if inBattleView or latest.status ~= "online" or latest.outdated then
+		armedRecallId, armedRecallContext = nil, nil
 		battleCall.Visible = false
 		return
 	end
@@ -2540,8 +2572,10 @@ local function refreshBattleCall()
 		local force = MarchBriefing.relief(latest.snapshot, report, now, TimeUtil.isoToEpoch)
 		local text = "Watch! " .. watchText(report, now)
 		if force then
-			watchRecallId = force.id
-			if armedRecallId == force.id and os.clock() - armedRecallAt < 6 then
+			local context = recallContext(report)
+			watchRecallId, watchRecallContext = force.id, context
+			watchRecallConfirming = recallArmed(force.id, context)
+			if watchRecallConfirming then
 				text = string.format("Recall %d from %s? ~%ds home · Confirm",
 					force.count, villageLabel(force.destination), force.seconds)
 			else
@@ -2614,7 +2648,13 @@ game:GetService("ProximityPromptService").PromptTriggered:Connect(function(promp
 end)
 
 battleCall.Activated:Connect(function()
+	if not battleCall.Visible or latest.status ~= "online" or latest.outdated then return end
 	local battle = openBattle()
+	if watchRecallId and (battle or waitingMarch()) then
+		armedRecallId, armedRecallContext = nil, nil
+		refreshBattleCall()
+		return
+	end
 	if battle then
 		enterBattle(battle)
 		return
@@ -2629,8 +2669,9 @@ battleCall.Activated:Connect(function()
 	local report = latest.snapshot and latest.snapshot.watchReports and latest.snapshot.watchReports[1]
 	if not report or inTableView then return end
 	local force = MarchBriefing.relief(latest.snapshot, report, nowServerSeconds(), TimeUtil.isoToEpoch)
-	if force and force.id == watchRecallId and latest.status == "online" then
-		recall(force.id)
+	local context = recallContext(report)
+	if force and force.id == watchRecallId and context == watchRecallContext and latest.status == "online" then
+		recall(force.id, context, watchRecallConfirming)
 		refreshBattleCall()
 	else
 		toast("Your garrison will defend. Check the War tab for marches.", true)
