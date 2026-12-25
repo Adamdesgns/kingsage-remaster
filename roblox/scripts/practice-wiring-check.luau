@@ -152,6 +152,10 @@ local function context(width: number): any
 		self.trial = true
 		return true
 	end
+	function planner:beginDefense()
+		self.trial = "defense"
+		return true
+	end
 	function planner:isDrawing() return self.drawing end
 	function planner:build(scroll, onBack)
 		self.builds += 1
@@ -303,6 +307,17 @@ for _, width in { 320, 390 } do
 	local ctx = context(width)
 	ctx.api.configure(true, "war")
 	ctx.api.build()
+	local stale = assert(findText(ctx.api.state().panel, "Train defense"))
+	ctx.api.heartbeat()
+	ctx.flush()
+	stale.Activated:Fire()
+	check(width .. " stale War button cannot start training", not ctx.planner.trial and not ctx.api.state().practice)
+	local elin = assert(findText(ctx.api.state().panel, "Train defense"))
+	elin.Activated:Fire()
+	ctx.flush()
+	check(width .. " Elin starts a training wave without launching a march", ctx.planner.trial == "defense" and #ctx.sent == 0)
+	ctx.planner.back()
+	ctx.flush()
 	local button = assert(findText(ctx.api.state().panel, "Play as Merlin"))
 	check(width .. " wizard entry has a 44px target", button.Size.Y.Offset >= 44)
 	button.Activated:Fire()
@@ -348,6 +363,7 @@ lost.api.build()
 assert(findText(lost.api.state().panel, "Practice siege")).Activated:Fire()
 lost.flush()
 local hides = lost.planner.hides
+lost.planner.drawing = true
 lost.loseVillage()
 lost.api.heartbeat()
 lost.flush()

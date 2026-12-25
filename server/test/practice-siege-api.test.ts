@@ -173,3 +173,26 @@ test("the retired web command path cannot invoke the stateless practice resolver
     assert.equal((await response.json() as any).payload.code, "INVALID_COMMAND");
   }, undefined, true);
 });
+
+test("a complete Ring Fort drill reads the version without projecting the live world", async () => {
+  await withServer(async ({ base, store }) => {
+    await post(base, "/api/roblox/session", { robloxUserId: USER_ID, displayName: "Elin" });
+    const before = databaseFact(store);
+    const version = (store.db.prepare("SELECT version FROM local_worlds ORDER BY id LIMIT 1").get() as { version: number }).version;
+    const get = store.getSnapshot.bind(store);
+    let snapshots = 0;
+    store.getSnapshot = (...args) => { snapshots++; return get(...args); };
+    const order = structuredClone(GOOD_REQUEST);
+    order.routes.riders = [{ x: 90, y: 5 }, { x: 72, y: 34 }, { x: 50, y: 34 }, { x: 72, y: 48 }, { x: 50, y: 88 }];
+    for (const [index, defensePlan] of ["guardGate", "holdKeep", "guardGate"].entries()) {
+      const response = await post(base, "/api/roblox/commands", command("elin-" + index, { ...order, defensePlan }));
+      assert.equal(response.status, 200);
+      const body = await response.json() as any;
+      assert.equal(body.payload.worldVersion, version);
+      assert.equal(body.payload.practiceSiege.validated.defensePlan, defensePlan);
+      assert.equal(body.payload.practiceSiege.outcome, defensePlan === "guardGate" ? "attackerWin" : "defenderWin");
+    }
+    assert.equal(snapshots, 0);
+    assert.equal(databaseFact(store), before);
+  });
+});

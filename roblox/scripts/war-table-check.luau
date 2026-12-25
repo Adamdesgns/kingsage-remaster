@@ -209,6 +209,8 @@ snapshot.watchReports = { {
 	earliestArrival = "120", latestArrival = "135",
 } }
 refresh()
+assert(not button("Practice siege") and not button("Train defense") and not button("Play as Merlin"),
+	"practice must yield to a real watch warning")
 press("9 bound for Saltmarsh")
 assert(button("Turn back?") and #requests == 1, "Recall must require confirmation")
 now = 114

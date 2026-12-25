@@ -323,6 +323,25 @@ const TROOP_TYPES = TROOP_ORDER as readonly TroopType[];
 export const BUILD_QUEUE_LIMIT = 10;
 const RESOURCE_KINDS = ["wood", "stone", "iron"] as const;
 
+// Each millisecond adds the integer hourly rate in ticks. Queue forecasting
+// and actual income must agree on the very first millisecond a cost fits.
+const RESOURCE_TICKS_PER_UNIT = 3_600_000;
+
+function resourceCarryTicks(fraction: number): number {
+  // Decode the exact tick previously written. Old off-grid remainders round
+  // down by less than one tick, never granting a whole resource early.
+  const nearest = Math.round(fraction * RESOURCE_TICKS_PER_UNIT);
+  return nearest / RESOURCE_TICKS_PER_UNIT > fraction ? nearest - 1 : nearest;
+}
+
+function productionRates(buildings: BuildingLevels): ResourceStock {
+  return {
+    wood: productionPerHour(buildings.timber),
+    stone: productionPerHour(buildings.quarry),
+    iron: productionPerHour(buildings.iron),
+  };
+}
+
 function parseJson<T>(value: unknown): T {
   return JSON.parse(String(value)) as T;
 }
@@ -1625,6 +1644,11 @@ export class SharedWorldStore {
       if (!marchRow || String(marchRow.kind) !== "attack" || String(marchRow.status) !== "awaiting_battle") {
         return this.reject(envelope.commandId, "MARCH_NOT_READY", "That attack has not reached the target or already entered battle.", currentVersion);
       }
+      // A pre-upgrade save can still have a waiting attack at a friendly
+      // gate. An unchanged scout report is not permission to fight yourself.
+      if (marchRow.defender_kingdom_id === player.kingdomId) {
+        return this.reject(envelope.commandId, "INVALID_TARGET", "Your kingdom already holds this village.", currentVersion);
+      }
       if (!this.intelIsCurrent(
         player.kingdomId,
         String(marchRow.target_village_id),
@@ -2013,7 +2037,12 @@ export class SharedWorldStore {
       this.accrueVillage(String(entry.target_village_id), now);
       if (!battleId) {
         const marchRow = this.attackMarchRow(marchId, worldId, kingdomId);
-        if (!marchRow) continue;
+        // A conquest earlier in this same batch may have sent us home.
+        if (!marchRow || marchRow.status !== "awaiting_battle") continue;
+        if (marchRow.defender_kingdom_id === kingdomId) {
+          this.returnFriendlyWave(marchRow, now, published);
+          continue;
+        }
         // Sequential sieges: if another army's battle is open on this
         // village, this one waits at the walls. Its deadline is pushed a
         // short beat forward so the next materialize pass retries; the open
@@ -2043,6 +2072,37 @@ export class SharedWorldStore {
       });
       this.settleBattle(worldId, row, outcome, "resolved", published, now);
     }
+  }
+
+  // Every column that reaches the target must travel back, including a
+  // follow-up wave that has no enemy left to fight. The normal arrival
+  // handler checks the owner of its home again before crediting the army.
+  private startAttackReturn(marchId: string, army: Army, loot: ResourceStock, at: Date): void {
+    const leg = this.db.prepare(`
+      SELECT origin.x AS ox, origin.y AS oy, target.x, target.y
+      FROM local_marches m
+      JOIN local_villages origin ON origin.id = m.from_village_id
+      JOIN local_villages target ON target.id = m.target_village_id
+      WHERE m.id = ?
+    `).get(marchId) as DbRow;
+    const distance = distanceBetween({ x: Number(leg.ox), y: Number(leg.oy) }, { x: Number(leg.x), y: Number(leg.y) });
+    const returnMs = this.returnDurationMs ?? marchDurationSeconds(distance, "return", army) * 1000;
+    this.db.prepare(`
+      UPDATE local_marches SET status = 'returning', kind = 'return', army_json = ?, loot_json = ?,
+        departed_at = ?, arrives_at = ? WHERE id = ?
+    `).run(JSON.stringify(army), JSON.stringify(loot), at.toISOString(), new Date(at.getTime() + returnMs).toISOString(), marchId);
+    this.db.prepare("UPDATE local_march_plans SET auto_resolve_at = NULL WHERE march_id = ?").run(marchId);
+  }
+
+  private returnFriendlyWave(row: DbRow, at: Date, published: StoredWorldEvent[]): void {
+    const marchId = String(row.id);
+    const worldId = String(row.world_id);
+    this.startAttackReturn(marchId, parseJson(row.army_json), { wood: 0, stone: 0, iron: 0 }, at);
+    const message = `Your banner already flies at ${this.readVillage(String(row.target_village_id)).name}. Your troops are returning without a fight.`;
+    this.insertNotification(worldId, String(row.kingdom_id), "march", message, at.toISOString());
+    published.push(this.insertEvent(worldId, this.incrementWorldVersion(worldId), "march.changed", {
+      march: this.readMarch(marchId), message,
+    }));
   }
 
   /**
@@ -2118,23 +2178,25 @@ export class SharedWorldStore {
         conquest = this.applyConquest(worldId, row, outcome, resolvedAt, published);
       }
     }
-    const from = this.db.prepare("SELECT x, y FROM local_villages WHERE id = ?").get(String(row.attacker_village_id)) as DbRow;
-    const target = this.db.prepare("SELECT x, y FROM local_villages WHERE id = ?").get(String(row.defender_village_id)) as DbRow;
-    const distance = distanceBetween({ x: Number(from.x), y: Number(from.y) }, { x: Number(target.x), y: Number(target.y) });
     // Whoever yielded marches home WITH the attacker, so the world never loses
     // or gains a soldier across a surrender - they change side, that is all.
     const homewardArmy = status === "resolved" ? addArmies(outcome.attackerSurvivors, outcome.yielded) : outcome.attackerSurvivors;
     // A Nobleman who seats himself as the new lord stays; he is the one soldier
     // a conquest genuinely spends.
     homewardArmy.noble = Math.max(0, homewardArmy.noble - conquest.nobleConsumed);
-    const returnMs = this.returnDurationMs ?? marchDurationSeconds(distance, "return", homewardArmy) * 1000;
-    const arrivesAt = new Date(resolvedAt.getTime() + returnMs).toISOString();
     this.db.prepare("UPDATE local_battle_sessions SET status = ?, outcome_json = ?, resolved_at = ? WHERE id = ?")
       .run(status, JSON.stringify(outcome), resolvedAt.toISOString(), String(row.id));
-    this.db.prepare("UPDATE local_marches SET status = 'returning', kind = 'return', army_json = ?, loot_json = ?, departed_at = ?, arrives_at = ? WHERE id = ?")
-      .run(JSON.stringify(homewardArmy), JSON.stringify(loot), resolvedAt.toISOString(), arrivesAt, String(row.march_id));
-    // The march is settled; its plan deadline must never fire again.
-    this.db.prepare("UPDATE local_march_plans SET auto_resolve_at = NULL WHERE march_id = ?").run(String(row.march_id));
+    this.startAttackReturn(String(row.march_id), homewardArmy, loot, resolvedAt);
+    if (conquest.captured) {
+      // Only our waves already at this gate turn now. Foreign columns stay
+      // hostile. Columns still on the road check actual ownership on arrival.
+      const waiting = this.db.prepare(`
+        SELECT * FROM local_marches WHERE world_id = ? AND target_village_id = ? AND kingdom_id = ?
+          AND kind = 'attack' AND status = 'awaiting_battle' AND battle_id IS NULL
+        ORDER BY arrives_at, id
+      `).all(worldId, String(row.defender_village_id), String(row.attacker_kingdom_id)) as DbRow[];
+      for (const wave of waiting) this.returnFriendlyWave(wave, resolvedAt, published);
+    }
     const surrenderNote = yieldedCount > 0 ? ` ${yieldedCount} of their troops surrendered and march with you.` : "";
     const conquestNote = conquest.captured ? ` ${conquest.villageName} is yours.` : "";
     const attackerMessage = status === "retreated"
@@ -2347,7 +2409,7 @@ export class SharedWorldStore {
    * stacked upgrade pays the price of the level it builds, not the one that was
    * standing when it was queued.
    */
-  private startNextConstruction(villageId: string, at: Date = this.now()): boolean {
+  private startNextConstruction(villageId: string, at: Date): boolean {
     // The battle has committed its opening stock. Already-paid work and new
     // arrivals still complete, but another job cannot spend those same stores.
     if (this.openBattleForVillage(villageId)) return false;
@@ -2357,9 +2419,9 @@ export class SharedWorldStore {
     if (running) return false;
 
     const next = this.db.prepare(
-      "SELECT id, building, target_level FROM local_construction_jobs WHERE village_id = ? AND status = 'waiting' ORDER BY rowid LIMIT 1",
+      "SELECT id, building, target_level, started_at FROM local_construction_jobs WHERE village_id = ? AND status = 'waiting' ORDER BY rowid LIMIT 1",
     ).get(villageId) as DbRow | undefined;
-    if (!next) return false;
+    if (!next || Date.parse(String(next.started_at)) > at.getTime()) return false;
 
     // Bring income up to the moment the job would start. A queue catching up
     // after an offline day must be paid for with the resources the village had
@@ -2372,6 +2434,7 @@ export class SharedWorldStore {
     const resources = parseJson<ResourceStock>(villageRow.resources_json);
     const buildings = parseJson<BuildingLevels>(villageRow.buildings_json);
     const building = String(next.building) as BuildingType;
+    if (buildingRequirementProblem(building, buildings)) return false;
     const fromLevel = Number(next.target_level) - 1;
     const cost = buildingCost(building, fromLevel);
     if (!canAfford(resources, cost)) return false;
@@ -2388,18 +2451,58 @@ export class SharedWorldStore {
     return true;
   }
 
-  /** Move every village's construction queue along. Cheap: one row per village. */
-  private drainConstructionQueues(): void {
-    const villages = this.db.prepare(
-      "SELECT DISTINCT village_id FROM local_construction_jobs WHERE status = 'waiting'",
-    ).all() as DbRow[];
-    for (const row of villages) {
-      const villageId = String(row.village_id);
-      // Accrue first, or a village that earned the cost while nobody was
-      // looking would still read as too poor to start.
-      this.accrueVillage(villageId, this.now());
-      this.startNextConstruction(villageId);
+  /**
+   * Forecast only the head of each idle, unfrozen queue using its stored
+   * economy timestamp. A completed building, incoming loot or siege payment
+   * can change the answer. Recompute after each earlier event instead of
+   * persisting a forecast or replaying a heartbeat for every missed second.
+   */
+  private nextConstructionStart(horizonMs: number): { atMs: number; villageIds: string[] } | null {
+    const heads = this.db.prepare(`
+      SELECT j.village_id, j.building, j.target_level, j.started_at, v.buildings_json,
+        v.resources_json, e.resource_carry_json, e.last_materialized_at
+      FROM local_construction_jobs j
+      JOIN local_villages v ON v.id = j.village_id
+      JOIN local_village_economy e ON e.village_id = j.village_id
+      WHERE j.rowid IN (
+        SELECT MIN(rowid) FROM local_construction_jobs WHERE status = 'waiting' GROUP BY village_id
+      )
+      AND NOT EXISTS (SELECT 1 FROM local_construction_jobs active
+        WHERE active.village_id = j.village_id AND active.status = 'queued')
+      AND NOT EXISTS (SELECT 1 FROM local_battle_sessions b
+        WHERE b.defender_village_id = j.village_id AND b.status = 'open')
+      ORDER BY j.village_id
+    `).all() as DbRow[];
+    let earliest = Infinity;
+    const villageIds: string[] = [];
+    for (const row of heads) {
+      const building = String(row.building) as BuildingType;
+      const levels = parseJson<BuildingLevels>(row.buildings_json);
+      if (buildingRequirementProblem(building, levels)) continue;
+      const cost = buildingCost(building, Number(row.target_level) - 1);
+      const cap = storageCapacity(levels.warehouse);
+      const resources = parseJson<ResourceStock>(row.resources_json);
+      const carry = parseJson<ResourceStock>(row.resource_carry_json);
+      const rates = productionRates(levels);
+      const last = Date.parse(String(row.last_materialized_at));
+      // For waiting jobs, started_at still holds the original request time.
+      let atMs = Math.max(last, Date.parse(String(row.started_at)));
+      for (const kind of RESOURCE_KINDS) {
+        const deficit = cost[kind] - resources[kind];
+        if (deficit <= 0) continue;
+        if (cost[kind] > cap || rates[kind] <= 0) {
+          atMs = Infinity; // Neither more polling nor more time can pay it.
+          break;
+        }
+        const needed = deficit * RESOURCE_TICKS_PER_UNIT - resourceCarryTicks(carry[kind]);
+        atMs = Math.max(atMs, last + Math.ceil(needed / rates[kind]));
+      }
+      if (!Number.isFinite(atMs) || atMs > horizonMs || atMs > earliest) continue;
+      if (atMs < earliest) villageIds.length = 0;
+      earliest = atMs;
+      villageIds.push(String(row.village_id));
     }
+    return villageIds.length ? { atMs: earliest, villageIds } : null;
   }
 
   materializeDueJobs(): StoredWorldEvent[] {
@@ -2422,6 +2525,20 @@ export class SharedWorldStore {
     let stalledAt: string | undefined;
     while (true) {
       const due = next.get()?.due;
+      const funding = this.nextConstructionStart(horizon.getTime());
+      // Existing completion, arrival and battle deadlines win exact ties.
+      // A newly affordable start is a real spend but publishes no completion.
+      if (funding && (typeof due !== "string" || funding.atMs < Date.parse(due))) {
+        this.withTransaction(() => {
+          const start = new Date(funding.atMs);
+          for (const villageId of funding.villageIds) {
+            if (!this.startNextConstruction(villageId, start)) {
+              throw new StoreError("STALLED_DEADLINE", "A funded construction order did not start.", 500);
+            }
+          }
+        });
+        continue;
+      }
       if (typeof due !== "string" || due > horizon.toISOString()) break;
       // A deferred siege moves its deadline without publishing an event.
       // Detect an invalid row that neither advances nor publishes, so it
@@ -2435,7 +2552,6 @@ export class SharedWorldStore {
       const villages = this.db.prepare("SELECT id FROM local_villages").all() as DbRow[];
       for (const village of villages) this.accrueVillage(String(village.id), horizon);
     });
-    this.drainConstructionQueues();
     return allPublished;
   }
 
@@ -2580,6 +2696,10 @@ export class SharedWorldStore {
       }
 
       if (kind === "attack") {
+        if (this.villageOwnerKingdomId(String(row.target_village_id)) === kingdomId) {
+          this.returnFriendlyWave(row, now, published);
+          continue;
+        }
         this.db.prepare("UPDATE local_marches SET status = 'awaiting_battle' WHERE id = ?").run(marchId);
         // The clock at the walls starts on ARRIVAL. Marches launched before
         // this slice existed carry no plan row, so give them one here rather
@@ -2661,18 +2781,11 @@ export class SharedWorldStore {
     const last = new Date(String(row.last_materialized_at));
     const elapsedMs = target.getTime() - last.getTime();
     if (elapsedMs <= 0) return;
-    // Hourly rates and elapsed milliseconds are integers. Keep the sum in
-    // those units until storage so the number of polls cannot move a payout.
-    const ticksPerUnit = 3_600_000;
     const resources = parseJson<ResourceStock>(row.resources_json);
     const buildings = parseJson<BuildingLevels>(row.buildings_json);
     const carry = parseJson<ResourceStock>(row.resource_carry_json);
     const cap = storageCapacity(buildings.warehouse);
-    const production: ResourceStock = {
-      wood: productionPerHour(buildings.timber),
-      stone: productionPerHour(buildings.quarry),
-      iron: productionPerHour(buildings.iron),
-    };
+    const production = productionRates(buildings);
     let changed = false;
     for (const kind of RESOURCE_KINDS) {
       if (resources[kind] >= cap) {
@@ -2681,16 +2794,11 @@ export class SharedWorldStore {
         carry[kind] = 0;
         continue;
       }
-      // Old saves use fractions. Recover an exact tick we previously wrote,
-      // but round an off-grid legacy remainder down, never granting a unit
-      // early. Its one-time adjustment is less than 1/3,600,000 of a resource.
-      let ticks = Math.round(carry[kind] * ticksPerUnit);
-      if (ticks / ticksPerUnit > carry[kind]) ticks--;
-      ticks += production[kind] * elapsedMs;
-      const whole = Math.floor(ticks / ticksPerUnit);
+      const ticks = resourceCarryTicks(carry[kind]) + production[kind] * elapsedMs;
+      const whole = Math.floor(ticks / RESOURCE_TICKS_PER_UNIT);
       const accepted = Math.min(whole, cap - resources[kind]);
       resources[kind] += accepted;
-      carry[kind] = resources[kind] >= cap ? 0 : (ticks % ticksPerUnit) / ticksPerUnit;
+      carry[kind] = resources[kind] >= cap ? 0 : (ticks % RESOURCE_TICKS_PER_UNIT) / RESOURCE_TICKS_PER_UNIT;
       changed ||= accepted > 0;
     }
     if (changed) {
@@ -2704,11 +2812,7 @@ export class SharedWorldStore {
   private readVillageEconomy(village: VillageState): VillageEconomy {
     return {
       villageId: village.id,
-      productionPerHour: {
-        wood: productionPerHour(village.buildings.timber),
-        stone: productionPerHour(village.buildings.quarry),
-        iron: productionPerHour(village.buildings.iron),
-      },
+      productionPerHour: productionRates(village.buildings),
       storageCapacity: storageCapacity(village.buildings.warehouse),
       populationUsed: armyPopulation(village.army) + this.queuedPopulation(village.id),
       populationCapacity: populationCapacity(village.buildings.farm),
@@ -3028,6 +3132,17 @@ export class SharedWorldStore {
   private currentWorldVersion(worldId: string): number {
     const row = this.db.prepare("SELECT version FROM local_worlds WHERE id = ?").get(worldId) as DbRow | undefined;
     return row ? Number(row.version) : 0;
+  }
+
+  // Practice receipts need a version without waking a world or reading
+  // villages, scout intel, armies and active jobs for an unrelated drill.
+  peekWorldVersionForKingdom(kingdomId: string): number {
+    const row = this.db.prepare(`
+      SELECT w.version FROM local_worlds w JOIN local_kingdoms k ON k.world_id = w.id
+      WHERE k.id = ?
+    `).get(kingdomId) as DbRow | undefined;
+    if (!row) throw new StoreError("KINGDOM_NOT_FOUND", "Kingdom not found.", 404);
+    return Number(row.version);
   }
 
   worldIdForKingdom(kingdomId: string): string {

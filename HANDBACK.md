@@ -1,3 +1,33 @@
+# Kingsmarch | Gate captain and the offline clock
+
+**December 25, 2026** · `feat/merlin-siege-codex` · Built on `828c10c`
+
+[Ring Fort field test and blank player observations](docs/verification/2026-12-25-ring-fort.md) · [Living world roadmap](docs/plans/2026-12-25-kingsmarch-living-world.md) · [Decisions still open](docs/plans/2026-09-07-player-first-decisions.md)
+
+## Where to play
+
+1. On the street near the gate, approach Captain Elin, the guard carrying a bent hinge. Choose **Defend Ring Fort**. Alternatively, open an owned War Table and choose **War → Train defense**.
+2. Face the same attack twice. **Guard gate** falls on the first wave. **Hold keep** saves it. The first different event is at the keep. Switch to wave two. Now the gate guard wins, while a smaller guard loses the gate. The first difference moves forward to the wall. Both posts field 43 defenders. The routes do not change between the two posts within a wave.
+3. Merlin stands farther up the street. Choose **Ring Fort** to command his staff on the training map, then **Defend the fort with Elin** to face the same winning attack from the inside. Choose **The Last Light** to call the riders home across the beacon hills. Road and Woods still begin **The Thirteenth Chair**.
+4. For unassisted drawing use **War → Practice siege**. An incoming watch takes priority. Training cannot launch a real army or change the city's defense. Real warfare still uses the existing system.
+
+## World and server changes
+
+- Capturing a village dismisses a waiting wave from the new owner. A later friendly arrival turns back with all troops and zero new loot. The next rival still fights. Existing historical battles already marked open remain untouched.
+- A queued building now begins when production first covers its price, even while everyone is away. Income changes, an earlier delivery, siege locks and exact ties are covered by restart tests. A failed payment and start roll back together.
+- Practice obtains only the linked kingdom's version. A three-attempt comparison uses no world snapshot and changes no permanent rows.
+- The offline frontier prototype follows up to eight explicit crossings with one journey-wide schedule. Its two-region example follows the atlas through Ring Fort to Pendragon Beacon. The next region is still a rehearsal, with no live teleport, infinite terrain or cross-region combat.
+
+## Verify and continue
+
+Run `npm run verify:kingsmarch` at the repository root. Build the manual development place with `rojo build roblox/default.project.json -o Kingsmarch-dev.rbxlx` and use the same revision for the local server. The self-driving demo takes over walking. For Studio on Windows the existing `roblox/start-dev.ps1 -Fresh -Play` launcher creates a disposable database and can stop the service on its local port. Use an isolated session.
+
+The automated evidence covers isolated worlds, real local HTTP, persistent database copies, Luau callback simulations and geometric projections. The refreshed Studio place, physical phone, recording and five-player comprehension observations still need evidence. G-01 and the opening design contract remain open. Elin's comparison is temporary. No saved city preference, permanent starter grant or new PvP shield is active. No changes to the published game, main branch or production world.
+
+Next, verify the delivery and return experiences on the branch. A useful safe increment is a read-only report of the player's actual overdue queue and march results using the existing private snapshot. Prioritize meaning to the returning player and do not add a second world clock. Keep the provisional opening and region spending rules isolated until the listed decisions are settled.
+
+---
+
 # Kingsmarch | The Last Light
 
 **December 25, 2026** · `feat/merlin-siege-codex` · Previous checkpoint `26456a8`

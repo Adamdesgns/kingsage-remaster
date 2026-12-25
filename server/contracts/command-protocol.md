@@ -49,6 +49,13 @@ A reviewed Roblox attack sends its expected roster, remaining fighter count, tar
 
 A matching `commandId` and success receipt (200) confirm acceptance. A matching refusal (409, or 429 with `RATE_LIMITED`) confirms rejection. A final transport failure, malformed receipt or mismatched identifier leaves the result unconfirmed. The client asks the player to check orders before retrying. Transport retries use the original ID. The UI does not yet recover an unknown receipt across sessions.
 
+### Training and recovery on the Merlin integration branch
+
+- The additive `merlinBeacon` version 1 exercise provides three fixed moments. Each contains `remainingMs`, `latestMs`, the recommended `best` party and an `oak` and `ash` record with count, return duration and margin. A zero margin is an unsafe tie. The chapter is optional and has no command, real scout input or progress write.
+- The linked Roblox command `practice.siege.resolve` accepts only version 1, routes, objectives and defensePlan. The default is `guardGate`. Elin also demonstrates `holdKeep`. The authenticated server uses the ordinary rate limiter, reads only a version after identity lookup and calls the pure resolver. It never writes the command inbox or advances overdue world events. A matching accepted envelope contains `practiceSiege`. Malformed plans receive 400 and `INVALID_PRACTICE_SIEGE`. The bridge checks the echoed plan, outcome and final event. Retrying the same request is safe.
+- Second Sight submits the supplied plan. Waylight changes only a Riders waypoint. Rewind revisits a local receipt. A defense comparison changes only the post. No spell, shield, gift or saved preference is an order field.
+- Real deadlines are consumed in time order. Existing paid jobs, arrivals and battle deadlines precede a newly affordable waiting job on an exact tie. A follow-up attack at a village that has become friendly returns without creating combat, gaining points or carrying loot. The server applies the normal travel time and checks home ownership again on return.
+
 ## Supported Gate A commands
 
 - `village.build.queue`

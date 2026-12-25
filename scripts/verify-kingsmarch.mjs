@@ -20,7 +20,7 @@ try {
     assert.ok(xml.includes("<roblox"), "Missing place root");
     if (project === "spike") continue;
     for (const name of ["MerlinWayfarer", "MerlinCouncil", "MerlinTrial", "MerlinEffigy", "BeaconMemory",
-      "BeaconScene", "PracticeSiege", "PracticeSiegeConfig", "CommandService", "MarchColumns", "WarTable"]) {
+      "BeaconScene", "CaptainElin", "DefenseDrill", "PracticeSiege", "PracticeSiegeConfig", "CommandService", "MarchColumns", "WarTable"]) {
       assert.ok(xml.includes('name="Name">' + name + '</string>'), project + " omitted " + name);
     }
   }

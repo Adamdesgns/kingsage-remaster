@@ -14,7 +14,7 @@ local modules: any = {
 local function noop() end
 local stateChanged: any
 modules.WorldSession = { StateChanged = { Event = { Connect = function(_, callback) stateChanged = callback end } } }
-local container: any = { MerlinWayfarer = "MerlinWayfarer" }
+local container: any = { MerlinWayfarer = "MerlinWayfarer", CaptainElin = "CaptainElin" }
 function container:WaitForChild(name) return if name == "WorldShared" then self else name end
 local players = { PlayerAdded = { Connect = noop }, PlayerRemoving = { Connect = noop }, GetPlayers = function() return {} end }
 local services: any = { ReplicatedStorage = container, ServerStorage = r.Instance.new("Folder"), Players = players }
@@ -29,7 +29,7 @@ local env = {
 	script = { Parent = container }, require = function(key) return assert(modules[key], key) end,
 	task = { spawn = noop, defer = function(callback, ...) callback(...) end },
 }
-for _, name in { "WorldStyle", "SaltmarshRoad", "SettlementBuilder", "MerlinWayfarer", "WarTable" } do
+for _, name in { "WorldStyle", "SaltmarshRoad", "SettlementBuilder", "MerlinWayfarer", "CaptainElin", "WarTable" } do
 	local file = "roblox/src/server/" .. name .. ".luau"
 	modules[name] = luau.load(fs.readFile(file), { debugName = file, environment = env })()
 end

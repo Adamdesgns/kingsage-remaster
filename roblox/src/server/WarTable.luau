@@ -210,6 +210,15 @@ local function ensureTable(player: Player, settlement: Model)
 	if not merlinOk then
 		warn("Merlin unavailable: " .. tostring(merlinError))
 	end
+	-- Optional guides fail independently. A missing prop must not block the
+	-- table or prevent a settlement from reaching its owner.
+	local captainOk, captainError = pcall(function()
+		local CaptainElin = require(script.Parent.CaptainElin)
+		CaptainElin.build(settlement, CFrame.new(centerX, 0, centerZ))
+	end)
+	if not captainOk then
+		warn("Captain unavailable: " .. tostring(captainError))
+	end
 	-- The source model lives in ServerStorage. Refresh only its owner so the
 	-- client-local settlement receives the newly completed campaign table.
 	SettlementBuilder.syncPlayer(player, if villageId ~= nil then tostring(villageId) else nil)

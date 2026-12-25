@@ -4,9 +4,9 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolvePracticeSiege, type PracticeSiegeRequest } from "../../packages/game-core/src/practice-siege.ts";
 
-function execute(...options: string[]) {
-  return execFileSync("lune", ["run", "roblox/scripts/practice-client-check.luau", ...options], {
-    cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8",
+function execute(mode: string, input?: string) {
+  return execFileSync("lune", ["run", "roblox/scripts/practice-client-check.luau", mode], {
+    cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8", input,
   });
 }
 
@@ -30,5 +30,19 @@ test("Merlin replays one new turn with real planner callbacks and real siege res
   assert.deepEqual(withoutTurn.routes.riders.splice(2, 1), [{x: 50, y: 34}]);
   assert.deepEqual(withoutTurn, first.validated);
   assert.deepEqual(resolvePracticeSiege(withoutTurn), first);
+  assert.deepEqual(replies.guardGate1, gate, "Elin faces Merlin's actual winning order");
+  for (const wave of [1, 2]) {
+    const guard = replies["guardGate" + wave];
+    const keep = replies["holdKeep" + wave];
+    assert.deepEqual({ ...guard.validated, defensePlan: "holdKeep" }, keep.validated);
+    assert.equal(guard.outcome, wave === 1 ? "attackerWin" : "defenderWin");
+    assert.equal(keep.outcome, wave === 1 ? "defenderWin" : "attackerWin");
+    const change = wave === 1 ? 11 : 4;
+    assert.deepEqual(guard.phaseEvents.slice(0, change), keep.phaseEvents.slice(0, change));
+    assert.notEqual(guard.phaseEvents[change].code, keep.phaseEvents[change].code);
+    assert.equal(guard.phaseEvents[change].phase, wave === 1 ? "keep" : "wall");
+    assert.equal(guard.attackerCasualties.total, wave === 1 ? 15 : 23);
+    assert.equal(keep.attackerCasualties.total, wave === 1 ? 24 : 20);
+  }
   assert.match(execute("--replies", JSON.stringify(replies)), /ACTUAL REPLIES VERIFIED/);
 });

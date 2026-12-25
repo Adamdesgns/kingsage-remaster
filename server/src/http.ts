@@ -339,7 +339,7 @@ export function createWorldHttpServer(options: ServerOptions): {
           // every request in the command inbox and opens a world transaction.
           // The pure resolver has no rewards or live-world inputs, while this
           // boundary still supplies the real Roblox key, identity and limiter.
-          const worldVersion = store.getSnapshot(linked, { skipMaterialize: true }).world.version;
+          const worldVersion = store.peekWorldVersionForKingdom(linked.kingdomId);
           try {
             const practiceSiege = resolvePracticeSiege(command.payload as PracticeSiegeRequest);
             json(response, 200, {

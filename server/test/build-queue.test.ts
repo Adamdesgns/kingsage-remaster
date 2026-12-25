@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { buildingCost, productionPerHour } from "../../packages/game-core/src/economy.ts";
 import { BUILD_QUEUE_LIMIT, SharedWorldStore, type SessionPlayer } from "../src/store.ts";
 
 function world() {
@@ -123,11 +124,19 @@ test("a waiting job starts by itself once production covers it", () => {
     w.queue("timber", "wait-0");
     assert.equal(w.jobs()[0].status, "waiting");
 
-    // Let the village earn. Production is passive, so time is the only input.
-    w.advance(6 * 60 * 60 * 1000);
-    w.store.getSnapshot(w.player); // any read materialises the world
-
-    assert.equal(w.jobs()[0].status, "queued", "the village saved up and never started the job it was holding");
+    // With an empty store, stone is last to arrive. By six hours the
+    // village has earned the price and finished the normal 12-minute build.
+    const ready = Math.ceil(buildingCost("timber", 1).stone * 3_600_000 / productionPerHour(1));
+    w.advance(ready - 1);
+    w.store.getSnapshot(w.player);
+    assert.equal(w.jobs()[0].status, "waiting");
+    w.advance(1);
+    w.store.getSnapshot(w.player);
+    assert.equal(w.jobs()[0].status, "queued");
+    w.advance(6 * 3_600_000 - ready);
+    w.store.getSnapshot(w.player);
+    assert.deepEqual(w.jobs(), []);
+    assert.equal(w.levels().timber, 2);
   } finally {
     w.cleanup();
   }

@@ -160,7 +160,7 @@ end
 local function hookLocalPrompt(prompt: ProximityPrompt)
 	prompt.Enabled = latest.status == "online" and not inTableView
 	-- The same local story listener handles owner and streamed public prompts.
-	if prompt.Name == "MeetMerlin" then return end
+	if prompt.Name == "MeetMerlin" or prompt.Name == "TrainDefense" then return end
 	prompt.Triggered:Connect(function()
 		local root = ownerDetailRoot(prompt)
 		if not root then
@@ -1553,12 +1553,14 @@ local function scoutPowerText(report: any): string
 	return string.format("Realm of Power: %d / %d (observed)", math.floor(power), math.floor(maximum))
 end
 
-local function openMerlinTrial(villageId: string)
+local function openTableTraining(villageId: string, defend: boolean)
 	if not inTableView or activeTab ~= "war" or practiceOpen or latest.status ~= "online" or latest.outdated
 		or not latest.snapshot or (latest.snapshot.watchReports and latest.snapshot.watchReports[1]) then return end
 	local detail = localDetails[villageId]
 	local model = detail and detail:FindFirstChild("Merlin")
-	if practiceSiege:beginTrial(if model and model:IsA("Model") then model else nil) then
+	local opened = if defend then practiceSiege:beginDefense()
+		else practiceSiege:beginTrial(if model and model:IsA("Model") then model else nil)
+	if opened then
 		disarmAttack()
 		orders.scrollTop = true
 		practiceOpen = true
@@ -1575,19 +1577,6 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 		order += 1
 		return order
 	end
-	sectionHeader(scroll, nextOrder(), "TRAIN AT THE WAR TABLE")
-	actionRow(scroll, nextOrder(), "Draw three squad routes on a fully scouted training fort. No troops or resources are spent.", "Practice siege", Color3.fromRGB(91, 67, 39), function()
-		disarmAttack()
-		practiceOpen = true
-		buildTablePanel()
-	end)
-
-	if not (snapshot.watchReports and snapshot.watchReports[1]) then
-		actionRow(scroll, nextOrder(), "The Gate That Stood. See the siege ahead and guide Arthur’s riders with magic. Practice only.", "Play as Merlin", Color3.fromRGB(64, 63, 120), function()
-			openMerlinTrial(villageId)
-		end)
-	end
-
 	-- Place warnings first so a defending player doesn't have to find them
 	-- under scout reports. Recall is available even while away from the table.
 	local reports = snapshot.watchReports or {}
@@ -1620,6 +1609,30 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 				name.TextWrapped = true
 			end
 		end
+	end
+
+	if #reports == 0 then
+		local function ready(): boolean
+			local current = latest.snapshot
+			if not inTableView or activeTab ~= "war" or practiceOpen or latest.outdated or not tableInfo
+				or latest.status ~= "online" or not current or (current.watchReports and current.watchReports[1])
+				or scroll.Parent ~= tablePanel then return false end
+			local bound = myVillage(tableInfo.villageId)
+			return bound ~= nil and tostring(bound.id) == villageId
+		end
+		sectionHeader(scroll, nextOrder(), "TRAIN AT THE WAR TABLE")
+		actionRow(scroll, nextOrder(), "Draw three routes on a scouted training fort. No troops or resources spent.", "Practice siege", Color3.fromRGB(91, 67, 39), function()
+			if not ready() then return end
+			disarmAttack()
+			practiceOpen = true
+			buildTablePanel()
+		end)
+		actionRow(scroll, nextOrder(), "The Gate That Stood. Guide Arthur’s riders with magic.", "Play as Merlin", Color3.fromRGB(64, 63, 120), function()
+			if ready() then openTableTraining(villageId, false) end
+		end)
+		actionRow(scroll, nextOrder(), "Try two defenses with Captain Elin. No city orders.", "Train defense", Color3.fromRGB(43, 78, 70), function()
+			if ready() then openTableTraining(villageId, true) end
+		end)
 	end
 
 	local scoutsOnHand = math.floor(tonumber(village.army and village.army.scout) or 0)
@@ -2001,6 +2014,7 @@ function buildTablePanel()
 	-- A world heartbeat must not destroy a finger stroke in progress. Practice
 	-- has no live-world state; the next completed gesture can safely rebuild it.
 	if practiceOpen and practiceSiege:isDrawing() then
+		if not myVillage(tableInfo and tableInfo.villageId) then exitTableView() end
 		return
 	end
 	-- The panel is rebuilt on every heartbeat so it can never show stale
@@ -2554,7 +2568,9 @@ local function interruptStory()
 	local watch = latest.snapshot and latest.snapshot.watchReports
 	if latest.status ~= "online" or latest.outdated or battleCall.Visible or (watch and watch[1]) then
 		MerlinCouncil.close()
-		if inTableView and practiceOpen and practiceSiege.trial then exitTableView() end
+		if inTableView and practiceOpen and (practiceSiege.trial or battleCall.Visible or (watch and watch[1])) then
+			exitTableView()
+		end
 	end
 end
 battleCall:GetPropertyChangedSignal("Visible"):Connect(interruptStory)
@@ -2565,8 +2581,9 @@ end)
 game:GetService("ProximityPromptService").PromptTriggered:Connect(function(prompt: ProximityPrompt, who: Player)
 	if who ~= player or not prompt.Enabled or inTableView or inBattleView or battleCall.Visible
 		or latest.outdated or latest.status ~= "online" or not latest.snapshot or MerlinCouncil.isOpen() then return end
-	if prompt.Name == "MeetMerlin" then
-		if not ownerDetailRoot(prompt) then return end
+	local defend = prompt.Name == "TrainDefense"
+	if defend or prompt.Name == "MeetMerlin" then
+		if not ownerDetailRoot(prompt) or (defend and not prompt:FindFirstAncestor("CaptainElin")) then return end
 	elseif prompt.Name == "ReadOar" then
 		if not prompt:FindFirstAncestor("FerrymansChair") then return end
 	else
@@ -2577,7 +2594,7 @@ game:GetService("ProximityPromptService").PromptTriggered:Connect(function(promp
 		if not home or not home:IsDescendantOf(workspace) or inTableView or inBattleView or battleCall.Visible
 			or latest.status ~= "online" or latest.outdated or not latest.snapshot then return end
 		local id = tostring(home:GetAttribute("VillageId"))
-		if not myVillage(id) then return end
+		if not myVillage(id) or (latest.snapshot.watchReports and latest.snapshot.watchReports[1]) then return end
 		openTableView({
 			centerX = tonumber(home:GetAttribute("CenterX")) or 0,
 			centerZ = tonumber(home:GetAttribute("CenterZ")) or 0,
@@ -2586,8 +2603,12 @@ game:GetService("ProximityPromptService").PromptTriggered:Connect(function(promp
 		})
 		if inTableView then
 			activeTab = "war"
-			openMerlinTrial(id)
+			openTableTraining(id, defend)
 		end
+	end
+	if defend then
+		train()
+		return
 	end
 	if not MerlinCouncil.open(gui, prompt, latest.snapshot.merlinMemory, train, latest.snapshot.merlinBeacon) then
 		toast("Merlin’s pages are missing. Try again after the realm updates.", false)

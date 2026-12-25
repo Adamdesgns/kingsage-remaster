@@ -106,6 +106,7 @@ local planner = luau.load(fs.readFile("roblox/src/client/PracticeSiege.luau"), {
 	end },
 	script = { Parent = shared },
 	require = function(name)
+		if name == "DefenseDrill" then return require("../src/client/DefenseDrill") end
 		if name == "MerlinTrial" then return trialModule end
 		if name == "MerlinEffigy" then return { mount = function() end } end
 		assert(name == "PracticeSiegeConfig"); return Config
@@ -480,7 +481,7 @@ pass("scroll, focus loss, cancelled input and leaving mid-stroke preserve the co
 -- fixtures from this same script and feeds the actual resolver answers back.
 local args = require("@lune/process").args
 local collecting = args[1] == "--plans"
-local results = if args[1] == "--replies" then serde.decode("json", args[2]) else nil
+local results = if args[1] == "--replies" then serde.decode("json", require("@lune/stdio").readToEnd()) else nil
 local plans = {}
 for _, width in { 320, 390 } do
 	local c, sent, callbacks = newController()
@@ -582,6 +583,70 @@ for _, width in { 320, 390 } do
 	for _, request in sent do assert(request.kind == "practiceSiege") end
 end
 pass("tap-by-tap routes, timeout, spell targeting, rewind, lost reply, retry, stale controls and preserved free draft")
+for _, width in { 320, 390 } do
+	local c, sent, callbacks = newController()
+	local function press(name)
+		local button = find(build(c, width), name)
+		assert(dimension(button, "Y", 700) >= 44)
+		button.Activated:Fire()
+	end
+	local original = fingerprint(c:_request())
+	if width == 390 and results then
+		assert(c:beginTrial(nil))
+		press("SubmitPracticeSiege")
+		callbacks[#sent]({ok = true, practiceSiege = results.first})
+		press("Land_gate")
+		press("SubmitPracticeSiege")
+		callbacks[#sent]({ok = true, practiceSiege = results.gate})
+		press("TrainDefense")
+	else
+		assert(c:beginDefense())
+	end
+	for wave = 1, 2 do
+		assert(c.trial.drill.wave == wave and not c.result)
+		local root = build(c, width)
+		assert(text(root, "CAPTAIN ELIN") and text(root, "Your city troops are safe"))
+		local before = #sent
+		local fixed = fingerprint(c.routes)
+		tap(find(root, "RouteCanvas"), 10, 22)
+		assert(not c:isDrawing() and #sent == before and fingerprint(c.routes) == fixed)
+		local first = if width == 320 then "guardGate" else "holdKeep"
+		local second = if first == "guardGate" then "holdKeep" else "guardGate"
+		press(first)
+		press(second)
+		assert(#sent == before + 1 and c.busy and sent[#sent].defensePlan == first)
+		callbacks[#sent]({ok = false, message = "Try the post again"})
+		assert(not c.result and not c.busy and c.status == "Try the post again")
+		for _, post in { first, second } do
+			press(post)
+			local submitted = sent[#sent]
+			local key = post .. wave
+			assert(submitted.kind == "practiceSiege" and submitted.defensePlan == post)
+			assert(fingerprint(submitted.routes) == fixed)
+			if width == 320 then plans[key] = submitted end
+			if results then callbacks[#sent]({ok = true, practiceSiege = results[key]})
+			else callbacks[#sent](accepted(c)) end
+		end
+		assert(#sent == before + 3)
+		press(first)
+		assert(#sent == before + 3 and c.result == c.trial.drill.records[first])
+		if results then
+			assert(c.status:find("Gate 17") and c.status:find("Keep 16"))
+			assert(c.status:find(if wave == 1 then "KEEP, step 12" else "WALL, step 5"), c.status)
+		end
+		if wave == 1 then press("NextWave") end
+	end
+	press("ResetPracticeSiege")
+	assert(c.trial.drill.wave == 1 and not c.result)
+	press("guardGate")
+	local reply = accepted(c)
+	press("BackToWar")
+	callbacks[#sent](reply)
+	assert(not c.trial and not c.busy and not c.result and fingerprint(c:_request()) == original)
+	drainTasks()
+end
+pass("Elin's two defense drills, both post orders, interruption, cached comparison and preserved free practice")
+
 if collecting then print("PLANS " .. serde.encode("json", plans)) end
 if results then print("ACTUAL REPLIES VERIFIED") end
 

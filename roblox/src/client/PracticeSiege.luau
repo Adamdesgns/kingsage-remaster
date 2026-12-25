@@ -8,6 +8,7 @@ local UserInputService = game:GetService("UserInputService")
 local shared = ReplicatedStorage:WaitForChild("WorldShared")
 local Config = require(shared:WaitForChild("PracticeSiegeConfig"))
 
+local Drill = require(script.Parent:WaitForChild("DefenseDrill"))
 local Trial = require(script.Parent:WaitForChild("MerlinTrial"))
 local Effigy = require(script.Parent:WaitForChild("MerlinEffigy"))
 
@@ -272,6 +273,24 @@ function Controller:beginTrial(source: Model?)
 	return true
 end
 
+function Controller:_defend(wave: number)
+	if self.busy or self.drawing or not self.trial then return end
+	self.trial.drill = Drill.new()
+	self.trial.drill.wave = wave
+	self.trial.anchor = nil
+	self.routes, self.objectives = Drill.orders(wave, Config, Trial)
+	self.result = nil
+	self.status = "You defend. Choose a post to test. No city settings change."
+	self.replayToken += 1
+	self.requestToken += 1
+end
+
+function Controller:beginDefense()
+	if not self:beginTrial(nil) then return false end
+	self:_defend(1)
+	return true
+end
+
 function Controller:hide()
 	self.uiRevision += 1
 	if self.trial then
@@ -304,7 +323,7 @@ end
 
 function Controller:_aim(id: string)
 	local trial = self.trial
-	if not trial or not trial.first or self.busy or not self.visible then return end
+	if not trial or trial.drill or not trial.first or self.busy or not self.visible then return end
 	trial.anchor, trial.last = id, nil
 	self.routes, self.objectives = Trial.plan(id)
 	self.result = nil
@@ -398,7 +417,7 @@ function Controller:_drawRoutes()
 		end
 	end
 	local current = typeof(events) == "table" and events[self.revealedEvents] or nil
-	if self.trial and self.result then current = Trial.wall(self.result) or current end
+	if self.trial and not self.trial.drill and self.result then current = Trial.wall(self.result) or current end
 	if current and typeof(current.position) == "table" then
 		local marker = feature(layer, "ServerEvent", current.position, Color3.fromRGB(255, 244, 166), 54, 54)
 		marker.BackgroundTransparency = 1
@@ -496,6 +515,7 @@ function Controller:_beginDrawing(input: InputObject)
 	if self.busy or self.drawing or not self.visible then
 		return
 	end
+	if self.trial and self.trial.drill then return end
 	local first = self:_pointFromInput(input)
 	if not first then return end
 	local tap = self.trial ~= nil or self.tapMode
@@ -574,7 +594,7 @@ function Controller:_request(): { [string]: any }
 		version = Config.VERSION,
 		routes = copyRoutes(self.routes),
 		objectives = copyObjectives(self.objectives),
-		defensePlan = Config.DEFENSE_PLAN,
+		defensePlan = if self.trial and self.trial.drill then self.trial.drill.post else Config.DEFENSE_PLAN,
 	}
 end
 
@@ -593,7 +613,13 @@ function Controller:_acceptResult(result: any)
 		self.objectives = copyObjectives(self.result.validated.objectives)
 	end
 	if self.trial then
-		self.status = Trial.read(self.trial, self.result)
+		local drill = self.trial.drill
+		if drill then
+			drill.records[drill.post] = self.result
+			self.status = Drill.describe(drill, self.result)
+		else
+			self.status = Trial.read(self.trial, self.result)
+		end
 		self.revealedEvents = #self.result.phaseEvents
 		self.refresh()
 		return
@@ -642,7 +668,11 @@ function Controller:_submit()
 	if self.busy or self.drawing or not self.visible then
 		return
 	end
-	if self.trial and self.trial.first and (not self.trial.anchor or self.trial.last) then return end
+	if self.trial and self.trial.drill then
+		if not self.trial.drill.post then return end
+	elseif self.trial and self.trial.first and (not self.trial.anchor or self.trial.last) then
+		return
+	end
 	local request = self:_request()
 	local valid, problem = Config.validateRequest({
 		version = request.version,
@@ -657,7 +687,8 @@ function Controller:_submit()
 		return
 	end
 	self.busy = true
-	self.status = if self.trial then "The bell hangs still. Waiting for the vision…" else "The realm is checking this practice plan…"
+	self.status = if self.trial and self.trial.drill then "Testing the defense…"
+		elseif self.trial then "The bell hangs still. Waiting for the vision…" else "The realm is checking this practice plan…"
 	self.result = nil
 	self.replayToken += 1
 	self.requestToken += 1
@@ -716,7 +747,12 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> ())
 	local selected = assert(Config.squad(self.selectedSquad))
 	local chosen = assert(Config.objective(self.objectives[self.selectedSquad]))
 	local trial = self.trial
-	if trial then
+	local drill = trial and trial.drill
+	if drill then
+		label(root, "CAPTAIN ELIN    /    WAVE " .. tostring(drill.wave) .. " OF 2", 16, true)
+		label(root, Drill.brief(drill.wave), 14)
+		label(root, "Practice only. Your city troops are safe.", 13)
+	elseif trial then
 		label(root, "MERLIN    /    THE GATE THAT STOOD", 15, true)
 		local scene = row(root, 86)
 		local portrait = Instance.new("Frame")
@@ -887,7 +923,37 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> ())
 		end
 	end)
 
-	if trial then
+	if drill then
+		local choices = row(root, 44)
+		for index, post in Drill.posts do
+			local active = drill.post == post.id
+			local choice = button(choices, post.label, if active then Color3.fromRGB(131, 81, 39) else Color3.fromRGB(50, 64, 86), function()
+				if self.uiRevision ~= revision or self.busy then return end
+				drill.post = post.id
+				-- Revisiting a result uses that wave's receipt. Replacing a
+				-- wave or leaving practice discards both, never saving a post.
+				local record = drill.records[post.id]
+				if record then
+					self.result, self.revealedEvents = record, #record.phaseEvents
+					self.status = Drill.describe(drill, record)
+					self.refresh()
+				else
+					self:_submit()
+				end
+			end)
+			choice.Name, choice.LayoutOrder = post.id, index
+			choice.Size = UDim2.new(0.5, -3, 1, 0)
+			choice.Active, choice.AutoButtonColor = not self.busy, not self.busy
+		end
+		if drill.records.guardGate and drill.records.holdKeep then
+			local change = button(root, if drill.wave == 1 then "Face the second army" else "Replay the first army", Color3.fromRGB(43, 94, 83), function()
+				if self.uiRevision ~= revision or self.busy then return end
+				self:_defend(if drill.wave == 1 then 2 else 1)
+				self.refresh()
+			end)
+			change.Name = "NextWave"
+		end
+	elseif trial then
 		if trial.first then
 			local landings = row(root, 44)
 			for index, id in Trial.anchors do
@@ -953,7 +1019,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> ())
 	status.Name = "PracticeStatus"
 	self.statusLabel = status
 
-	if not trial or not trial.first or (trial.anchor and not trial.last) then
+	if not drill and (not trial or not trial.first or (trial.anchor and not trial.last)) then
 		local action = if not trial then "Try this plan" elseif trial.first then "Cast Waylight" else "Cast Second Sight"
 		local submit = button(root, if self.busy then "Checking plan…" else action, Color3.fromRGB(107, 73, 39), function()
 			if self.uiRevision == revision then self:_submit() end
@@ -962,7 +1028,15 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> ())
 		submit.Active = not self.busy
 		submit.AutoButtonColor = not self.busy
 	end
-	if trial and trial.first then
+	if trial and not drill and trial.first then
+		if trial.last and trial.last.outcome == "attackerWin" then
+			local defend = button(root, "Defend the fort with Elin", Color3.fromRGB(43, 94, 83), function()
+				if self.uiRevision ~= revision or self.busy then return end
+				self:_defend(1)
+				self.refresh()
+			end)
+			defend.Name = "TrainDefense"
+		end
 		local rewind = button(root, "Turn back time", Color3.fromRGB(65, 58, 105), function()
 			if self.uiRevision == revision then self:_rewind() end
 		end)
@@ -973,7 +1047,9 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> ())
 	local reset = button(bottom, if trial then "Start over" else "Reset all routes", Color3.fromRGB(56, 56, 66), function()
 		if self.drawing or self.uiRevision ~= revision then return end
 		self:reset()
-		if trial then
+		if drill then
+			self:_defend(1)
+		elseif trial then
 			self.trial = Trial.new()
 			self.trial.source = trial.source
 			self.selectedSquad, self.status = "riders", "You hold the staff again."
@@ -991,13 +1067,17 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> ())
 	back.Size = UDim2.new(0.5, -3, 1, 0)
 
 	if self.result then
-		local outcome = card(root, if self.result.outcome == "attackerWin" then Color3.fromRGB(42, 76, 49) else Color3.fromRGB(85, 47, 43))
+		local win = if drill then self.result.outcome == "defenderWin" else self.result.outcome == "attackerWin"
+		local outcome = card(root, if win then Color3.fromRGB(42, 76, 49) else Color3.fromRGB(85, 47, 43))
 		local outcomeLabel = label(outcome, if self.result.outcome == "attackerWin" then "FORT TAKEN" else "FORT HELD", 17, true)
 		outcomeLabel.Name = "PracticeOutcome"
+		if drill then
+			label(outcome, if drill.post == "guardGate" then "Guard gate   /   You defend" else "Hold keep   /   You defend", 14)
+		end
 		local casualties = self.result.attackerCasualties
 		if typeof(casualties) == "table" then
 			label(outcome, string.format(
-				"Losses: Vanguard %d · Archers %d · Riders %d",
+				"Attackers lost   /   Vanguard %d · Archers %d · Riders %d",
 				math.floor(tonumber(casualties.vanguard) or 0),
 				math.floor(tonumber(casualties.archers) or 0),
 				math.floor(tonumber(casualties.riders) or 0)

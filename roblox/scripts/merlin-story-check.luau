@@ -119,7 +119,7 @@ world.CurrentCamera = camera
 local battleCall = { Visible = false, GetPropertyChangedSignal = function() return warning end }
 local latest: any = { status = "online", snapshot = { merlinMemory = memory } }
 local info = {}
-local trials = 0
+local trials, drills = 0, 0
 local env: any = {
 	game = { GetService = function(_, key) return assert(services[key], key) end },
 	workspace = world, script = { Parent = { WaitForChild = function(_, key) return key end } },
@@ -137,19 +137,19 @@ env.openTableView = function(info)
 	assert(info.villageId == "home" and info.centerX == 805 and info.centerZ == 604)
 	env.inTableView = true
 end
-env.openMerlinTrial = function(id)
+env.openTableTraining = function(id, defense)
 	assert(id == "home" and env.inTableView and not env.MerlinCouncil.isOpen())
 	env.practiceOpen, env.practiceSiege = true, { trial = {} }
-	trials += 1
+	if defense then drills += 1 else trials += 1 end
 end
 env.exitTableView = function() env.inTableView, env.practiceOpen = false, false end
 env.MerlinCouncil = luau.load(fs.readFile("roblox/src/client/MerlinCouncil.luau"), { environment = env })()
 local bridge = table.concat({
 	[[
 local inTableView, practiceOpen, practiceSiege = false, false, { trial = {} }
-local enter, launch, leave = openTableView, openMerlinTrial, exitTableView
+local enter, launch, leave = openTableView, openTableTraining, exitTableView
 local function openTableView(info) enter(info) inTableView = true end
-local function openMerlinTrial(id) launch(id) practiceOpen = true end
+local function openTableTraining(id, defense) launch(id, defense) practiceOpen = true end
 local function exitTableView() leave() inTableView, practiceOpen = false, false end
 ]],
 	section("local function ownerDetailRoot(", "local function hookLocalPrompt("),
@@ -162,7 +162,7 @@ local function find(name: string): any return gui:FindFirstChild(name, true) end
 local function node(name: string): any return assert(find(name), "Missing " .. name) end
 local function press(name: string)
 	local obj = node(name)
-	assert(obj.ClassName == "TextButton" and obj.Size.Y.Offset >= 44)
+	assert(obj.ClassName == "TextButton" and obj.Size.Y.Offset + obj.Size.Y.Scale * obj.Parent.Size.Y.Offset >= 44)
 	obj.Activated:fire()
 end
 local function speak() promptEvent:fire(merlin, avatar) end
@@ -193,9 +193,27 @@ print("PASS  owner check, no phantom prompt, missing snapshot field and chair fi
 
 latest.snapshot.merlinMemory = memory
 root.VillageId, root.CenterX, root.CenterZ = "home", 805, 604
+local captain = create("Model", "CaptainElin", root)
+local drill = create("ProximityPrompt", "TrainDefense", create("Part", "Hinge", captain))
+local duplicate = create("ProximityPrompt", "TrainDefense", root)
+drill.Enabled, duplicate.Enabled = true, true
+promptEvent:fire(duplicate, avatar)
+root.OwnerUserId = 99
+promptEvent:fire(drill, avatar)
+root.OwnerUserId = avatar.UserId
+latest.snapshot.watchReports = {{ status = "approaching" }}
+promptEvent:fire(drill, avatar)
+latest.snapshot.watchReports = nil
+assert(drills == 0)
+promptEvent:fire(drill, avatar)
+assert(drills == 1 and env.practiceOpen and not env.MerlinCouncil.isOpen())
+avatar.CharacterRemoving:fire()
+assert(not env.practiceOpen and not env.inTableView)
+refresh()
+print("PASS  Captain Elin checks model, current owner and warning before practice and exits on respawn")
 speak()
 local train = node("MagicLesson")
-assert(train.Size.Y.Offset >= 44)
+assert(train.Parent.Size.Y.Offset >= 44 and train.Size.Y.Scale == 1 and train.Size.X.Scale == 1)
 press("MagicLesson")
 closed()
 assert(trials == 1 and env.practiceOpen)
@@ -222,6 +240,9 @@ assert(not find("LastLight"), "malformed beacon must never replace Arthur's stor
 press("CloseStory")
 latest.snapshot.merlinBeacon = beacon
 speak()
+local spells = node("PlayAsMerlin")
+assert(spells.LayoutOrder < node("Heading").LayoutOrder and spells.Size.Y.Offset >= 44)
+assert(node("LastLight").Position.X.Scale == 0.5 and node("MagicLesson").Size.X.Scale == 0.5)
 press("woods")
 local previous = node("Line").Text
 press("LastLight")

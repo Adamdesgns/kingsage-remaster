@@ -223,22 +223,31 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			hill.LayoutOrder = 0
 			hill.Size = UDim2.new(1, -8, 0, 136)
 			BeaconScene.mount(hill, page.lit)
-		elseif chapter then
-			local light = button(body, "LastLight", "Play as Merlin   /   The Last Light", false, function()
-				if current ~= revision then return end
-				reading = true
-				draw()
-			end)
-			light.LayoutOrder, light.Size = 6, UDim2.new(1, -8, 0, 44)
-		end
-		if not reading and not carving and train then
-			local lesson = button(body, "MagicLesson", "Play as Merlin   /   The Gate That Stood", false, function()
-				if current ~= revision then return end
-				Council.close()
-				train()
-			end)
-			lesson.LayoutOrder = 5
-			lesson.Size = UDim2.new(1, -8, 0, 44)
+		elseif not carving and (train or chapter) then
+			-- Put the optional spells within reach before the chart. Neither
+			-- chapter depends on the road choice or consumes a permanent turn.
+			local chapters = box(body, "PlayAsMerlin", ink, 6)
+			chapters.LayoutOrder = 0
+			chapters.Size = UDim2.new(1, -8, 0, 52)
+			local split = train ~= nil and chapter ~= nil
+			local size = if split then UDim2.new(0.5, -3, 1, 0) else UDim2.fromScale(1, 1)
+			if train then
+				local lesson = button(chapters, "MagicLesson", "Play as Merlin\nRing Fort", false, function()
+					if current ~= revision then return end
+					Council.close()
+					train()
+				end)
+				lesson.Size = size
+			end
+			if chapter then
+				local light = button(chapters, "LastLight", "Play as Merlin\nThe Last Light", false, function()
+					if current ~= revision then return end
+					reading = true
+					draw()
+				end)
+				light.Size = size
+				if split then light.Position = UDim2.new(0.5, 3, 0, 0) end
+			end
 		end
 		local foot = label(leaf, "Foot", if carving then "A carving on the old road" else "Practice only. No troops spent.", 13, muted)
 		foot.Size = UDim2.new(1, 0, 0, 24)
