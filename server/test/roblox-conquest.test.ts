@@ -303,20 +303,21 @@ test("losing half the escort prevents a claim even on a field victory", async ()
 
 test("a fallen Count never counts against the surviving escort", async () => {
   await withServer(async (context) => {
-    const army = { ...emptyArmy(), noble: 2, spear: 3 };
+    // Across the full morale spread, one Count and one of three guards fall.
+    const army = { ...emptyArmy(), noble: 3, spear: 3 };
     const { home, target, targetMax } = await posedForConquest(context, {
-      share: 1, attackerHome: army, defenderGarrison: { ...emptyArmy(), spear: 2 },
+      share: 1, attackerHome: army, defenderGarrison: { ...emptyArmy(), spear: 3 },
     });
     const { settled, battle } = await attackAndSettle(context, "two-of-three", home, target, army);
     assert.equal(battle.outcome.winner, "attacker");
     assert.equal(battle.outcome.attackerSurvivors.spear, 2);
-    assert.equal(battle.outcome.attackerSurvivors.noble, 1);
+    assert.equal(battle.outcome.attackerSurvivors.noble, 2);
     assert.equal(battle.settlement.claim.kind, "shaken");
     assert.equal(battle.settlement.claim.countsSpent, 1);
     assert.equal(battle.settlement.claim.remaining, Number(villageRow(context, target.id).realm_of_power));
     assert.ok(battle.settlement.claim.remaining < targetMax);
     const returning = settled.marches.find((m: any) => m.id === battle.marchId);
-    assert.equal(returning.army.noble, 0);
+    assert.equal(returning.army.noble, 1);
     assert.equal(returning.army.spear, 2);
   });
 });

@@ -1147,6 +1147,34 @@ for _, width in { 320, 390 } do
 		if results then
 			assert(c.status:find("Gate 17") and c.status:find("Keep 16"))
 			assert(c.status:find(if wave == 1 then "KEEP, step 12" else "WALL, step 5"), c.status)
+			local replay = build(c, width)
+			local previous = find(replay, "DefenseChange")
+			assert(text(replay, "Show first change") and dimension(previous, "Y", 700) >= 44)
+			previous.Activated:Fire()
+			local step = if wave == 1 then 12 else 5
+			for _, post in { first, second, first } do
+				press(post)
+				local view = build(c, width)
+				drainTasks()
+				local event = results[post .. wave].phaseEvents[step]
+				assert(c.revealedEvents == step and c.result == c.trial.drill.records[post])
+				assert(text(view, "Full report") and text(view, event.text))
+				assert(not text(view, "moving to the next stage") and not text(view, "Face the second army"))
+				assert(not text(view, "FORT TAKEN") and not text(view, "FORT HELD"))
+				assert(not text(view, "Gate 17") and not text(view, "Keep 16"))
+				local marker = find(view, "ServerEvent")
+				assert(math.abs(marker.Position.X.Scale - event.position.x / 100) < 0.001)
+				assert(math.abs(marker.Position.Y.Scale - (1 - event.position.y / 100)) < 0.001)
+				if wave == 2 then
+					assert(find(view, "GateState").Text == (if post == "guardGate" then "SHUT" else "OPEN"))
+					assert(not text(view, results[post .. wave].phaseEvents[step + 1].text))
+				end
+			end
+			previous.Activated:Fire()
+			assert(c.revealedEvents == step and c.trial.drill.focus, "stale view replaced the comparison")
+			press("DefenseChange")
+			assert(not c.trial.drill.focus and c.revealedEvents == #c.result.phaseEvents)
+			assert(text(build(c, width), "Keep 16") and #sent == before + 3)
 		end
 		if wave == 1 then press("NextWave") end
 	end

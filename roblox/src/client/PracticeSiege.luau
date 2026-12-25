@@ -1036,6 +1036,13 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 	end)
 
 	if drill then
+		local function showRecord(record: any)
+			self.result = record
+			self.revealedEvents = if drill.focus then drill.focus.step else #record.phaseEvents
+			self.status = if drill.focus then drill.focus.title .. "\n" .. drill.focus.lines
+				else Drill.describe(drill, record, Review)
+			self.refresh()
+		end
 		local choices = row(root, 44)
 		for index, post in Drill.posts do
 			local active = drill.post == post.id
@@ -1046,9 +1053,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 				-- wave or leaving practice discards both, never saving a post.
 				local record = drill.records[post.id]
 				if record then
-					self.result, self.revealedEvents = record, #record.phaseEvents
-					self.status = Drill.describe(drill, record, Review)
-					self.refresh()
+					showRecord(record)
 				else
 					self:_submit()
 				end
@@ -1057,7 +1062,20 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 			choice.Size = UDim2.new(0.5, -3, 1, 0)
 			choice.Active, choice.AutoButtonColor = not self.busy, not self.busy
 		end
-		if drill.records.guardGate and drill.records.holdKeep then
+		local compared = drill.records.guardGate and drill.records.holdKeep
+		if compared then
+			local difference = Drill.difference(drill, Review)
+			if difference then
+				local focus = button(root, if drill.focus then "Full report" else "Show first change",
+					Color3.fromRGB(65, 58, 105), function()
+						if self.uiRevision ~= revision or self.busy or not self.result then return end
+						drill.focus = if drill.focus then nil else difference
+						showRecord(self.result)
+					end)
+				focus.Name = "DefenseChange"
+			end
+		end
+		if compared and not drill.focus then
 			local change = button(root, if drill.wave == 1 then "Face the second army" else "Replay the first army", Color3.fromRGB(43, 94, 83), function()
 				if self.uiRevision ~= revision or self.busy then return end
 				self:_defend(if drill.wave == 1 then 2 else 1)
@@ -1230,7 +1248,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 
 	if self.result then
 		local events = self.result.phaseEvents
-		if self.revealedEvents >= #events then
+		if self.revealedEvents >= #events and not (drill and drill.focus) then
 			local win = if drill then self.result.outcome == "defenderWin" else self.result.outcome == "attackerWin"
 			local outcome = card(root, if win then Color3.fromRGB(42, 76, 49) else Color3.fromRGB(85, 47, 43))
 			local outcomeLabel = label(outcome, if self.result.outcome == "attackerWin" then "FORT TAKEN" else "FORT HELD", 17, true)
@@ -1257,7 +1275,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 				label(eventCard, phase .. (if loss > 0 then "  ·  " .. loss .. " lost" else ""), 12, true)
 				label(eventCard, tostring(event.text or "The realm returned no reason for this stage."), 14)
 			end
-			if self.revealedEvents < #events and not echoPaused then
+			if self.revealedEvents < #events and not echoPaused and not (drill and drill.focus) then
 				label(root, if self.manual then "Paused. Choose Next to continue." else "The assault is moving to the next stage…", 13)
 			end
 		end

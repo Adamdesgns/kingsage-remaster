@@ -38,16 +38,25 @@ local function account(result: any): string
 	return string.format("%s   /   Gate %d   ·   Block %d   ·   Keep %d", verdict, team.gate, team.barricade, team.keep)
 end
 
+function Drill.difference(state: any, review: any)
+	local one, two = state.records.guardGate, state.records.holdKeep
+	if not one or not two then return nil end
+	local step = review.firstChange(one, two)
+	if not step then return nil end
+	local event, other = one.phaseEvents[step], two.phaseEvents[step]
+	if not event or not other then return nil end
+	return {
+		step = step,
+		title = string.format("First change   /   %s, step %d", string.upper(event.phase), step),
+		lines = "Guard gate   /   " .. event.text .. "\nHold keep   /   " .. other.text,
+	}
+end
+
 function Drill.describe(state: any, result: any, review: any): string
 	local one, two = state.records.guardGate, state.records.holdKeep
 	if one and two then
-		local changed = ""
-		local i = review.firstChange(one, two)
-		if i and one.phaseEvents[i] and two.phaseEvents[i] then
-			local event, other = one.phaseEvents[i], two.phaseEvents[i]
-			changed = string.format("\nFirst change   /   %s, step %d\n%s\n%s",
-				string.upper(event.phase), i, "Guard gate   /   " .. event.text, "Hold keep   /   " .. other.text)
-		end
+		local change = Drill.difference(state, review)
+		local changed = if change then "\n" .. change.title .. "\n" .. change.lines else ""
 		return account(one) .. "\n" .. account(two) .. changed
 	end
 	return account(result) .. "\nTry the other defense against the same routes."
