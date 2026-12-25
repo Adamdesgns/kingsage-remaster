@@ -1520,6 +1520,22 @@ local function dangerPending(): boolean
 	return (watch and watch[1] ~= nil) or openBattle() ~= nil or waitingMarch() ~= nil
 end
 
+-- Running only fires on speed changes. A player already walking when a
+-- prompt is activated can pass its radius without sending another event.
+local function inStoryRange(prompt: ProximityPrompt): boolean
+	local anchor, character = prompt.Parent, player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not anchor or not anchor:IsA("BasePart") or not anchor:IsDescendantOf(workspace)
+		or not root or not root:IsA("BasePart") then return false end
+	if prompt.Name == "ReadOar" then
+		if not prompt:FindFirstAncestor("FerrymansChair") then return false end
+	else
+		local detail = ownerDetailRoot(prompt)
+		if not detail or not myVillage(tostring(detail:GetAttribute("VillageId"))) then return false end
+	end
+	return (anchor.Position - root.Position).Magnitude <= prompt.MaxActivationDistance
+end
+
 local function openTableTraining(villageId: string, defend: boolean)
 	if not inTableView or activeTab ~= "war" or practiceOpen or latest.status ~= "online" or latest.outdated
 		or not latest.snapshot or dangerPending() then return end
@@ -2516,7 +2532,8 @@ end
 -- One listener also handles the chair streaming out and back in. Stories
 -- always yield to real orders, sightings, respawns and connection failures.
 local function interruptStory()
-	local urgent = battleCall.Visible or dangerPending()
+	local origin = MerlinCouncil.currentPrompt() or (practiceOpen and practiceSiege.originPrompt)
+	local urgent = battleCall.Visible or dangerPending() or (origin and not inStoryRange(origin))
 	if latest.status ~= "online" or latest.outdated or urgent then
 		MerlinCouncil.close()
 		if inTableView and practiceOpen and (practiceSiege.trial or urgent) then
@@ -2540,7 +2557,9 @@ game:GetService("ProximityPromptService").PromptTriggered:Connect(function(promp
 	else
 		return
 	end
+	if not inStoryRange(prompt) then return end
 	local function train()
+		if not inStoryRange(prompt) then return end
 		local home = ownerDetailRoot(prompt)
 		if not home or not home:IsDescendantOf(workspace) or inTableView or inBattleView or battleCall.Visible
 			or latest.status ~= "online" or latest.outdated or not latest.snapshot then return end
@@ -2555,6 +2574,7 @@ game:GetService("ProximityPromptService").PromptTriggered:Connect(function(promp
 		if inTableView then
 			activeTab = "war"
 			openTableTraining(id, defend)
+			if practiceOpen then practiceSiege.originPrompt = prompt end
 		end
 	end
 	if defend then
@@ -2807,6 +2827,7 @@ end
 task.spawn(function()
 	while true do
 		task.wait(0.25)
+		if MerlinCouncil.isOpen() or (practiceOpen and practiceSiege.originPrompt) then interruptStory() end
 		local now = nowServerSeconds()
 		herald.tick(now)
 		tick(panelRows, now, "  ")

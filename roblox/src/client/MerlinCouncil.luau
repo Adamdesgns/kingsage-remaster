@@ -98,6 +98,10 @@ function Council.holds(prompt: ProximityPrompt): boolean
 	return selected == prompt
 end
 
+function Council.currentPrompt(): ProximityPrompt?
+	return selected
+end
+
 function Council.isOpen(): boolean
 	return container ~= nil
 end

@@ -229,6 +229,7 @@ function PracticeSiege.new(submit: Submit, refresh: () -> ()): any
 		objectives = objectives,
 		selectedSquad = Config.SQUADS[1].id,
 		trial = nil,
+		originPrompt = nil :: ProximityPrompt?,
 		saved = nil,
 		tapMode = false,
 		uiRevision = 0,
@@ -315,6 +316,9 @@ function Controller:beginDefense()
 end
 
 function Controller:hide()
+	-- A reset or a switch to Elin keeps the same physical lesson. Leaving
+	-- it must not bind a later War Table visit to the old prompt.
+	self.originPrompt = nil
 	self.uiRevision += 1
 	if self.trial then
 		local saved = self.saved

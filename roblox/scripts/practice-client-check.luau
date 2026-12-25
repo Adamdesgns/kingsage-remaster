@@ -837,6 +837,8 @@ for _, width in { 320, 390 } do
 	c:hide()
 	assert(c:beginTrial(nil))
 	assert(not c:beginTrial(nil), "second trial overwrote the free draft")
+	local origin = { Name = "MeetMerlin" }
+	c.originPrompt = origin
 	local first = screen()
 	assert(text(first, "Cast Second Sight") and text(first, "No real troops spent"))
 	assert(not text(first, "Try this plan") and not text(first, "Waylight"))
@@ -896,13 +898,13 @@ for _, width in { 320, 390 } do
 	callbacks[pending](accepted(c))
 	assert(not c.busy and c.result == memory)
 	press("ResetPracticeSiege")
-	assert(not c.trial.first and not c.result)
+	assert(not c.trial.first and not c.result and c.originPrompt == origin)
 	press("SubmitPracticeSiege")
 	local last = #sent
 	press("BackToWar")
 	callbacks[last](accepted(c))
 	drainTasks()
-	assert(not c.trial and not c.visible and not c.busy and c.tapMode)
+	assert(not c.trial and not c.visible and not c.busy and c.tapMode and not c.originPrompt)
 	assert(fingerprint(c:_request()) == freeDraft, "trial overwrote the ordinary plan")
 	for _, request in sent do assert(request.kind == "practiceSiege") end
 end

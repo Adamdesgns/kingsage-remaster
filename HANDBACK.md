@@ -1,6 +1,6 @@
 # Kingsmarch | The Lake’s Debt
 
-**December 25, 2026** · `feat/merlin-siege-codex` · Built on `f65db0c`
+**December 25, 2026** · `feat/merlin-siege-codex` · Built on `066c6eb`
 
 Find Merlin and choose **The Lake’s Debt**. Cast **Water Sight**. Tap the mill or the river to spend Elin’s one story stone. Try the bridge first, then **Ride later**, cast again and mend the wall. Both trips take 2:11 with the bridge. In the later telling the north rider reaches the stones 4.609 seconds after the water clears. Mending the wall preserves the flour and the north rider arrives in 2:11. The south rider still needs 5:11. [Compare both endings](docs/verification/lakes-debt.svg).
 
@@ -18,7 +18,7 @@ At the bottom of the practice board the full 44-pixel flag target now stays on t
 
 Offline only, two distinct fictional contributors can rebuild the crossing. In rain, the next trip takes 131 seconds instead of 311. A trip already accepted keeps its time. The plaque shows the year and only the names still opted in. Stock and receipts stay private. This single-writer simulation has no account or economy connection.
 
-Next, check leaving interaction range while already walking. The current movement hook depends on a new speed event and can miss a steady walk. Keep live transfer, rewards, ownership decisions, mobile sign-off and starter settings separate. Dated entries below are earlier checkpoints.
+Walking away from an open book or lesson now closes it even when the player was already moving. The existing quarter-second check uses the prompt’s own radius and current ownership. The War Table has no dependency on Merlin’s distance. Next, rehearse a sealed defense at dawn with a saved event list before offering it in the book. Keep live transfer, rewards, ownership decisions, mobile sign-off and starter settings separate. Dated entries below are earlier checkpoints.
 
 ---
 

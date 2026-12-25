@@ -121,7 +121,7 @@ end
 local objects = {}
 local function create(class: string, name: string?, parent: any?): any
 	local item: any = { ClassName = class, Name = name or class, Parent = parent, Destroying = signal(), AncestryChanged = signal(), Activated = signal() }
-	function item:IsA(kind) return self.ClassName == kind end
+	function item:IsA(kind) return self.ClassName == kind or (kind == "BasePart" and self.ClassName == "Part") end
 	function item:GetAttribute(key) return self[key] end
 	function item:GetDescendants()
 		local nodes = {}
@@ -152,12 +152,20 @@ local function create(class: string, name: string?, parent: any?): any
 	return item
 end
 local gui, root = create("ScreenGui"), create("Model")
-local merlin = create("ProximityPrompt", "MeetMerlin", root)
+local merlin = create("ProximityPrompt", "MeetMerlin", create("Part", "Mantle", root))
 local world = create("Workspace")
 local chair = create("Model", "FerrymansChair", world)
 local oar = create("ProximityPrompt", "ReadOar", create("Part", "Blade", chair))
 root.Parent = world
 local avatar = { CharacterRemoving = signal(), UserId = 12 }
+avatar.Character = create("Model", "Character", world)
+local feet = create("Part", "HumanoidRootPart", avatar.Character)
+local function stand(distance)
+	feet.Position = rb.Vector3.new(0, 3, distance)
+end
+stand(4)
+merlin.Parent.Position, oar.Parent.Position = rb.Vector3.new(0, 3, 0), rb.Vector3.new(0, 3, 0)
+merlin.MaxActivationDistance, oar.MaxActivationDistance = 9, 15
 local input = { InputBegan = signal(), GetLastInputType = function() return rb.Enum.UserInputType.Gamepad1 end }
 local selection: any = { GetGuiInset = function() return rb.Vector2.new(0, 36), rb.Vector2.new(0, 12) end }
 local promptEvent, warning, resize = signal(), signal(), signal()
@@ -228,9 +236,11 @@ local function exitTableView() leave() inTableView, practiceOpen = false, false 
 	section("local function refreshLocalPromptAvailability(", "local function installPrivateDetail("),
 	section("local function openBattle(): any", "local function openTableTraining("),
 	section("local function interruptStory()", "battleCall.Activated:Connect("),
-	"return function() interruptStory() refreshLocalPromptAvailability() end",
+	"return function() interruptStory() refreshLocalPromptAvailability() end, function()",
+	section("if MerlinCouncil.isOpen() or (practiceOpen", "local now = nowServerSeconds()"),
+	"end",
 }, "\n")
-local refresh = luau.load(bridge, { environment = env })()
+local refresh, quarterTick = luau.load(bridge, { environment = env })()
 local function find(name: string): any return gui:FindFirstChild(name, true) end
 local function node(name: string): any return assert(find(name), "Missing " .. name) end
 local function press(name: string)
@@ -243,7 +253,7 @@ local function closed()
 	assert(not find("MerlinCouncil") and not env.MerlinCouncil.isOpen())
 	assert(next(resize.listeners) == nil and next(input.InputBegan.listeners) == nil)
 end
-root.VisibilityLayer, root.OwnerUserId = "OwnerDetail", 99
+root.VisibilityLayer, root.OwnerUserId, root.VillageId = "OwnerDetail", 99, "home"
 merlin.Enabled, oar.Enabled = true, true
 speak()
 closed()
@@ -268,6 +278,7 @@ latest.snapshot.merlinMemory = memory
 root.VillageId, root.CenterX, root.CenterZ = "home", 805, 604
 local captain = create("Model", "CaptainElin", root)
 local drill = create("ProximityPrompt", "TrainDefense", create("Part", "Hinge", captain))
+drill.Parent.Position, drill.MaxActivationDistance = rb.Vector3.new(0, 3, 0), 10
 local duplicate = create("ProximityPrompt", "TrainDefense", root)
 drill.Enabled, duplicate.Enabled = true, true
 promptEvent:fire(duplicate, avatar)
@@ -309,6 +320,50 @@ closed()
 assert(trials == 1, "transferred keep opened magic training")
 root.OwnerUserId = avatar.UserId
 print("PASS  the owned wizard alone can open training, a real warning interrupts, stale and transferred prompts cannot reopen")
+-- Running need not fire a second time if the player was already walking
+-- when a prompt opened. Simulate displacement without a speed change.
+for _, place in { merlin, oar } do
+	stand(place.MaxActivationDistance)
+	promptEvent:fire(place, avatar)
+	quarterTick()
+	assert(find("MerlinCouncil"), "closed at exact range")
+	stand(place.MaxActivationDistance + 0.01)
+	quarterTick()
+	assert(not find("MerlinCouncil"), "kept reading out of range at " .. place.Name)
+	promptEvent:fire(place, avatar)
+	closed()
+end
+stand(4)
+speak()
+stand(20)
+press("MagicLesson")
+closed()
+assert(not env.practiceOpen and trials == 1, "walked away before training began")
+for _, place in { merlin, drill } do
+	stand(4)
+	promptEvent:fire(place, avatar)
+	if place == merlin then press("MagicLesson") end
+	stand(place.MaxActivationDistance)
+	quarterTick()
+	assert(env.practiceOpen and env.inTableView)
+	stand(20)
+	quarterTick()
+	assert(not env.practiceOpen and not env.inTableView, "lesson stayed open out of range")
+end
+stand(4)
+speak()
+feet.Parent = nil
+quarterTick()
+closed()
+feet.Parent = avatar.Character
+refresh()
+speak()
+root.VillageId = "captured"
+quarterTick()
+closed()
+root.VillageId = "home"
+refresh()
+print("PASS  book, oar and both lessons yield to distance, lost character and late taps without a new Running event")
 speak()
 assert(not find("LastLight"), "old snapshot should keep the original story only")
 press("CloseStory")

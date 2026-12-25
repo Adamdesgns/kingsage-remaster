@@ -191,7 +191,7 @@ local function context(width: number): any
 		battleCall = { Visible = false }, villageLabel = tostring,
 		MarchBriefing = require("../src/shared/MarchBriefing"), TimeUtil = { isoToEpoch = tonumber },
 		nowServerSeconds = function() return 100 end,
-		MerlinCouncil = { close = function() end, holds = function() return false end },
+		MerlinCouncil = { currentPrompt = function() return nil end, close = function() end, holds = function() return false end },
 		Instance = { new = instance }, Enum = enum, UDim = { new = dim },
 		UDim2 = { new = dim2, fromOffset = function(x, y) return dim2(0, x, 0, y) end },
 		Color3 = { new = function(...) return { ... } end, fromRGB = function(...) return { ... } end },
@@ -365,6 +365,8 @@ for field, warning in {
 	ctx.flush()
 	assert(findText(ctx.api.state().panel, "Play as Merlin")).Activated:Fire()
 	check(field .. " clearing permits training during an ordinary return", ctx.api.state().practice and ctx.planner.trial)
+	ctx.api.interrupt()
+	check(field .. " War Table lesson stays independent of a physical prompt", ctx.api.state().practice and not ctx.planner.originPrompt)
 	ctx.snapshot[field] = { warning }
 	ctx.api.interrupt()
 	check(field .. " interrupts practice before the banner repaints", not ctx.api.state().inTable and not ctx.planner.trial and #ctx.sent == 0)
