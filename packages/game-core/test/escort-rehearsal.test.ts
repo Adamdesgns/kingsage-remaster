@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { addArmies } from "../src/warfare.ts";
-import { openEscort, escortAction, readEscort } from "../src/escort-rehearsal.ts";
+import { planFrontierTravel } from "../src/frontier-travel.ts";
+import { openEscort, advanceEscort, escortAction, readEscort } from "../src/escort-rehearsal.ts";
 
 const t = 10_000;
 const cutoff = 70_000;
@@ -105,4 +106,86 @@ test("the scout reaches Ring Fort first and the rally stays underway until both 
   assert.deepEqual(late.state, { ...full, clock: guard.arrivesMs + 86_400_000 });
   assert.deepEqual(full.cities, sent.cities);
   assert.equal(readEscort(full, "elin")!.receipt, null);
+});
+
+function watch() {
+  const initial = openEscort(t, cutoff, 60_000);
+  const asked = escortAction(initial, "rowan", t, request).state;
+  const ready = escortAction(asked, "elin", t + 1, rally).state;
+  const a = accept(ready, "rowan");
+  const b = accept(ready, "toma");
+  const waiting = escortAction(ready, "rowan", t + 2, a).state;
+  const sent = escortAction(waiting, "toma", t + 3, b).state;
+  return { initial, ready, waiting, sent, a, b };
+}
+
+test("a finite watch starts at assembly and restores both escorts once on their own roads", () => {
+  const { initial, sent, a, b } = watch();
+  const scout = readEscort(sent, "toma")!.receipt!;
+  const guard = readEscort(sent, "rowan")!.receipt!;
+  const departure = guard.arrivesMs + 60_000;
+  assert.equal(guard.home!.departedMs, departure);
+  assert.equal(scout.home!.departedMs, departure);
+  assert.equal(guard.home!.arrivesMs, departure + guard.watch!.travelHomeMs);
+  assert.equal(scout.home!.arrivesMs, departure + scout.watch!.travelHomeMs);
+  assert.ok(scout.home!.arrivesMs < guard.home!.arrivesMs);
+  for (const escort of [scout, guard]) {
+    const back = planFrontierTravel({
+      seed: "gate-b-emberfall", origin: { x: 2, y: 3 }, directions: ["N"],
+      army: escort.army, route: "road", departedMs: departure,
+    });
+    assert.equal(back.legs[0].from.regionId, escort.destination);
+    assert.equal(back.legs.at(-1)!.to.regionId, "v1:2:2");
+    assert.equal(back.arrivesMs, escort.home!.arrivesMs);
+  }
+  const waiting = advanceEscort(copy(sent), departure - 1);
+  assert.equal(waiting.status, "assembled");
+  const going = advanceEscort(copy(waiting), departure);
+  assert.equal(going.status, "returning");
+  assert.deepEqual(going.cities, sent.cities);
+  const first = advanceEscort(copy(going), scout.home!.arrivesMs);
+  assert.equal(first.status, "returning");
+  assert.deepEqual(first.cities.toma, initial.cities.toma);
+  assert.deepEqual(first.cities.rowan, sent.cities.rowan);
+  assert.equal(readEscort(first, "toma")!.receipt!.home!.arrivedMs, scout.home!.arrivesMs);
+  assert.equal(readEscort(first, "rowan")!.receipt!.home!.arrivedMs, null);
+  const full = advanceEscort(copy(first), guard.home!.arrivesMs);
+  assert.equal(full.status, "home");
+  assert.deepEqual(full.cities, initial.cities);
+  assert.deepEqual(advanceEscort(copy(sent), full.clock), full);
+  assert.deepEqual(advanceEscort(copy(full), full.clock), full);
+  const yesterday = escortAction(copy(sent), "toma", full.clock + 86_400_000, b);
+  assert.deepEqual(yesterday.state, { ...full, clock: yesterday.state.clock });
+  assert.deepEqual(escortAction(copy(full), "rowan", full.clock, a).state, full);
+  assert.equal(readEscort(full, "elin")!.receipt, null);
+  assert.equal(readEscort(full, "elin")!.order, null);
+  assert.equal(readEscort(full, "outsider"), null);
+  assert.equal(readEscort(full, "toma")!.receipt!.army.axe, 0);
+  assert.equal(readEscort(full, "rowan")!.receipt!.army.lightCavalry, 0);
+});
+
+test("a changed watch requires new consent and an already accepted return survives a block", () => {
+  const { initial, waiting, sent, b } = watch();
+  const changed = copy(waiting);
+  changed.stayMs = 1;
+  const stopped = escortAction(changed, "toma", t + 3, b);
+  assert.equal(stopped.refusal, "CHANGED");
+  assert.equal(stopped.state.status, "cancelled");
+  assert.deepEqual(stopped.state.cities, initial.cities);
+  const blocked = escortAction(copy(sent), "toma", t + 4, { kind: "block" }).state;
+  const home = advanceEscort(copy(blocked), sent.receipts.rowan!.home!.arrivesMs);
+  assert.equal(readEscort(home, "toma"), null);
+  assert.equal(home.status, "home");
+  assert.deepEqual(home.cities, initial.cities);
+  for (const bad of [0, -1, 1.5, Number.NaN]) assert.throws(() => openEscort(t, cutoff, bad), RangeError);
+});
+
+test("a guard trained while the escort was away is still present after the return", () => {
+  const { initial, sent } = watch();
+  const before = advanceEscort(sent, sent.receipts.rowan!.home!.arrivesMs - 1);
+  before.cities.rowan.spear += 1;
+  const home = advanceEscort(copy(before), before.clock + 1);
+  assert.equal(home.cities.rowan.axe, initial.cities.rowan.axe);
+  assert.equal(home.cities.rowan.spear, initial.cities.rowan.spear + 1);
+  assert.deepEqual(advanceEscort(copy(home), home.clock), home);
 });
