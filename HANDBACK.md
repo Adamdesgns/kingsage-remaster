@@ -1,8 +1,12 @@
-# Kingsmarch | The Lake’s Debt
+# Kingsmarch | The King Who Waited
 
-**December 25, 2026** · `feat/merlin-siege-codex` · Built on `066c6eb`
+**December 25, 2026** · `feat/merlin-siege-codex` · Built on `a154737`
 
-Find Merlin and choose **The Lake’s Debt**. Cast **Water Sight**. Tap the mill or the river to spend Elin’s one story stone. Try the bridge first, then **Ride later**, cast again and mend the wall. Both trips take 2:11 with the bridge. In the later telling the north rider reaches the stones 4.609 seconds after the water clears. Mending the wall preserves the flour and the north rider arrives in 2:11. The south rider still needs 5:11. [Compare both endings](docs/verification/lakes-debt.svg).
+Walk to Merlin and choose **The King Who Waited**. Pick **Guard gate**, seal the orders, cast **First Light**, then **Read ashes**. The first attack breaks at the gate on step 5 and 36 defenders survive. Next night, try the same orders before rewinding to **Hold keep**. The gate falls either way. The last stand on step 12 saves 13 with the keep reserve. [Supper and dawn](docs/verification/cold-supper.svg) shows the same empty chair after the candle burns down.
+
+The two nights play Elin’s drills in reverse order. These are private, prepared stories. `node --experimental-strip-types scripts/check-standing-practice.mjs` compares all four Luau orders against the resolver and the same sealed rehearsal restored after the bell and dawn. The saved event list belongs to a disposable simulation. Closing the book resets the story. City orders, attendance rules and live battle saves stay separate.
+
+For **The Lake’s Debt**, cast **Water Sight**. Tap the mill or the river to spend Elin’s one story stone. Try the bridge first, then **Ride later**, cast again and mend the wall. Both trips take 2:11 with the bridge. In the later telling the north rider reaches the stones 4.609 seconds after the water clears. Mending the wall preserves the flour and the north rider arrives in 2:11. The south rider still needs 5:11. [Compare both endings](docs/verification/lakes-debt.svg).
 
 The route calculation now runs through the same crossing in both directions. The two repairs are alternatives inside a story. There is no player donation, stored choice or real mill upgrade. An incoming sighting, open battle or army waiting at the wall blocks practice and stories even if the warning has yet to appear.
 
@@ -12,13 +16,13 @@ The nine-region atlas supplies the routes. The memory carries fixed, tested trav
 
 Also available in the same book are **Ring Fort** and **The Last Light**. Choosing a road in Saltmarsh still starts **The Thirteenth Chair**. Find Captain Elin at the gate for defense practice. Use **War → Practice siege** to draw freely. On foot, tap **Orders** or **Reports** for the Herald.
 
-Run `npm run verify:kingsmarch` with Node, Lune and Rojo. The last complete pass covered 165 core tests, 178 server tests including 78 Roblox checks, 77 Luau files, 35 connection checks and all three place builds. Both map and story callbacks ran at simulated sizes with no real players. Finish the [field test](docs/verification/2026-12-25-ring-fort.md) in Studio and on a phone before accepting the planner. G-01 still needs the recording and five unfamiliar players. Main and published worlds remain untouched.
+Run `npm run verify:kingsmarch` with Node, Lune and Rojo. The last complete pass covered 175 core tests, 178 server tests including 78 Roblox checks, 80 Luau files, 35 connection checks and all three place builds. Both map and story callbacks ran at simulated sizes with no real players. Finish the [field test](docs/verification/2026-12-25-ring-fort.md) in Studio and on a phone before accepting the planner. G-01 still needs the recording and five unfamiliar players. Main and published worlds remain untouched.
 
 At the bottom of the practice board the full 44-pixel flag target now stays on the canvas. A stationary press preserves the route. An explicit gate touch after a one-step wobble along the tower run used to leave the gate behind the wall in 33 of 240 simulated traces. All 240 now match the tapped plan for entry and outcome. Larger detours still count. See the [map study](docs/verification/winter-road.svg) for four projected Winter Road layouts.
 
 Offline only, two distinct fictional contributors can rebuild the crossing. In rain, the next trip takes 131 seconds instead of 311. A trip already accepted keeps its time. The plaque shows the year and only the names still opted in. Stock and receipts stay private. This single-writer simulation has no account or economy connection.
 
-Walking away from an open book or lesson now closes it even when the player was already moving. The existing quarter-second check uses the prompt’s own radius and current ownership. The War Table has no dependency on Merlin’s distance. Next, rehearse a sealed defense at dawn with a saved event list before offering it in the book. Keep live transfer, rewards, ownership decisions, mobile sign-off and starter settings separate. Dated entries below are earlier checkpoints.
+Walking away from an open book or lesson now closes it even when the player was already moving. The existing quarter-second check uses the prompt’s own radius and current ownership. The War Table has no dependency on Merlin’s distance. Next, check the full practice board and touch controls in a short landscape viewport. Keep live transfer, rewards, ownership decisions, mobile sign-off and starter settings separate. Dated entries below are earlier checkpoints.
 
 ---
 

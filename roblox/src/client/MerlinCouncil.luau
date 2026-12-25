@@ -131,10 +131,19 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 	local story = scene :: Story.State
 	local chapter = if carving then nil else Beacon.begin(lantern, Story.time)
 	local reading = false
-	local winter: any = nil
-	local lake: any = nil
-	local Lake, LakeScene = optional("LakeMemory"), optional("LakeScene")
-	local Winter, WinterMap = optional("WinterMemory"), optional("WinterMap")
+	local tale: any = nil
+	local volume: any = nil
+	local library = {}
+	local function addChapter(id: string, name: string, title: string, text: string, image: string)
+		if carving then return end
+		local lesson, art = optional(text), optional(image)
+		if lesson and art and type(lesson.begin) == "function" and type(art.mount) == "function" then
+			table.insert(library, { id = id, name = name, title = title, begin = lesson.begin, mount = art.mount })
+		end
+	end
+	addChapter("WinterRoad", "The Winter Road", "WINTER", "WinterMemory", "WinterMap")
+	addChapter("LakeDebt", "The Lake’s Debt", "THE LAKE", "LakeMemory", "LakeScene")
+	addChapter("ColdSupper", "The King Who Waited", "THE HALL", "SupperMemory", "SupperScene")
 	local frame = box(gui, "MerlinCouncil", ink, 5)
 	frame.Active = true
 	frame.AnchorPoint = Vector2.new(0, 0)
@@ -150,7 +159,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		local a, b = GuiService:GetGuiInset()
 		local size = camera.ViewportSize - a - b
 		local width = math.clamp(math.floor(size.X) - 20, 1, 464)
-		local height = math.clamp(math.floor(size.Y) - 20, 1, if carving then 298 elseif reading or winter or lake then 524 else 428)
+		local height = math.clamp(math.floor(size.Y) - 20, 1, if carving then 298 elseif reading or tale then 524 else 428)
 		frame.Size = UDim2.fromOffset(width, height)
 		frame.Position = UDim2.fromOffset(a.X + math.floor((size.X - width) / 2), a.Y + size.Y - height - 10)
 	end
@@ -173,7 +182,10 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		revision += 1
 		local current = revision
 		resize()
-		local page: any = if lake then lake.page() elseif winter then winter.page() elseif reading and chapter then chapter.page() else story.page()
+		local winter = volume and volume.id == "WinterRoad"
+		local lake = volume and volume.id == "LakeDebt"
+		local supper = volume and volume.id == "ColdSupper"
+		local page: any = if tale then tale.page() elseif reading and chapter then chapter.page() else story.page()
 		local old = frame:FindFirstChild("Leaf")
 		if old then old:Destroy() end
 		local leaf = box(frame, "Leaf", ink, 6)
@@ -185,10 +197,10 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		end)
 		close.Size = UDim2.fromOffset(66, 44)
 		close.Position = UDim2.new(1, -66, 0, 0)
-		local speaker = label(leaf, "Speaker", if lake then "MERLIN    /    THE LAKE" elseif winter then "MERLIN    /    WINTER" elseif reading then "MERLIN    /    BEACON" elseif carving then "SALTMARSH" else "MERLIN    /    SALTMARSH", 12, gold)
+		local speaker = label(leaf, "Speaker", if volume then "MERLIN    /    " .. volume.title elseif reading then "MERLIN    /    BEACON" elseif carving then "SALTMARSH" else "MERLIN    /    SALTMARSH", 12, gold)
 		speaker.Size = UDim2.new(1, -70, 0, 24)
-		if lake or winter then
-			local note = label(leaf, if lake then "Riders" else "FirstRide", page.note, 13, sage)
+		if tale then
+			local note = label(leaf, if supper then "Watch" elseif lake then "Riders" else "FirstRide", page.note, 13, sage)
 			note.Position, note.Size = UDim2.fromOffset(0, 24), UDim2.new(1, -70, 0, 21)
 		elseif reading then
 			local moment = label(leaf, "Bell", "Bell held   ·   " .. tostring(page.moment - 1) .. "s earlier", 13, sage)
@@ -236,28 +248,24 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			bar(chart, "Road", page.road, page.limit, page.scale, 0)
 			bar(chart, "Woods", page.woods, page.limit, page.scale, 28)
 		end
-		local function winterChoice(id: string)
-			if current ~= revision or not winter then return end
+		local function taleChoice(id: string)
+			if current ~= revision or not tale then return end
 			if id == "book" then
-				winter = nil
+				tale, volume = nil, nil
 				draw()
-			elseif winter.choose(id) then
+			elseif tale.choose(id) then
 				draw()
 			end
 		end
-		local function lakeChoice(id: string)
-			if current ~= revision or not lake then return end
-			if id == "book" then
-				lake = nil
-				draw()
-			elseif lake.choose(id) then
-				draw()
-			end
-		end
-		if lake then
+		if supper then
+			local hall = box(body, "KingHall", ink, 6)
+			hall.LayoutOrder, hall.Size = 0, UDim2.new(1, -8, 0, 142)
+			local ok = pcall(volume.mount, hall, page.stage, page.post, page.held)
+			if not ok then hall:Destroy() end
+		elseif lake then
 			local well = box(body, "Well", ink, 6)
 			well.LayoutOrder, well.Size = -2, UDim2.new(1, -8, 0, 142)
-			local ok = pcall(LakeScene.mount, well, page.repaired, if page.canPick then lakeChoice else nil, page.mended, page.dryCrossing)
+			local ok = pcall(volume.mount, well, page.repaired, if page.canPick then taleChoice else nil, page.mended, page.dryCrossing)
 			if not ok then well:Destroy() end
 			if page.north and page.south then
 				local trips = box(body, "Journeys", ink, 6)
@@ -278,10 +286,10 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			local map = box(body, "WinterRoadMap", ink, 6)
 			map.LayoutOrder = 0
 			map.Size = UDim2.new(1, -8, 0, 160)
-			local ok = pcall(WinterMap.mount, map, page.raining, page.picked, winterChoice)
+			local ok = pcall(volume.mount, map, page.raining, page.picked, taleChoice)
 			if not ok then map:Destroy() end
 			if not page.picked then
-				local back = button(body, "ReturnToBook", "Back to book", false, function() winterChoice("book") end)
+				local back = button(body, "ReturnToBook", "Back to book", false, function() taleChoice("book") end)
 				back.LayoutOrder = 4
 				back.Size = UDim2.new(1, -8, 0, 44)
 			end
@@ -332,28 +340,19 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 				end)
 				lesson.Size = size
 			end
-			local hasRoad = Winter and WinterMap and Winter.begin and WinterMap.mount
-			local hasLake = Lake and LakeScene and Lake.begin and LakeScene.mount
-			if hasRoad or hasLake then
+			if #library > 0 then
 				local tales = box(body, "RoadTales", ink, 6)
-				tales.LayoutOrder, tales.Size = 0, UDim2.new(1, -8, 0, 48)
-				local width = if hasRoad and hasLake then UDim2.new(0.5, -3, 1, 0) else UDim2.fromScale(1, 1)
-				if hasRoad then
-					local road = button(tales, "WinterRoad", "The Winter Road", false, function()
+				tales.LayoutOrder = 0
+				tales.Size = UDim2.new(1, -8, 0, if #library == 3 then 60 else 48)
+				for i, entry in library do
+					local link = button(tales, entry.id, entry.name, false, function()
 						if current ~= revision then return end
-						winter = Winter.begin()
+						tale, volume = entry.begin(), entry
 						draw()
 					end)
-					road.Size = width
-				end
-				if hasLake then
-					local debt = button(tales, "LakeDebt", "The Lake’s Debt", false, function()
-						if current ~= revision then return end
-						lake = Lake.begin()
-						draw()
-					end)
-					debt.Size = width
-					if hasRoad then debt.Position = UDim2.new(0.5, 3, 0, 0) end
+					local offset = (i - 1) / #library
+					link.Position = UDim2.new(offset, 6 * offset, 0, 0)
+					link.Size = UDim2.new(1 / #library, 6 / #library - 6, 1, 0)
 				end
 			end
 			if chapter then
@@ -367,6 +366,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			end
 		end
 		local hint = if carving then "A carving on the old road"
+			elseif supper then "Practice only. No city orders saved."
 			elseif lake then "Practice only. No stone spent."
 			elseif winter then "Practice   ·   Minutes and seconds"
 			elseif reading and not page.lit then "Practice only. Tap a tower to cast."
@@ -377,12 +377,10 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		local first: TextButton? = nil
 		local n = #page.actions
 		for i, action in page.actions do
-			local item = button(leaf, action.id, action.text, i == 1 and action.id ~= "road" and not (winter and not page.picked) and not (lake and page.canPick), function()
+			local item = button(leaf, action.id, action.text, i == 1 and action.id ~= "road" and not (winter and not page.picked) and not page.canPick, function()
 				if current ~= revision then return end
-				if lake then
-					lakeChoice(action.id)
-				elseif winter then
-					winterChoice(action.id)
+				if tale then
+					taleChoice(action.id)
 				elseif reading and chapter then
 					if action.id == "book" then
 						reading = false

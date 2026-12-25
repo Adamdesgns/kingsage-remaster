@@ -42,6 +42,33 @@ local forecast = process.exec("node", { "--experimental-strip-types", "--input-t
 assert(forecast.ok, forecast.stderr)
 assert(serde.encode("json", Winter.ink) == serde.encode("json", serde.decode("json", forecast.stdout)),
 	"The printed roads have drifted from the generated atlas")
+local Supper = require("../src/client/SupperMemory")
+local restored = process.exec("node", { "--experimental-strip-types", "scripts/check-standing-practice.mjs", "--json" })
+assert(restored.ok, restored.stderr)
+assert(serde.encode("json", Supper.ink) == serde.encode("json", serde.decode("json", restored.stdout)),
+	"The sealed orders must match both Elin's drills and restored outcomes")
+do
+	-- Only rendered actions may change this night. All earlier controls
+	-- must disappear once the seal is impressed, even if tapped twice.
+	local story = Supper.begin()
+	local function choose(id) assert(story.choose(id), id) end
+	local function reject(id)
+		local before = serde.encode("json", story.page())
+		assert(not story.choose(id) and before == serde.encode("json", story.page()), id)
+	end
+	for _, id in { "sealPost", "firstLight", "readAshes", "nextNight", "rewindMeal" } do reject(id) end
+	choose("holdKeep")
+	reject("guardGate")
+	choose("sealPost")
+	for _, id in { "sealPost", "changePost", "guardGate", "readAshes", "nextNight", "rewindMeal" } do reject(id) end
+	choose("firstLight")
+	reject("nextNight")
+	choose("readAshes")
+	reject("nextNight")
+	reject("firstLight")
+	reject("readAshes")
+end
+print("PASS  sealed orders survive the missed bell with exactly the same evidence and no late changes")
 local Lake = require("../src/client/LakeMemory")
 local crossing = process.exec("node", { "--experimental-strip-types", "--input-type=module", "-e",
 	"import { LAKE_MEMORY } from './packages/game-core/src/frontier-repair.ts'; console.log(JSON.stringify(LAKE_MEMORY))" })
@@ -177,6 +204,11 @@ local latest: any = { status = "online", snapshot = { merlinMemory = memory } }
 local info = {}
 local trials, drills = 0, 0
 local mapFault = false
+local supperFault = false
+local actualSupper = luau.load(fs.readFile("roblox/src/client/SupperScene.luau"), { environment = {
+	Instance = { new = create }, Color3 = rb.Color3, ColorSequence = rb.ColorSequence,
+	Vector2 = rb.Vector2, Enum = rb.Enum, UDim = rb.UDim, UDim2 = rb.UDim2,
+} })()
 local lakeFault = false
 local actualLake = luau.load(fs.readFile("roblox/src/client/LakeScene.luau"), { environment = {
 	Instance = { new = create }, Color3 = rb.Color3, ColorSequence = rb.ColorSequence,
@@ -190,6 +222,11 @@ local env: any = {
 	game = { GetService = function(_, key) return assert(services[key], key) end },
 	workspace = world, script = { Parent = { WaitForChild = function(_, key) return key end, FindFirstChild = function(_, key) return key end } },
 	require = function(key)
+		if key == "SupperMemory" then return Supper end
+		if key == "SupperScene" then
+			if supperFault then error("Missing illustration") end
+			return actualSupper
+		end
 		if key == "LakeMemory" then return Lake end
 		if key == "LakeScene" then
 			if lakeFault then error("Missing visiting artist") end
@@ -376,11 +413,15 @@ mapFault = true
 speak()
 assert(not find("WinterRoad") and find("LastLight") and find("MagicLesson"))
 press("CloseStory")
-mapFault, lakeFault = false, true
+mapFault, lakeFault, supperFault = false, true, true
 speak()
 assert(not find("LakeDebt") and find("WinterRoad") and node("WinterRoad").Size.X.Scale == 1)
 press("CloseStory")
 lakeFault = false
+speak()
+assert(not find("ColdSupper") and node("LakeDebt").Position.X.Scale == 0.5 and node("WinterRoad").Size.X.Scale == 0.5)
+press("CloseStory")
+supperFault = false
 speak()
 local spells = node("PlayAsMerlin")
 assert(spells.LayoutOrder < node("Heading").LayoutOrder and spells.Size.Y.Offset >= 44)
@@ -389,7 +430,58 @@ press("woods")
 local previous = node("Line").Text
 local function roadButton(id) return assert(node("Leaf"):FindFirstChild(id)) end
 local function mapButton(id) return assert(node("WinterMap"):FindFirstChild(id)) end
-assert(node("LakeDebt").Position.X.Scale == 0.5 and node("WinterRoad").Size.X.Scale == 0.5)
+for _, width in { 268, 292, 338, 432 } do
+	local right = -6
+	for _, id in { "WinterRoad", "LakeDebt", "ColdSupper" } do
+		local link = node(id)
+		local x = link.Position.X.Scale * width + link.Position.X.Offset
+		local w = link.Size.X.Scale * width + link.Size.X.Offset
+		assert(x >= right + 5.9 and w >= 85 and link.Parent.Size.Y.Offset >= 58)
+		right = x + w
+	end
+	assert(math.abs(right - width) < 0.01)
+end
+do
+	press("ColdSupper")
+	assert(node("Heading").Text == "The King Who Waited" and find("Steam") and not find("Seal"))
+	press("guardGate")
+	assert(node("Prompt").Text:find("17 at the gate"))
+	local old = node("sealPost")
+	press("changePost")
+	old.Activated:fire()
+	local function night(post, held, left, step)
+		local previousChoice = node(post)
+		press(post)
+		assert(node("Prompt").Text:find(if post == "guardGate" then "10 at the keep" else "16 at the keep"))
+		local change = node("changePost")
+		press("sealPost")
+		change.Activated:fire()
+		previousChoice.Activated:fire()
+		assert(find("Seal") and not find("Steam") and not find("changePost") and not find("guardGate"))
+		assert(find(if post == "guardGate" then "GateImpression" else "KeepImpression"))
+		local dawn = node("firstLight")
+		press("firstLight")
+		assert(find(if held then "Banner" else "FallenBanner") and not find("Flame"))
+		assert(node("Line").Text:find(if held then left .. " defenders" else "fort fell"))
+		assert(not find("nextNight"))
+		press("readAshes")
+		dawn.Activated:fire()
+		assert(node("Line").Text:find("Step " .. step) and (find("nextNight") ~= nil) == held)
+	end
+	night("holdKeep", false, 0, 5)
+	press("rewindMeal")
+	night("guardGate", true, 36, 5)
+	press("nextNight")
+	assert(node("Watch").Text:find("Second night") and not find("Seal"))
+	night("guardGate", false, 0, 12)
+	press("rewindMeal")
+	night("holdKeep", true, 13, 12)
+	press("nextNight")
+	assert(node("Watch").Text:find("First night") and not find("Seal"))
+	press("book")
+	assert(node("Line").Text == previous)
+end
+print("PASS  both supper nights, all four defenses, stale seals, missed bell, dawn, ashes and reset")
 local function ride(name, clock)
 	assert(node("Journeys"):FindFirstChild(name).Text:find(clock), name .. " does not take " .. clock)
 end
@@ -476,9 +568,17 @@ for _, danger in {
 	{ "watchReports", { status = "approaching" } },
 } do
 	speak()
-	press("LakeDebt")
-	press("waterSight")
-	local lateInput = site("bridge")
+	local lateInput
+	if danger[1] == "battleSessions" then
+		press("ColdSupper")
+		press("guardGate")
+		press("sealPost")
+		lateInput = node("firstLight")
+	else
+		press("LakeDebt")
+		press("waterSight")
+		lateInput = site("bridge")
+	end
 	latest.snapshot[danger[1]] = { danger[2] }
 	assert(not battleCall.Visible)
 	refresh()
@@ -491,7 +591,7 @@ for _, danger in {
 	latest.snapshot[danger[1]] = nil
 	refresh()
 end
-print("PASS  all three urgent snapshots interrupt the lake and block stories before a banner paints")
+print("PASS  all three urgent snapshots interrupt stories and block late inputs before a banner paints")
 speak()
 press("woods")
 assert(node("Line").Text == previous)
