@@ -1,6 +1,8 @@
-# Kingsmarch | Reading the gate and returning to the Great Hall
+# Kingsmarch | Merlin’s Echo at Ring Fort
 
-**December 25, 2026** · `feat/merlin-siege-codex` · Built on `d891e16`
+**December 25, 2026** · `feat/merlin-siege-codex` · Built on `e5d2976`
+
+Choose **Play as Merlin → Ring Fort** and cast **Second Sight**. Cast **Echo** on **Gate**, **East**, then **Riders**. The gate opens on step 4. The east tower falls on step 6. The Riders still hit the stone on step 9. Choose **End**, then select GATE as the landing and cast **Waylight**. Echo now shows the same gate and tower events, but this time the Riders enter on step 9. **Turn back time** restores the first vision. Echo reads the accepted report without sending a second order. The button tests use the actual resolver at 320 and 390 pixels.
 
 **War → Practice siege.** Try the default routes. Pause at the first wall event. GATE changes to OPEN on a successful gate attack or SHUT if it holds or no team went there. Back restores the original label. Selecting another squad or switching between taps and drawing keeps the paused explanation. The final scorecard used to appear before the first event. Now it waits for the last step or Show all. On a second run, First change reveals the two outcomes and the first differing event together.
 

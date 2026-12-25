@@ -43,6 +43,21 @@ function Trial.wall(result: any): any?
 	return nil
 end
 
+-- Echo revisits the recorded decisions. A missing event cannot be cast.
+function Trial.echoes(result: any): { [string]: number }
+	local steps = { ["end"] = #result.phaseEvents }
+	local riders = Trial.wall(result)
+	for index, event in result.phaseEvents do
+		if event == riders then
+			steps.riders = index
+		elseif (event.feature == "gate" or event.feature == "eastTower")
+			and (event.code == "objectiveWon" or event.code == "objectiveHeld" or event.code == "objectiveSkipped") then
+			steps[event.feature] = index
+		end
+	end
+	return steps
+end
+
 local function lastWord(result: any): string
 	return if result.outcome == "attackerWin" then "Taken" else "Held"
 end

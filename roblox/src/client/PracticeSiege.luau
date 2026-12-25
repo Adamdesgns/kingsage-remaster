@@ -356,7 +356,7 @@ end
 function Controller:_aim(id: string)
 	local trial = self.trial
 	if not trial or trial.drill or not trial.first or self.busy or not self.visible then return end
-	trial.anchor, trial.last = id, nil
+	trial.anchor, trial.last, trial.echo = id, nil, nil
 	self.routes, self.objectives = Trial.plan(id)
 	self.result = nil
 	self.replayToken += 1
@@ -371,7 +371,7 @@ function Controller:_rewind()
 	self.requestToken += 1
 	self.replayToken += 1
 	self.busy = false
-	trial.anchor, trial.last = nil, nil
+	trial.anchor, trial.last, trial.echo = nil, nil, nil
 	self.routes, self.objectives = Trial.plan(nil)
 	self.result, self.revealedEvents = trial.first, #trial.first.phaseEvents
 	local event = Trial.wall(trial.first)
@@ -464,7 +464,9 @@ function Controller:_drawRoutes()
 		end
 	end
 	local current = typeof(events) == "table" and events[self.revealedEvents] or nil
-	if self.trial and not self.trial.drill and self.result then current = Trial.wall(self.result) or current end
+	if self.trial and not self.trial.drill and not self.trial.echo and self.result then
+		current = Trial.wall(self.result) or current
+	end
 	if current and typeof(current.position) == "table" then
 		local review = self.comparison
 		if review and review.jump == self.revealedEvents and review.previous then
@@ -1057,6 +1059,29 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 			change.Name = "NextWave"
 		end
 	elseif trial then
+		if trial.first and self.result then
+			local result = self.result
+			local steps = Trial.echoes(result)
+			if steps.gate and steps.eastTower and steps.riders then
+				label(root, "Cast Echo to revisit the wall.", 14, true)
+				local echoes = row(root, 44)
+				for index, choice in { { "gate", "Gate" }, { "eastTower", "East" }, { "riders", "Riders" }, { "end", "End" } } do
+					local key = choice[1]
+					local step = steps[key]
+					local active = trial.echo == key
+					local ink = if active then Color3.fromRGB(104, 77, 142) else Color3.fromRGB(56, 56, 91)
+					local cast = button(echoes, choice[2], ink, function()
+						if self.uiRevision ~= revision or self.result ~= result or self.busy or self.drawing then return end
+						trial.echo = key
+						self.revealedEvents = step
+						self.status = string.format("Echo   /   %d of %d\n%s", step, #result.phaseEvents, result.phaseEvents[step].text)
+						self.refresh()
+					end)
+					cast.Name, cast.LayoutOrder = "Echo_" .. key, index
+					cast.Size = UDim2.new(0.25, -5, 1, 0)
+				end
+			end
+		end
 		if trial.first then
 			local landings = row(root, 44)
 			for index, id in Trial.anchors do

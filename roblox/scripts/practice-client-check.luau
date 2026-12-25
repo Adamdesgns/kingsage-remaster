@@ -992,6 +992,40 @@ for _, width in { 320, 390 } do
 	answer(3, "first")
 	local memory = c.trial.first
 	assert(memory and #sent == 3)
+	local function checkEcho(result, expected)
+		local count = #sent
+		local view = screen()
+		local oldGate = find(view, "Echo_gate")
+		assert(dimension(oldGate, "Y", 700) >= 44)
+		local route = fingerprint(c:_request())
+		for _, key in { "gate", "eastTower", "riders" } do
+			local step = if key == "gate" then 4 elseif key == "eastTower" then 6 else 9
+			press("Echo_" .. key)
+			local echo = screen()
+			drainTasks()
+			assert(c.revealedEvents == step and c.result == result)
+			assert(text(echo, result.phaseEvents[step].text))
+			assert(find(echo, "GateState").Text == "OPEN")
+			assert(find(echo, "eastTowerRange").Visible == (key == "gate"))
+			assert(not text(echo, "FORT TAKEN") and not text(echo, "FORT HELD"))
+			local marker = find(echo, "ServerEvent")
+			local point = result.phaseEvents[step].position
+			assert(math.abs(marker.Position.X.Scale - point.x / 100) < 0.001)
+			assert(math.abs(marker.Position.Y.Scale - (1 - point.y / 100)) < 0.001)
+		end
+		assert(result.phaseEvents[9].code == expected)
+		oldGate.Activated:Fire()
+		assert(c.revealedEvents == 9, "a stale echo moved the vision")
+		press("Echo_end")
+		assert(c.revealedEvents == #result.phaseEvents)
+		local ending = screen()
+		drainTasks()
+		assert(text(ending, if expected == "enteredFort" then "FORT TAKEN" else "FORT HELD"))
+		assert(text(ending, result.phaseEvents[#result.phaseEvents].text))
+		assert(math.abs(find(ending, "ServerEvent").Position.Y.Scale - 0.12) < 0.001)
+		assert(#sent == count and fingerprint(c:_request()) == route)
+	end
+	if results then checkEcho(memory, "blockedAtWall") end
 	local old = find(screen(), "Land_gate")
 	for _, id in { "westTower", "eastTower", "gate" } do
 		local before = #sent
@@ -1010,12 +1044,17 @@ for _, width in { 320, 390 } do
 			if id == "gate" then
 				assert(c.status:find("Held, 23 lost") and c.status:find("Taken, 15 lost"))
 				assert(text(screen(), "gate bolt"))
+				checkEcho(c.result, "enteredFort")
+				press("Echo_gate")
+				assert(c.revealedEvents == 4)
 			else
 				assert(text(screen(), "different landing"))
 			end
 		end
 		press("Rewind")
 		assert(c.result == memory and not c.trial.last and not c.trial.anchor and #sent == before + 1)
+		assert(c.revealedEvents == #memory.phaseEvents)
+		if results then assert(text(screen(), "FORT HELD")) end
 	end
 	old.Activated:Fire()
 	assert(not c.trial.anchor)
