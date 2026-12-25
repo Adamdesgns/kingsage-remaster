@@ -170,7 +170,9 @@ local function mobilePlanner(input, deferred)
 		script = { Parent = shared }, require = function(name) return assert(modules[name], name) end,
 		Instance = { new = instance }, Enum = enum, UDim = roblox.UDim, UDim2 = roblox.UDim2,
 		Vector2 = roblox.Vector2, Color3 = roblox.Color3,
-		task = { defer = function(callback) table.insert(deferred, callback) end },
+		task = { defer = function(callback) table.insert(deferred, callback) end,
+			spawn = function(callback) table.insert(deferred, callback) end, wait = function() end,
+			delay = function(seconds, _) assert(seconds == 30) end },
 	} })()
 end
 
@@ -194,6 +196,7 @@ local function context(width: number, screen: any?): any
 	local spawned, deferred, sent = {}, {}, {}
 	local nextResponse: any = nil
 	local networkFailure = false
+	local beforeReply = nil
 	local planner = { builds = 0, hides = 0, drawing = false, submit = nil, changed = nil, back = nil }
 	function planner:beginTrial(model)
 		assert(model == detail:FindFirstChild("Merlin"))
@@ -225,6 +228,7 @@ local function context(width: number, screen: any?): any
 	local moduleToken = {}
 	local remote = { InvokeServer = function(_self, request)
 		table.insert(sent, request)
+		if beforeReply then beforeReply() end
 		if networkFailure then error("simulated network loss") end
 		return nextResponse
 	end }
@@ -274,6 +278,7 @@ local function context(width: number, screen: any?): any
 		end,
 		flush = function() drain(spawned); drain(deferred) end,
 		respond = function(response, fails) nextResponse = response; networkFailure = fails == true end,
+		onReply = function(callback) beforeReply = callback end,
 		loseVillage = function() ownsVillage = false end,
 		prompt = prompt,
 		setStatus = function(status) latest.status = status end,
@@ -542,6 +547,10 @@ for _, small in {
 end
 
 local transport = context(390)
+transport.api.configure(true, "war")
+transport.api.build()
+assert(findText(transport.api.state().panel, "Practice siege")).Activated:Fire()
+transport.flush()
 local routes, objectives = Config.defaults()
 local request = { kind = "practiceSiege", version = Config.VERSION, defensePlan = Config.DEFENSE_PLAN, routes = routes, objectives = objectives }
 for _, response in {
@@ -551,7 +560,7 @@ for _, response in {
 	transport.respond(response)
 	local received, completions = nil, 0
 	local before = #transport.sent
-	transport.planner.submit(request, function(result) received = result; completions += 1 end)
+	transport.planner.submit(request, function(result) received = result; completions += 1 end, function() return true end)
 	check("dedicated practice submit is scheduled asynchronously", #transport.sent == before and completions == 0)
 	transport.flush()
 	check("dedicated submit invokes QueueCommand exactly once", #transport.sent == before + 1 and transport.sent[#transport.sent] == request)
@@ -560,15 +569,70 @@ for _, response in {
 end
 transport.respond(nil, true)
 local failure, finished = nil, 0
-transport.planner.submit(request, function(result) failure = result; finished += 1 end)
+transport.planner.submit(request, function(result) failure = result; finished += 1 end, function() return true end)
 transport.flush()
 check("transport exceptions complete with saved-routes retry feedback", finished == 1 and failure.ok == false and failure.message == "The realm did not answer. Your routes are saved; try again.")
 local retryResponse = { ok = true, practiceSiege = { mode = "practice", reasons = { "The gate fell." } } }
 transport.respond(retryResponse)
-transport.planner.submit(request, function(result) failure = result; finished += 1 end)
+transport.planner.submit(request, function(result) failure = result; finished += 1 end, function() return true end)
 transport.flush()
 check("dedicated transport remains usable after a failed request", #transport.sent == 4 and finished == 2 and failure == retryResponse)
 check("practice transport never enters production battle state", transport.api.state().inBattle == false)
+
+-- The remote runs in its own task. A reset, warning or lost settlement can
+-- intervene after the button is pressed but before the request leaves.
+for _, reason in { "reset", "close", "watch", "battle", "ownership", "offline" } do
+	local ctx = context(320)
+	ctx.api.configure(true, "war")
+	ctx.api.build()
+	assert(findText(ctx.api.state().panel, "Practice siege")).Activated:Fire()
+	ctx.flush()
+	local live, answer = true, nil
+	ctx.planner.submit(request, function(result) answer = result end, function() return live end)
+	if reason == "reset" then live = false
+	elseif reason == "close" then ctx.planner.back()
+	elseif reason == "watch" then ctx.snapshot.watchReports = { { targetVillageId = "home" } }
+	elseif reason == "battle" then ctx.snapshot.battleSessions = { { status = "open" } }
+	elseif reason == "ownership" then ctx.loseVillage()
+	else ctx.setStatus("offline") end
+	ctx.flush()
+	check(reason .. " blocks a queued practice request", #ctx.sent == 0 and (not answer or not answer.ok))
+end
+
+-- Real controller, real button, queued remote. Exercise the token from
+-- reset and the snapshot gate independently at both sides of the call.
+for _, change in { "reset", "watch", "capture", "offline", "ordinary" } do
+	for _, during in { false, true } do
+		local ctx = context(320, portrait)
+		ctx.api.configure(true, "war")
+		ctx.api.build()
+		assert(findText(ctx.api.state().panel, "Practice siege")).Activated:Fire()
+		ctx.flush()
+		local c = ctx.api.controller
+		local original = c.routes
+		ctx.respond({ ok = true, practiceSiege = { phaseEvents = {}, outcome = "defenderWin" } })
+		local function interrupt()
+			if change == "reset" then c:reset()
+			elseif change == "watch" then ctx.snapshot.watchReports = { { targetVillageId = "home" } }
+			elseif change == "capture" then ctx.loseVillage()
+			elseif change == "offline" then ctx.setStatus("offline")
+			else ctx.snapshot.marches = { { status = "returning", targetVillageId = "fort", arrivesAt = "125" } } end
+		end
+		if during then ctx.onReply(interrupt) end
+		assert(findText(ctx.api.state().panel, "Try this plan")).Activated:Fire()
+		assert(c.busy and #ctx.sent == 0)
+		if not during then interrupt() end
+		ctx.flush()
+		local ok = change == "ordinary"
+		assert(#ctx.sent == (if during or ok then 1 else 0) and not c.busy)
+		assert((c.result ~= nil) == ok)
+		if change ~= "reset" then assert(c.routes == original) end
+		if not ok then assert(not c.lastAccepted and not c.comparison) end
+		ctx.api.leave()
+		ctx.flush()
+	end
+end
+check("practice tokens and the active settlement gate both dispatch and reply", true)
 
 local lost = context(390)
 lost.api.configure(true, "war")

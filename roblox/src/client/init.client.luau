@@ -826,11 +826,20 @@ local activeTab: string = "village"
 local buildTablePanel: () -> () = function() end
 local buildBattlePanel: () -> () = function() end
 local practiceOpen = false
-local practiceSiege = PracticeSiege.new(function(request, finished)
+local practiceReady: () -> boolean
+local practiceSiege = PracticeSiege.new(function(request, finished, current)
+	local function active(): boolean
+		if not current() then return false end
+		if practiceReady() then return true end
+		finished({ ok = false, message = "Practice interrupted. Check the realm before trying again." })
+		return false
+	end
 	task.spawn(function()
+		if not active() then return end
 		local ok, result = pcall(function()
 			return queueCommand:InvokeServer(request)
 		end)
+		if not active() then return end
 		finished(if ok then result else { ok = false, message = "The realm did not answer. Your routes are saved; try again." })
 	end)
 end, function()
@@ -1541,6 +1550,14 @@ end
 local function dangerPending(): boolean
 	local watch = latest.snapshot and latest.snapshot.watchReports
 	return (watch and watch[1] ~= nil) or openBattle() ~= nil or waitingMarch() ~= nil
+end
+
+-- A warning or a lost city can arrive while the request waits for a
+-- scheduler turn or a reply. Never accept an answer for an old session.
+practiceReady = function(): boolean
+	return inTableView and activeTab == "war" and practiceOpen and latest.status == "online"
+		and not latest.outdated and latest.snapshot ~= nil and tableInfo ~= nil
+		and myVillage(tableInfo.villageId) ~= nil and not dangerPending()
 end
 
 -- Running only fires on speed changes. A player already walking when a

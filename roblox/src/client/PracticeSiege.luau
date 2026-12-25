@@ -19,7 +19,7 @@ Controller.__index = Controller
 
 type Point = { x: number, y: number }
 type Route = { Point }
-type Submit = (request: { [string]: any }, finished: (result: any) -> ()) -> ()
+type Submit = (request: { [string]: any }, finished: (result: any) -> (), current: () -> boolean) -> ()
 
 local function copyPoint(point: Point): Point
 	return { x = point.x, y = point.y }
@@ -774,14 +774,14 @@ function Controller:_submit()
 	self.requestToken += 1
 	local requestToken = self.requestToken
 	self.refresh()
+	local function current(): boolean
+		return self.requestToken == requestToken and self.visible and self.busy
+	end
 	local function finished(result: any)
-		if self.requestToken ~= requestToken or not self.visible or not self.busy then
-			return
-		end
-		self:_acceptResult(result)
+		if current() then self:_acceptResult(result) end
 	end
 	local ok = pcall(function()
-		self.submit(request, finished)
+		self.submit(request, finished, current)
 	end)
 	if not ok then
 		finished({ ok = false, message = "The realm did not answer. Your routes are saved; try again." })
