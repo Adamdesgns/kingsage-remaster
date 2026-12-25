@@ -16,6 +16,7 @@ try {
   for (const project of ["default", "demo", "spike"]) {
     const path = join(scratch, project + ".rbxlx");
     run("rojo", ["build", "roblox/" + project + ".project.json", "-o", path]);
+    run("lune", ["run", "roblox/scripts/place-check.luau", project, path]);
     const xml = readFileSync(path, "utf8");
     assert.ok(xml.includes("<roblox"), "Missing place root");
     if (project === "spike") continue;
