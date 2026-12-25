@@ -46,6 +46,7 @@ local BattleScene = require(script:WaitForChild("BattleScene"))
 local PracticeSiege = require(script:WaitForChild("PracticeSiege"))
 local Celebration = require(script:WaitForChild("Celebration"))
 local Paddock = require(script:WaitForChild("Paddock"))
+local SmithyWork = require(script:WaitForChild("SmithyWork"))
 local Villagers = require(script:WaitForChild("Villagers"))
 local MarchBriefing = require(shared:WaitForChild("MarchBriefing"))
 local Herald = require(script:WaitForChild("Herald"))
@@ -93,6 +94,17 @@ local watchedShells: { [Model]: boolean } = {}
 local settlementsFolder: Folder? = nil
 local localCommandFeedback: ((any) -> ())? = nil
 local requestOpenLocalTable: ((any) -> ())? = nil
+
+-- Countdowns use Roblox's synced server clock plus the world-server offset,
+-- NEVER the device clock (a wrong phone clock must not bend timers).
+local function nowServerSeconds(): number
+	return workspace:GetServerTimeNow() + latest.clockOffset
+end
+
+local function refreshSmithy()
+	local online = latest.status == "online" and not latest.outdated
+	SmithyWork.update(if online then latest.snapshot else nil, localDetails, player.UserId, nowServerSeconds)
+end
 
 local function setShellVisible(shell: Model, visible: boolean)
 	for _, descendant in shell:GetDescendants() do
@@ -256,6 +268,7 @@ local function installPrivateDetail(source: Model)
 	local folder = settlementsFolder
 	if folder then
 		clone.Parent = folder
+		refreshSmithy()
 		refreshShell(villageId)
 	else
 		clone:Destroy()
@@ -313,6 +326,7 @@ local function bindPrivateFolder(privateFolder: Folder)
 		local existing = localDetails[villageId]
 		if existing then existing:Destroy() end
 		localDetails[villageId] = nil
+		refreshSmithy()
 		refreshShell(villageId)
 	end)
 	privateFolder.AncestryChanged:Connect(function()
@@ -355,12 +369,6 @@ task.spawn(function()
 		end
 	end
 end)
-
--- Countdowns use Roblox's synced server clock plus the world-server offset,
--- NEVER the device clock (a wrong phone clock must not bend timers).
-local function nowServerSeconds(): number
-	return workspace:GetServerTimeNow() + latest.clockOffset
-end
 
 local function myKingdomId(): string?
 	local snapshot = latest.snapshot
@@ -2920,6 +2928,7 @@ stateSync.OnClientEvent:Connect(function(payload: { snapshot: any?, status: stri
 	holdingLabel.Text = latest.sessionError or "The realm is waking…"
 	banner.Visible = latest.snapshot ~= nil and latest.status ~= "online"
 
+	refreshSmithy()
 	MarchColumns.update(latest.snapshot, nowServerSeconds)
 	if latest.snapshot then
 		announceNewReports(latest.snapshot)

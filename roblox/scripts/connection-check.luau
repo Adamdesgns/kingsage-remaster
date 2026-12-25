@@ -106,7 +106,7 @@ local function bannerClient(now: () -> number)
 		outdatedModal = {}, holding = {}, holdingLabel = {},
 		interruptStory = ignore, announceNewReports = ignore, MerlinCouncil = { holds = ignore },
 		localDetails = { { GetDescendants = function() return prompts end } },
-		MarchColumns = { update = ignore }, Paddock = { update = ignore }, Villagers = { update = ignore },
+		refreshSmithy = ignore, MarchColumns = { update = ignore }, Paddock = { update = ignore }, Villagers = { update = ignore },
 		openBattle = ignore, waitingMarch = ignore, nowServerSeconds = now,
 		TimeUtil = { isoToEpoch = tonumber }, watchText = function() return "approaching" end,
 		MarchBriefing = luau.load(fs.readFile("roblox/src/shared/MarchBriefing.luau"))(),

@@ -1,6 +1,10 @@
-# Kingsmarch | The Guest at the Bridge
+# Kingsmarch | A working smithy and The Guest at the Bridge
 
-**December 25, 2026** · `feat/merlin-siege-codex` · Built on `7b2d435`
+**December 25, 2026** · `feat/merlin-siege-codex` · Built on `b8b0225`
+
+**Smithy.** At a development settlement with a built smithy, choose **Village → Smithy research**. Start an affordable study and walk to the forge. The bellows pump and the hearth warms on the owner's local model. Work uses the accepted research window and the shared clock. The props reset at the projected deadline, upon loss of ownership or on disconnect. Only the report confirms completion.
+
+Run `lune run roblox/scripts/smithy-work-check.luau` for simulated poses, replacements and cleanup. The SQLite research test checks the owner and neighbor views and reopens at the exact deadline. The animation samples at up to 12 updates per second. Studio sightlines and physical device performance are open.
 
 Walk to Merlin and choose **The Guest at the Bridge**. Cast **Trace**. The two stones show an oar and a gate. Try Elin and Merlin before inviting Rhys. Take the seat, sign the card and fold it again. End supper or leave the card blank from the start. The chair empties and the bridge stays. The story uses an illustrated hall and a fixed, private exercise. The actual book callbacks and projected art ran at simulated sizes.
 
@@ -46,7 +50,7 @@ The nine-region atlas supplies the routes. The memory carries fixed, tested trav
 
 Also available in the same book are **Ring Fort** and **The Last Light**. Choosing a road in Saltmarsh still starts **The Thirteenth Chair**. Find Captain Elin at the gate for defense practice. Use **War → Practice siege** to draw freely. On foot, tap **Orders** or **Reports** for the Herald.
 
-Run `npm run verify:kingsmarch` with Node, Lune and Rojo. The last complete pass covered 205 core tests, 178 server tests including 78 Roblox checks, 84 Luau files, 35 connection checks and all three place builds. Both map and story callbacks ran at simulated sizes with no real players. Finish the [field test](docs/verification/2026-12-25-ring-fort.md) in Studio and on a phone before accepting the planner. G-01 still needs a captioned recording and five unfamiliar players. Main and published worlds remain untouched.
+Run `npm run verify:kingsmarch` with Node, Lune and Rojo. The last complete pass covered 205 core tests, 178 server tests including 78 Roblox checks, 86 Luau files, 35 connection checks and all three place builds. Both map and story callbacks ran at simulated sizes with no real players. Finish the [field test](docs/verification/2026-12-25-ring-fort.md) in Studio and on a phone before accepting the planner. G-01 still needs a captioned recording and five unfamiliar players. Main and published worlds remain untouched.
 
 At the bottom of the practice board the full 44-pixel flag target now stays on the canvas. A stationary press preserves the route. An explicit gate touch after a one-step wobble along the tower run used to leave the gate behind the wall in 33 of 240 simulated traces. The expanded sweep now matches gate entry and victor in all 420 cases at seven widths. Larger detours still count. See the [map study](docs/verification/winter-road.svg) for four projected Winter Road layouts.
 
