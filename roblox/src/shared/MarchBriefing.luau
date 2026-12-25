@@ -1,0 +1,56 @@
+--!strict
+-- Read-only estimates. Both the speeds and tuning come from this world's
+-- snapshot. No client duration, sighting or return timestamp travels upstream.
+local MarchBriefing = {}
+
+function MarchBriefing.estimate(travel: any, army: { [string]: number }, tiles: number)
+	if not travel or not travel.speeds then return nil end
+	local slowest, pace = "", 0
+	for troop, count in army do
+		if count <= 0 then continue end
+		local speed = travel.speeds[troop]
+		if not speed then return nil end
+		if speed > pace or (speed == pace and troop < slowest) then
+			slowest, pace = troop, speed
+		end
+	end
+	if pace == 0 then return nil end
+	local road = math.round(travel.baseSeconds + tiles * travel.perTile * (pace / travel.referenceSpeed))
+	return { slowest = slowest, road = road, woods = math.ceil(road * travel.woodsPercent / 100) }
+end
+
+function MarchBriefing.window(report: any, now: number, parse: (string?) -> number?): string
+	if report.status == "at_walls" then return "at the walls" end
+	local early, late = parse(report.earliestArrival), parse(report.latestArrival)
+	if not early or not late then return "approaching" end
+	if late <= now then return "awaiting news" end
+	if early <= now then return "any moment" end
+	return string.format("%d–%ds", math.floor(early - now), math.ceil(late - now))
+end
+
+-- A recall costs as long as the march so far. Only recommend forces whose
+-- estimated return precedes even the earliest arrival, never an entire army
+-- based at some other village. The server still validates the actual order.
+function MarchBriefing.relief(snapshot: any, report: any, now: number, parse: (string?) -> number?)
+	if report.status ~= "approaching" then return nil end
+	local early = parse(report.earliestArrival)
+	if not early or early <= now then return nil end
+	local best, most = nil, 0
+	for _, march in (snapshot.marches or {}) do
+		if march.fromVillageId ~= report.targetVillageId or march.kind ~= "attack"
+			or march.status ~= "outbound" or march.kingdomId ~= snapshot.kingdom.id then continue end
+		local start, finish = parse(march.departedAt), parse(march.arrivesAt)
+		if not start or not finish or now < start or now >= finish then continue end
+		local elapsed = now - start
+		if now + elapsed >= early then continue end
+		local count = 0
+		for _, num in march.army do count += num end
+		if count > most then
+			most = count
+			best = { id = march.id, count = count, seconds = math.ceil(elapsed), destination = march.targetVillageId }
+		end
+	end
+	return best
+end
+
+return MarchBriefing

@@ -1,6 +1,7 @@
 import { TROOPS, TROOP_ORDER } from "./economy.ts";
 import {
   armySpeed,
+  UNITS,
   attackByClass,
   battleWallLevel,
   defenceByClass,
@@ -11,6 +12,7 @@ import {
 import {
   emptyArmy,
   type Army,
+  type AttackRoute,
   type BattleOutcome,
   type BattlePlan,
   type ResourceStock,
@@ -98,6 +100,34 @@ export function battlePlanScore(plan: BattlePlan): number {
  */
 export const REFERENCE_MARCH_SPEED = 18;
 
+// The war table uses these same coefficients for a display-only estimate.
+// The authoritative calculation, including the sighting instant, happens on launch.
+export const ATTACK_TRAVEL = {
+  baseSeconds: 12,
+  perTile: 1.2,
+  referenceSpeed: REFERENCE_MARCH_SPEED,
+  woodsPercent: 135,
+  speeds: Object.fromEntries(TROOP_ORDER.map((id) => [id, UNITS[id].speed])),
+} as const;
+
+export function attackSchedule(distance: number, army: Army, route: AttackRoute, overrideMs?: number) {
+  const roadSeconds = marchDurationSeconds(distance, "attack", army);
+  const duration = route === "woods" ? Math.ceil(roadSeconds * ATTACK_TRAVEL.woodsPercent / 100) : roadSeconds;
+  const travelMs = overrideMs ?? duration * 1000;
+  // The watch sees a road column after a quarter of its journey.
+  // Cover masks it until 70%, leaving at least one ordinary 10s state pull
+  // plus a little reaction time even for a nearby village. Test clocks may
+  // deliberately compress an entire journey below a heartbeat.
+  const sightingMs = route === "road" ? Math.floor(travelMs / 4)
+    : Math.max(0, Math.min(Math.floor(travelMs * 0.7), travelMs - 12_000));
+  return { travelMs, sightingMs };
+}
+
+export function approachDirection(from: { x: number; y: number }, to: { x: number; y: number }): string {
+  const octant = Math.round(Math.atan2(from.x - to.x, to.y - from.y) * 4 / Math.PI);
+  return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][(octant + 8) % 8];
+}
+
 /**
  * The most field orders one battle accepts. Presence buys capacity and
  * expressiveness, never multipliers (design 2026-08-23, red-team revised:
@@ -138,8 +168,8 @@ export function marchDurationSeconds(
   kind: "scout" | "attack" | "support" | "return",
   army?: Army,
 ): number {
-  const base = kind === "scout" ? 8 : kind === "return" ? 10 : 12;
-  const perTile = kind === "scout" ? 0.8 : 1.2;
+  const base = kind === "scout" ? 8 : kind === "return" ? 10 : ATTACK_TRAVEL.baseSeconds;
+  const perTile = kind === "scout" ? 0.8 : ATTACK_TRAVEL.perTile;
   const slowest = army ? armySpeed(army) : 0;
   const pace = slowest > 0 ? slowest / REFERENCE_MARCH_SPEED : 1;
   return Math.max(base, Math.round(base + Math.max(0, distance) * perTile * pace));

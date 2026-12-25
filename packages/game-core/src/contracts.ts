@@ -137,6 +137,7 @@ export type VillageState = {
   stateVersion: number;
 };
 
+export type AttackRoute = "road" | "woods";
 export type MarchKind = "scout" | "attack" | "support" | "return";
 export type MarchStatus = "outbound" | "awaiting_battle" | "returning" | "complete";
 export type BattleStatus = "open" | "resolved" | "retreated";
@@ -148,6 +149,10 @@ export type MarchState = {
   fromVillageId: VillageId;
   targetVillageId: VillageId;
   kind: MarchKind;
+  /** Absent on scouts and orders launched before route selection. */
+  route?: AttackRoute;
+  /** Where a recalled column turned around, measured on its outbound path. */
+  returnFromFraction?: number;
   status: MarchStatus;
   army: Army;
   loot: ResourceStock;
@@ -231,7 +236,7 @@ export type GameCommand =
   | { type: "village.build.queue"; payload: { villageId: VillageId; building: BuildingType } }
   | { type: "village.recruit.queue"; payload: { villageId: VillageId; troop: TroopType; quantity: number } }
   | { type: "kingdom.research.queue"; payload: { villageId: VillageId; troop: TroopType; targetLevel: number } }
-  | { type: "march.launch"; payload: { fromVillageId: VillageId; targetVillageId: VillageId; kind: Exclude<MarchKind, "return">; army: Army; plan?: BattlePlan } }
+  | { type: "march.launch"; payload: { fromVillageId: VillageId; targetVillageId: VillageId; kind: Exclude<MarchKind, "return">; route?: AttackRoute; army: Army; plan?: BattlePlan } }
   // Recall an OUTBOUND march you own: it turns for home from where it
   // stands, and the walk back costs what the walk out cost so far. An army
   // that has reached the walls is committed (MARCH_COMMITTED).

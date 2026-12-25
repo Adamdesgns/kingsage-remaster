@@ -22,7 +22,8 @@ The shared TypeScript source is `packages/game-core/src/contracts.ts`. Every env
       "fromVillageId": "019...",
       "targetVillageId": "019...",
       "kind": "attack",
-      "army": { "spear": 20, "sword": 0, "axe": 0, "archer": 10, "scout": 0, "lightCavalry": 0, "ram": 0, "noble": 0 }
+      "route": "woods",
+      "army": { "militia": 0, "spear": 20, "sword": 0, "axe": 0, "archer": 10, "scout": 0, "lightCavalry": 0, "heavyCavalry": 0, "ram": 0, "trebuchet": 0, "noble": 0 }
     }
   }
 }
@@ -30,12 +31,23 @@ The shared TypeScript source is `packages/game-core/src/contracts.ts`. Every env
 
 `actorPlayerId` is repeated in the envelope for auditing, but authentication wins. If the session player and envelope actor differ, reject the command.
 
+## Kingsmarch attack routes
+
+For an attack, the optional `route` is `road` by default or `woods`. Other routes and route fields on scouts are rejected. The Roblox server derives the full eleven-key formation from the current garrison and the selected fraction, checks it against the confirmation, then submits the formation to the world server. Only the world server commits troops and calculates timestamps. The snapshot supplies `attackTravel` for display estimates.
+
+The open road uses the existing slowest-unit duration. Woods take 135% of that time rounded up to seconds. The defender's watch detects road attacks after 25% of travel and wooded attacks after 70%, subject to a 12-second minimum remaining warning on normal wooded journeys. These are initial balance settings. Network delay and polling reduce the actual time available to respond.
+
+The target's current owner receives `watchReports` on the usual state pull. Each entry contains only the target village ID, direction of origin, a five-second arrival interval and a status of `approaching` or `at_walls`. A report disappears on recall or entry into combat. It is a live observation, so detection alone does not increment the world version. Other clients never receive the march through this projection.
+
+For attack columns, `departedAt` and `arrivesAt` describe the current travel leg. A recalled attack keeps its original route and gets `returnFromFraction`, the fraction of the outbound path reached when recalled. Survivors returning from combat have a fresh departure time and traverse the entire route in reverse at the normal return pace. Pre-migration orders keep their original deadlines and no route is invented for them.
+
 ## Supported Gate A commands
 
 - `village.build.queue`
 - `village.recruit.queue`
 - `kingdom.research.queue`
 - `march.launch`
+- `march.cancel`
 - `battle.open`
 - `battle.order`
 - `battle.retreat`

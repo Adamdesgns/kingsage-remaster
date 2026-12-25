@@ -15,6 +15,7 @@ local Buildings = require(worldShared:WaitForChild("Buildings"))
 local Config = require(worldShared:WaitForChild("Config"))
 local MarketRowSpec = require(worldShared:WaitForChild("MarketRowSpec"))
 local WorldStyle = require(script.Parent:WaitForChild("WorldStyle"))
+local SaltmarshRoad = require(script.Parent:WaitForChild("SaltmarshRoad"))
 local PALETTE = WorldStyle.PALETTE
 local MATERIAL = WorldStyle.MATERIAL
 
@@ -1568,6 +1569,8 @@ local function buildWilderness(villages: { any })
 	print(string.format("[World] region floor: %d tiles covering %d x %d studs",
 		#tiles, math.floor(maxX - minX), math.floor(maxZ - minZ)))
 
+	local roadClearance = SaltmarshRoad.build(villages, wildernessFolder)
+
 	-- Deterministic tree scatter: same forest every join, no runtime RNG.
 	local step = 60
 	local treeCount = 0
@@ -1585,7 +1588,7 @@ local function buildWilderness(villages: { any })
 						break
 					end
 				end
-				if not nearVillage then
+				if not nearVillage and not (roadClearance and roadClearance(x, z)) then
 					treeCount += 1
 					-- Trees sized for a world where a settlement is 1,100 studs
 					-- across. At 2x9 they were matchsticks you walked straight

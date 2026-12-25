@@ -199,3 +199,19 @@ test("the world server ACCEPTS the army Luau builds, and it lands as a conquest"
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("War table estimates match server travel times for every unit and both routes", { skip: !LUNE_AVAILABLE }, async () => {
+  const { ATTACK_TRAVEL, attackSchedule, distanceBetween } = await import("../../packages/game-core/src/index.ts");
+  const cases = TROOP_ORDER.flatMap((id) => [8, Math.sqrt(85), distanceBetween({ x: 1, y: 2 }, { x: 44, y: 41 })]
+    .map((tiles) => ({ army: { ...emptyArmy(), [id]: 1 }, tiles, id })));
+  const preview = JSON.parse(execFileSync("lune", [
+    "run", "roblox/scripts/march-preview-cli.luau", JSON.stringify({ travel: ATTACK_TRAVEL, cases }),
+  ], { cwd: REPO_ROOT, encoding: "utf8" }));
+  assert.equal(preview.length, cases.length);
+  cases.forEach(({ army, tiles, id }, i) => {
+    assert.equal(preview[i].slowest, id);
+    for (const route of ["road", "woods"] as const) {
+      assert.equal(preview[i][route] * 1000, attackSchedule(tiles, army, route).travelMs);
+    }
+  });
+});

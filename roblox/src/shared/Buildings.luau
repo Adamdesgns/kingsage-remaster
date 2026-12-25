@@ -122,6 +122,10 @@ function Buildings.mustersOnAttack(troop: string, withNobles: boolean?): boolean
 	return true
 end
 
+-- Round each fighting type down separately. A lone ram, for example, stays
+-- home on a half muster. The conquest switch still controls ALL Counts.
+Buildings.MUSTER_DIVISORS = { 1, 2, 4 }
+
 -- Builds the army an attack actually sends, from a village's army table.
 -- This lives in SHARED on purpose: the Roblox server dispatches this exact
 -- table to the world server, and the war table shows a count derived from the
@@ -130,7 +134,8 @@ end
 --
 -- Returns (army, fighting, nobles). `fighting` deliberately excludes noblemen,
 -- so "no fighting troops here" keeps meaning what it says even on a conquest.
-function Buildings.musterFrom(army: { [string]: any }?, withNobles: boolean?): ({ [string]: number }, number, number)
+function Buildings.musterFrom(army: { [string]: any }?, withNobles: boolean?, musterDivisor: number?): ({ [string]: number }, number, number)
+	local divisor = musterDivisor or 1
 	local muster: { [string]: number } = {}
 	local fighting = 0
 	local nobles = 0
@@ -139,14 +144,25 @@ function Buildings.musterFrom(army: { [string]: any }?, withNobles: boolean?): (
 		if Buildings.mustersOnAttack(troop, withNobles) then
 			count = math.max(math.floor(tonumber(army and army[troop]) or 0), 0)
 		end
-		muster[troop] = count
 		if Buildings.CONQUEST_ONLY[troop] then
 			nobles += count
 		else
+			count = math.floor(count / divisor)
 			fighting += count
 		end
+		muster[troop] = count
 	end
 	return muster, fighting, nobles
+end
+
+-- Stable across table iteration orders. Equal totals can hide different
+-- troops (including a different slowest unit), so retain every class.
+function Buildings.armyKey(army: { [string]: number }): string
+	local counts = {}
+	for _, troop in Buildings.TROOP_ORDER do
+		table.insert(counts, tostring(army[troop]))
+	end
+	return table.concat(counts, ",")
 end
 
 function Buildings.defaultAttackPlan(): { [string]: string }

@@ -46,6 +46,9 @@ local BattleScene = require(script:WaitForChild("BattleScene"))
 local Celebration = require(script:WaitForChild("Celebration"))
 local Paddock = require(script:WaitForChild("Paddock"))
 local Villagers = require(script:WaitForChild("Villagers"))
+local MarchBriefing = require(shared:WaitForChild("MarchBriefing"))
+local MarchColumns = require(script:WaitForChild("MarchColumns"))
+local MarchMap = require(script:WaitForChild("MarchMap"))
 
 local remotes = ReplicatedStorage:WaitForChild("WorldRemotes")
 local stateSync = remotes:WaitForChild("StateSync") :: RemoteEvent
@@ -741,6 +744,7 @@ type CountdownRow = {
 	completesAt: number?,
 	lastShown: number?,
 	progressFill: Frame?,
+	refresh: ((number) -> ())?,
 }
 type HudEntry = { text: string, startedAt: number?, completesAt: number? }
 local queueRows: { CountdownRow } = {}
@@ -985,26 +989,24 @@ task.defer(applyHudLayout)
 -- the Roblox server rebuilds the plan from the shared axes before sending it.
 local attackPlan: { [string]: string } = Buildings.defaultAttackPlan()
 
--- Attacking commits every fighting troop in the village, so it takes two taps:
--- the first arms that one target, the second sends. Arming lapses on its own.
-local ARM_SECONDS = 6
-local armedTargetId: string? = nil
-local armedAt = 0
-
--- Whether the next attack rides with noblemen — i.e. whether it is a conquest
--- attempt rather than a raid. Display state only; the Roblox server decides
--- what actually musters, and only when the request says so plainly.
+-- Only the selection survives a fresh snapshot. A changed force, order or
+-- destination must always earn a new confirmation.
+local orders = {
+	target = nil :: string?, route = "road", size = 1, scrollTop = false,
+	army = nil :: { [string]: number }?, armedAt = 0,
+}
 local rideWithNobles = false
 
-local function attackIsArmed(targetId: string): boolean
-	return armedTargetId == targetId and (os.clock() - armedAt) < ARM_SECONDS
+local function disarmAttack()
+	orders.army = nil
 end
 
--- Changing what an armed attack MEANS must never be silently inherited by the
--- second tap: flipping the conquest toggle disarms, so nobody sends noblemen
--- they armed a plain raid for.
-local function disarmAttack()
-	armedTargetId = nil
+local function selectTarget(id: string?)
+	disarmAttack()
+	orders.target = id
+	orders.scrollTop = true
+	activeTab = "war"
+	buildTablePanel()
 end
 
 -- Defined down in the battle-view section; declared here so a battle report
@@ -1016,6 +1018,8 @@ local function exitTableView()
 		return
 	end
 	inTableView = false
+	disarmAttack()
+	orders.target = nil
 	tableInfo = nil
 	activeTab = "village"
 	camera.CameraType = Enum.CameraType.Custom
@@ -1295,18 +1299,11 @@ local function musterCount(village: any): (number, number)
 	return fighting, nobles
 end
 
-local function hasReportFor(targetVillageId: string): boolean
-	local snapshot = latest.snapshot
-	local reports = snapshot and snapshot.scoutReports
-	if typeof(reports) ~= "table" then
-		return false
+local function reportFor(targetVillageId: string): any
+	for _, report in ((latest.snapshot and latest.snapshot.scoutReports) or {}) do
+		if report.targetVillageId == targetVillageId then return report end
 	end
-	for _, report in reports do
-		if tostring(report.targetVillageId) == targetVillageId then
-			return true
-		end
-	end
-	return false
+	return nil
 end
 
 local function battleVerdict(battle: any, myKingdom: string?): string
@@ -1404,10 +1401,22 @@ local function buildMapTab(scroll: ScrollingFrame, village: any, villageId: stri
 		local round = Instance.new("UICorner")
 		round.CornerRadius = UDim.new(1, 0)
 		round.Parent = dot
+		if not isMine then
+			local hit = Instance.new("TextButton")
+			hit.Name = "PlanAt_" .. tostring(other.id)
+			hit.Text = ""
+			hit.Size = UDim2.fromOffset(34, 34)
+			hit.AnchorPoint = Vector2.new(0.5, 0.5)
+			hit.Position = dot.Position
+			hit.BackgroundTransparency = 1
+			hit.ZIndex = 5
+			hit.Parent = holder
+			hit.Activated:Connect(function() selectTarget(tostring(other.id)) end)
+		end
 	end
-
+	MarchMap.draw(holder, snapshot, nowServerSeconds)
 	noteRow(scroll, nextOrder(),
-		"Gold is you. Grey is a Freehold - abandoned, and the one thing a young kingdom can take. Everything else is somebody's.", 44)
+		"Gold is yours. Grey is a Freehold. Tap a foreign village to scout or plan a march.\n› Outbound   » Returning   ·   Up to 6 columns", 64)
 
 	-- The same settlements as a list, because a dot cannot tell you how far or
 	-- who holds it.
@@ -1424,16 +1433,40 @@ local function buildMapTab(scroll: ScrollingFrame, village: any, villageId: stri
 	for _, other in listed do
 		local kingdom = kingdomFor(tostring(other.kingdomId))
 		local isFreehold = kingdom and tostring(kingdom.seatKind) == "freehold"
-		noteRow(scroll, nextOrder(), string.format("%s  ·  %d tiles  ·  %s",
-			tostring(other.name),
-			math.floor(tileDistance(home, other) + 0.5),
-			if isFreehold then "FREEHOLD - takeable" else kingdomNameFor(tostring(other.kingdomId))))
+		local label = string.format("%s  ·  %d tiles", tostring(other.name), math.floor(tileDistance(home, other) + 0.5))
+		if other.kingdomId == kingdomId then
+			noteRow(scroll, nextOrder(), label .. "  ·  Yours")
+		else
+			local row = actionRow(scroll, nextOrder(), label .. "\n" .. (if isFreehold then "Freehold" else kingdomNameFor(tostring(other.kingdomId))),
+				"Inspect", Color3.fromRGB(62, 82, 106), function() selectTarget(tostring(other.id)) end)
+			row.Size = UDim2.new(1, -8, 0, 48)
+			local name = row:FindFirstChild("Name") :: TextLabel
+			name.TextWrapped = true
+		end
 	end
 end
 
 -- Two-tap recall arming, file scope so it survives the heartbeat rebuild.
 local armedRecallId: string? = nil
 local armedRecallAt = 0
+
+-- Both the War tab and the warning banner show sightings from the same
+-- private snapshot. A warning suggests help but never issues an order.
+local function watchText(report: any, now: number): string
+	return string.format("%s  ·  from %s  ·  %s", villageLabel(report.targetVillageId),
+		report.direction, MarchBriefing.window(report, now, TimeUtil.isoToEpoch))
+end
+
+local function recall(id: string)
+	if armedRecallId == id and os.clock() - armedRecallAt < 6 then
+		armedRecallId = nil
+		invokeQueue({ kind = "marchCancel", marchId = id })
+	else
+		armedRecallId = id
+		armedRecallAt = os.clock()
+	end
+	if inTableView then buildTablePanel() end
+end
 
 local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: string)
 	local snapshot = latest.snapshot
@@ -1444,112 +1477,183 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 		return order
 	end
 
-	-- --- send scouts ---
-	local scoutsOnHand = math.floor(tonumber(village.army and village.army.scout) or 0)
-	sectionHeader(scroll, nextOrder(), string.format("SEND SCOUTS  ·  %d on hand", scoutsOnHand))
+	-- Place warnings first so a defending player doesn't have to find them
+	-- under scout reports. Recall is available even while away from the table.
+	local reports = snapshot.watchReports or {}
+	if #reports > 0 then
+		sectionHeader(scroll, nextOrder(), "WATCH FIRES  ·  " .. tostring(#reports))
+		for _, report in reports do
+			local label = noteRow(scroll, nextOrder(), "", 40)
+			label.TextColor3 = Color3.fromRGB(255, 188, 129)
+			local function paint(now: number)
+				label.Text = "  " .. watchText(report, now)
+			end
+			paint(nowServerSeconds())
+			table.insert(panelRows, { label = label, baseText = "", refresh = paint })
+			local force = MarchBriefing.relief(snapshot, report, nowServerSeconds(), TimeUtil.isoToEpoch)
+			if force then
+				local armed = armedRecallId == force.id and os.clock() - armedRecallAt < 6
+				local row = actionRow(scroll, nextOrder(), string.format("%d bound for %s", force.count,
+					villageLabel(force.destination)), if armed then "Turn back?" else "Recall",
+					Color3.fromRGB(125, 67, 40), function()
+						local stillReady = MarchBriefing.relief(latest.snapshot, report, nowServerSeconds(), TimeUtil.isoToEpoch)
+						if stillReady and stillReady.id == force.id then
+							recall(force.id)
+						else
+							toast("The timing changed. Check your marches.", false)
+							buildTablePanel()
+						end
+					end)
+				row.Size = UDim2.new(1, -8, 0, 48)
+				local name = row:FindFirstChild("Name") :: TextLabel
+				name.TextWrapped = true
+			end
+		end
+	end
 
-	if scoutsOnHand < Buildings.SCOUT_PARTY then
-		noteRow(scroll, nextOrder(), "No scouts here. Scouts are trained at a Stable (level 1).")
-		actionRow(scroll, nextOrder(), Buildings.SCOUT_PRESET.label, "Recruit", Color3.fromRGB(60, 50, 80), function()
-			invokeQueue({
-				kind = "recruit",
-				villageId = villageId,
-				troop = Buildings.SCOUT_PRESET.troop,
-				quantity = Buildings.SCOUT_PRESET.quantity,
-			})
-		end)
+	local scoutsOnHand = math.floor(tonumber(village.army and village.army.scout) or 0)
+	local function scout(id: string)
+		if scoutsOnHand < Buildings.SCOUT_PARTY then
+			toast("Train spies at the Barracks with a Stable standing.", false)
+			return
+		end
+		invokeQueue({ kind = "scout", villageId = villageId, targetVillageId = id, quantity = Buildings.SCOUT_PARTY })
 	end
 
 	local targets: { any } = {}
-	local villages = snapshot and snapshot.world and snapshot.world.villages
-	if typeof(villages) == "table" and kingdomId then
-		for _, candidate in villages do
-			if candidate.kingdomId ~= kingdomId then
-				table.insert(targets, candidate)
-			end
+	local selected: any = nil
+	for _, candidate in snapshot.world.villages do
+		if candidate.kingdomId ~= kingdomId then
+			table.insert(targets, candidate)
+			if candidate.id == orders.target then selected = candidate end
 		end
 	end
 	table.sort(targets, function(left, right)
 		return tileDistance(village, left) < tileDistance(village, right)
 	end)
 
-	if #targets == 0 then
-		noteRow(scroll, nextOrder(), "No foreign settlements in this world yet.")
-	end
-	local muster, noblesOnHand = musterCount(village)
+	local total, noblesOnHand = musterCount(village)
 	local conquering = rideWithNobles and noblesOnHand > 0
-	for _, target in targets do
-		local targetId = tostring(target.id)
-		local scouted = hasReportFor(targetId)
-		local text = string.format("%s — %s · %d tiles%s",
-			tostring(target.name), kingdomNameFor(tostring(target.kingdomId)),
-			math.floor(tileDistance(village, target) + 0.5),
-			if scouted then "" else "\n  not scouted")
-		local canScout = scoutsOnHand >= Buildings.SCOUT_PARTY
-		local canAttack = scouted and muster > 0
-		local armed = attackIsArmed(targetId)
-
-		dualActionRow(scroll, nextOrder(), text, {
-			label = if canScout then "Scout" else "—",
-			color = if canScout then Color3.fromRGB(62, 92, 138) else Color3.fromRGB(45, 45, 45),
-			onClick = function()
-				if not canScout then
-					toast("No scouts in this village — recruit some first.", false)
-					return
-				end
-				invokeQueue({
-					kind = "scout",
-					villageId = villageId,
-					targetVillageId = targetId,
-					quantity = Buildings.SCOUT_PARTY,
-				})
-			end,
+	if selected then
+		local targetId = tostring(selected.id)
+		local distance = tileDistance(village, selected)
+		local report = reportFor(targetId)
+		sectionHeader(scroll, nextOrder(), string.upper(tostring(selected.name)) .. "  ·  " .. math.round(distance) .. " TILES")
+		local owner = kingdomNameFor(tostring(selected.kingdomId))
+		dualActionRow(scroll, nextOrder(), owner, {
+			label = "Scout", color = Color3.fromRGB(62, 92, 138), onClick = function() scout(targetId) end,
 		}, {
-			label = if armed then (if conquering then "CONQUER?" else "SEND?")
-				else (if conquering then "Conquer" else "Attack"),
-			color = if armed
-				then Color3.fromRGB(178, 62, 46)
-				else (if canAttack
-					then (if conquering then Color3.fromRGB(152, 112, 42) else Color3.fromRGB(128, 62, 52))
-					else Color3.fromRGB(45, 45, 45)),
-			onClick = function()
-				if not scouted then
-					toast("Scout them first — nobody attacks blind.", false)
-					return
-				end
-				if muster < 1 then
-					toast("No fighting troops in this village.", false)
-					return
-				end
-				-- First tap arms, second sends: this commits the whole garrison,
-				-- and on a conquest a nobleman who is never coming back.
-				if not attackIsArmed(targetId) then
-					armedTargetId = targetId
-					armedAt = os.clock()
-					toast(if conquering
-						then string.format("Tap again to send %d troops and %d nobleman at %s — this is a conquest.",
-							muster, noblesOnHand, tostring(target.name))
-						else string.format("Tap again to send %d troops at %s.", muster, tostring(target.name)), true)
-					buildTablePanel()
-					-- Let the button say "Attack" again the moment it stops
-					-- meaning "SEND?", instead of at the next heartbeat.
-					task.delay(ARM_SECONDS + 0.1, function()
-						if inTableView and not attackIsArmed(targetId) then
-							buildTablePanel()
-						end
-					end)
-					return
-				end
-				armedTargetId = nil
-				invokeQueue({
-					kind = "attack",
-					villageId = villageId,
-					targetVillageId = targetId,
-					plan = attackPlan,
-					withNobles = conquering,
-				})
-			end,
+			label = "Back", color = Color3.fromRGB(68, 64, 58), onClick = function() selectTarget(nil) end,
 		})
+		if report then
+			local intel = noteRow(scroll, nextOrder(), "Scouted " .. ageText(report.createdAt) .. "  ·  " ..
+				armySummary(report.observedArmy, "empty garrison"), 32)
+			intel.AutomaticSize = Enum.AutomaticSize.Y
+			local divisor = Buildings.MUSTER_DIVISORS[orders.size]
+			local army, fighters, counts = Buildings.musterFrom(village.army, conquering, divisor)
+			local forecast = MarchBriefing.estimate(snapshot.attackTravel, army, distance)
+			local sizeNames = { "All", "Half", "Quarter" }
+			actionRow(scroll, nextOrder(), string.format("%d march  ·  %d guard", fighters, total - fighters),
+				sizeNames[orders.size] .. "  ›", Color3.fromRGB(98, 80, 46), function()
+					disarmAttack()
+					orders.size = orders.size % #Buildings.MUSTER_DIVISORS + 1
+					buildTablePanel()
+				end)
+			local roster = noteRow(scroll, nextOrder(), if fighters == 0 then
+				(if total > 0 then "No fighters in this group. Choose a larger force." else "Train fighters at your Barracks first.")
+				else armySummary(army) .. (if divisor > 1 then " · Each fighter type rounds down." else ""), 36)
+			roster.AutomaticSize = Enum.AutomaticSize.Y
+
+			if fighters < 1 or not forecast or (orders.army and
+				(Buildings.armyKey(orders.army) ~= Buildings.armyKey(army) or os.clock() - orders.armedAt >= 8)) then
+				disarmAttack()
+			end
+			if fighters > 0 and forecast then
+				sectionHeader(scroll, nextOrder(), "ROUTE  ·  " .. Buildings.troopName(forecast.slowest) .. " set the pace")
+				for _, route in { "road", "woods" } do
+					local chosen = orders.route == route
+					local description = if route == "road" then "Road · Seen earlier" else "Woods · More cover"
+					local duration = if route == "road" then forecast.road else forecast.woods
+					local row = actionRow(scroll, nextOrder(), description,
+						(if chosen then "✓  " else "") .. clockText(duration),
+						if chosen then Color3.fromRGB(65, 110, 78) else Color3.fromRGB(53, 58, 68), function()
+							disarmAttack()
+							orders.route = route
+							buildTablePanel()
+						end)
+					row.Size = UDim2.new(1, -8, 0, 46)
+				end
+				local reviewedArmy = orders.army
+				local armed = reviewedArmy ~= nil
+				local label = if conquering then string.format("Conquer · %d Count%s", counts, if counts == 1 then "" else "s") else "Raid · Spies stay"
+				local send = actionRow(scroll, nextOrder(), label, if armed then "Send now" else "Review",
+					if armed then Color3.fromRGB(165, 58, 42) else Color3.fromRGB(112, 80, 47), function()
+						if not inTableView or orders.target ~= targetId then return end
+						if armed and (orders.army ~= reviewedArmy or os.clock() - orders.armedAt >= 8) then return end
+						if not armed then
+							orders.army, orders.armedAt = army, os.clock()
+							buildTablePanel()
+							task.delay(8.05, function()
+								if inTableView and orders.army == army then
+									disarmAttack()
+									buildTablePanel()
+								end
+							end)
+							return
+						end
+						local expected = reviewedArmy
+						disarmAttack()
+						invokeQueue({
+							kind = "attack", villageId = villageId, targetVillageId = targetId, plan = table.clone(attackPlan),
+							withNobles = conquering, musterDivisor = divisor, route = orders.route, expectedArmy = expected,
+						})
+						buildTablePanel()
+					end)
+				send.Size = UDim2.new(1, -8, 0, 46)
+				if armed then
+					local eta = if orders.route == "road" then forecast.road else forecast.woods
+					local summary = string.format("Confirm %d fighters%s via %s to %s. ETA %s. %d fighters remain.",
+						fighters, if counts == 1 then " + 1 Count" elseif counts > 1 then " + " .. counts .. " Counts" else "", orders.route,
+						tostring(selected.name), clockText(eta), total - fighters)
+					local review = noteRow(scroll, nextOrder(), summary, 46)
+					review.AutomaticSize = Enum.AutomaticSize.Y
+					review.TextColor3 = HUD_GOLD
+				end
+			elseif fighters > 0 then
+				noteRow(scroll, nextOrder(), "Travel times unavailable. Check the world server version.", 44)
+			end
+		else
+			disarmAttack()
+			noteRow(scroll, nextOrder(), "Scout this settlement before ordering an attack.", 40)
+		end
+	else
+		disarmAttack()
+		orders.target = nil
+		sectionHeader(scroll, nextOrder(), string.format("DESTINATIONS  ·  %d spies", scoutsOnHand))
+		if #targets == 0 then noteRow(scroll, nextOrder(), "No foreign settlements in this world yet.") end
+		for _, target in targets do
+			local targetId = tostring(target.id)
+			local scouted = reportFor(targetId) ~= nil
+			local text = string.format("%s\n%d tiles  ·  %s", tostring(target.name), math.round(tileDistance(village, target)),
+				if scouted then "Scouted" else "Unknown")
+			local row = dualActionRow(scroll, nextOrder(), text, {
+				label = "Scout", color = Color3.fromRGB(62, 92, 138), onClick = function() scout(targetId) end,
+			}, {
+				label = if scouted then "Plan" else "Inspect",
+				color = if scouted then Color3.fromRGB(134, 88, 51) else Color3.fromRGB(66, 65, 75),
+				onClick = function() selectTarget(targetId) end,
+			})
+			row.Size = UDim2.new(1, -8, 0, 50)
+		end
+	end
+	if scoutsOnHand < Buildings.SCOUT_PARTY then
+		noteRow(scroll, nextOrder(), "Spies train at the Barracks once a Stable is standing.", 38)
+		actionRow(scroll, nextOrder(), Buildings.SCOUT_PRESET.label, "Recruit", Color3.fromRGB(60, 50, 80), function()
+			invokeQueue({
+				kind = "recruit", villageId = villageId, troop = Buildings.SCOUT_PRESET.troop,
+				quantity = Buildings.SCOUT_PRESET.quantity,
+			})
+		end)
 	end
 
 	-- --- noblemen: the only way a village ever changes hands ---
@@ -1582,10 +1686,7 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 
 	-- --- attack plan ---
 	sectionHeader(scroll, nextOrder(), "ATTACK PLAN")
-	noteRow(scroll, nextOrder(), string.format(
-		"An attack musters every fighting troop here (%d) — scouts always stay home%s. The plan is fought even if you are offline when it lands.",
-		muster,
-		if conquering then string.format(", and %d nobleman rides", noblesOnHand) else " and so do noblemen"), 56)
+	noteRow(scroll, nextOrder(), "Your plan stands even if you go offline. Route sets travel time. Approach sets battle tactics.", 56)
 	for _, axis in Buildings.ATTACK_PLAN_AXES do
 		local current = attackPlan[axis.key] or axis.options[1]
 		actionRow(scroll, nextOrder(), string.format("%s: %s", axis.label, current), "Change",
@@ -1597,6 +1698,7 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 						break
 					end
 				end
+				disarmAttack()
 				attackPlan[axis.key] = axis.options[nextIndex]
 				buildTablePanel()
 			end)
@@ -1610,7 +1712,7 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 		local status = tostring(march.status)
 		if status == "outbound" or status == "returning" then
 			moving += 1
-			local what = if tostring(march.kind) == "scout" then "Scouts" else "Army"
+			local what = if tostring(march.kind) == "scout" then "Scouts" elseif march.route == "woods" then "Woods" elseif march.route == "road" then "Road" else "Army"
 			local where = villageLabel(tostring(march.targetVillageId))
 			local heading = if status == "returning"
 				then string.format("%s returning from %s", what, where)
@@ -1622,17 +1724,10 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 				local marchId = tostring(march.id)
 				local armed = armedRecallId == marchId and (os.clock() - armedRecallAt) < 6
 				actionRow(scroll, nextOrder(),
-					if armed then "The column halts, awaiting your word." else "",
+					if armed then "Turn back now?" else "",
 					if armed then "RECALL - sure?" else "Recall",
 					if armed then Color3.fromRGB(120, 60, 40) else Color3.fromRGB(70, 55, 45), function()
-						if armedRecallId == marchId and (os.clock() - armedRecallAt) < 6 then
-							armedRecallId = nil
-							invokeQueue({ kind = "marchCancel", marchId = marchId })
-						else
-							armedRecallId = marchId
-							armedRecallAt = os.clock()
-							buildTablePanel()
-						end
+						recall(marchId)
 					end)
 			end
 		elseif status == "awaiting_battle" then
@@ -1859,13 +1954,15 @@ function buildTablePanel()
 		button.Parent = tabs
 		button.Activated:Connect(function()
 			if activeTab ~= name then
+				disarmAttack()
+				orders.scrollTop = true
 				activeTab = name
 				buildTablePanel()
 			end
 		end)
 	end
 	makeTab("village", "Village", 0)
-	makeTab("war", "War", 1 / 3)
+	makeTab("war", if latest.snapshot and #(latest.snapshot.watchReports or {}) > 0 then "War  !" else "War", 1 / 3)
 	makeTab("map", "Map", 2 / 3)
 
 	local scroll = Instance.new("ScrollingFrame")
@@ -1889,7 +1986,9 @@ function buildTablePanel()
 	else
 		buildVillageTab(scroll, village, villageId)
 	end
-	if keptScroll then
+	if orders.scrollTop then
+		orders.scrollTop = false
+	elseif keptScroll then
 		-- after the rows exist, so the canvas is tall enough to accept it
 		task.defer(function()
 			if scroll.Parent then
@@ -2278,7 +2377,10 @@ battleCall.Parent = gui
 battleCall:GetPropertyChangedSignal("Visible"):Connect(applyHudLayout)
 applyHudLayout()
 
+local watchRecallId: string? = nil
+
 local function refreshBattleCall()
+	watchRecallId = nil
 	if inBattleView or latest.status ~= "online" then
 		battleCall.Visible = false
 		return
@@ -2292,6 +2394,25 @@ local function refreshBattleCall()
 	local march = waitingMarch()
 	if march then
 		battleCall.Text = "⚔  Your army waits at " .. villageLabel(tostring(march.targetVillageId))
+		battleCall.Visible = true
+		return
+	end
+	local reports = latest.snapshot and latest.snapshot.watchReports
+	local report = reports and reports[1]
+	if report and not inTableView then
+		local now = nowServerSeconds()
+		local force = MarchBriefing.relief(latest.snapshot, report, now, TimeUtil.isoToEpoch)
+		local text = "Watch! " .. watchText(report, now)
+		if force then
+			watchRecallId = force.id
+			if armedRecallId == force.id and os.clock() - armedRecallAt < 6 then
+				text = string.format("Recall %d from %s? ~%ds home · Confirm",
+					force.count, villageLabel(force.destination), force.seconds)
+			else
+				text ..= "  ·  Recall " .. force.count
+			end
+		end
+		if text ~= battleCall.Text then battleCall.Text = text end
 		battleCall.Visible = true
 		return
 	end
@@ -2309,6 +2430,16 @@ battleCall.Activated:Connect(function()
 		-- Opening the battle is a real command; the scene starts when the
 		-- realm confirms it and the next snapshot carries the battle row.
 		invokeQueue({ kind = "battleOpen", marchId = tostring(march.id), plan = attackPlan })
+		return
+	end
+	local report = latest.snapshot and latest.snapshot.watchReports and latest.snapshot.watchReports[1]
+	if not report or inTableView then return end
+	local force = MarchBriefing.relief(latest.snapshot, report, nowServerSeconds(), TimeUtil.isoToEpoch)
+	if force and force.id == watchRecallId and latest.status == "online" then
+		recall(force.id)
+		refreshBattleCall()
+	else
+		toast("Your garrison will defend. Check the War tab for marches.", true)
 	end
 end)
 
@@ -2335,6 +2466,7 @@ end)
 local seenReports: { [string]: boolean } = {}
 local seenBattles: { [string]: boolean } = {}
 local seededReports = false
+local seenWatches: { [string]: boolean } = {}
 
 -- Every village id this kingdom held as of the last snapshot. A village that
 -- appears here for the first time AFTER the join seed just changed hands, and
@@ -2344,6 +2476,18 @@ local ownedVillages: { [string]: boolean } = {}
 local seededOwnership = false
 
 local function announceNewReports(snapshot: any)
+	-- A player reading another tab or watching a battle may miss the banner.
+	-- Only remember current alerts. Several columns in one time window can
+	-- share a single toast, while their individual reports stay on the table.
+	local current: { [string]: boolean } = {}
+	for _, report in (snapshot.watchReports or {}) do
+		local key = report.targetVillageId .. "/" .. report.earliestArrival
+		if not current[key] and not seenWatches[key] and (inTableView or inBattleView or openBattle() or waitingMarch()) then
+			toast("Watch! " .. watchText(report, nowServerSeconds()), false)
+		end
+		current[key] = true
+	end
+	seenWatches = current
 	local reports = snapshot and snapshot.scoutReports
 	if typeof(reports) == "table" then
 		for _, report in reports do
@@ -2668,6 +2812,13 @@ end
 -- countdown ticker: display only; writes a label only when its second changes
 local function tick(rows: { CountdownRow }, now: number, indent: string)
 	for _, row in rows do
+		if row.refresh then
+			local second = math.floor(now)
+			if row.lastShown ~= second then
+				row.lastShown = second
+				row.refresh(now)
+			end
+		end
 		local completesAt = row.completesAt
 		if completesAt then
 			local delta = completesAt - now
@@ -2702,6 +2853,9 @@ task.spawn(function()
 		local now = nowServerSeconds()
 		tick(queueRows, now, "  ")
 		tick(panelRows, now, "  ")
+		if latest.snapshot and latest.snapshot.watchReports and latest.snapshot.watchReports[1] then
+			refreshBattleCall()
+		end
 	end
 end)
 
@@ -2720,6 +2874,7 @@ stateSync.OnClientEvent:Connect(function(payload: { snapshot: any?, status: stri
 	holdingLabel.Text = latest.sessionError or "The realm is waking…"
 	banner.Visible = latest.snapshot ~= nil and latest.status ~= "online"
 
+	MarchColumns.update(latest.snapshot, nowServerSeconds)
 	if latest.snapshot then
 		announceNewReports(latest.snapshot)
 		refreshHud()

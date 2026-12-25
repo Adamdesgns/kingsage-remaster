@@ -1,3 +1,49 @@
+# Kingsmarch | The road to Saltmarsh
+
+Work on `feat/road-to-saltmarsh-codex` started from `main` at `9b478db`. This is the first playable change toward a persistent, expanding multiplayer world. The earlier Phase A handback follows for reference.
+
+## Play the branch
+
+Use the existing Studio setup in [roblox/README.md](roblox/README.md). Run the world server and the place from the same checkout. Keep the local SecretConfig out of Git and make sure it points to the local development server. No live server configuration or allowlist changes are required.
+
+From a configured Windows checkout with port 4178 free, launch a fresh, disposable seeded world with manual controls.
+
+```powershell
+.\roblox\start-dev.ps1 -Fresh -Play
+```
+
+The launcher creates another database, and can stop an existing local world server on that port. Leave any ongoing session to finish before using it. Press F5 in Studio.
+
+1. At the first starting keep, use the war table. Select Saltmarsh Freehold at (18, 44) on the map or inspect it in War. Send a spy. Once the report arrives, inspect the age and observed garrison.
+2. Cycle All to Half. Compare the road and woods times. Select Road, press Review and then Send now. With the fresh drill's 120 Berserkers this sends 60 fighters and leaves 60. Spies stay home. Counts stay home unless you explicitly enable conquest.
+3. Watch the route arrow on the map or step out through the south gate to see the standard and marching formation. The first keep at (19, 33) has a physical road to Saltmarsh. The causeway and lookout mark one quarter of the outbound road. On a repeat run try the woods, or recall an army before it reaches the walls and watch it retrace its path.
+4. To test warnings, target a second player's keep after scouting it. The neutral Freehold has no human defender. In two independent sessions on the same test world, the defender sees a direction and five-second arrival window. If a force sent out from that keep can still get home before the earliest estimate, the warning offers a two-tap recall. A third kingdom should see no private order.
+5. Disconnect before contact, leave the world service running, then return after the resolution deadline. Compare both reports and confirm survivors and loot return once. Use the automated HTTP drill below for a repeatable version that also restarts the service.
+
+## Behavior and decisions
+
+- The world server owns all deadlines, sightings, casualties and transfers. Attackers can now send all, half or a quarter of each fighter type, rounded down per type. Counts are controlled separately. A changed force requires a fresh review. The Roblox server rebuilds the force from its snapshot and checks the order again on a version conflict.
+- Initial balance settings preserve the original road duration. Woods take 35% longer, rounded up to whole seconds. The watch spots road travelers at 25% elapsed and woodland travelers at 70%, with at least 12 seconds of warning on normal woodland trips. A state pull takes place every 10 seconds plus network time, so a short warning can be missed. These are playtest values. Detection is based on progress along a route, independent of visual line of sight.
+- The map displays up to six of the owner's next arrivals. On foot, up to two nearby columns each show up to 12 representative soldiers. Remote armies remain timed records. Only the owner sees the formation. The warning never exposes army size, source village, route, private plan or an exact timestamp.
+- The public Saltmarsh landmark is specific to the current Emberfall layout. The shallow marsh is scenery over the existing walkable floor. The lookout is decorative. Other journeys use visual paths around settlements and may intersect scattered trees. The route selection works across the region, while the constructed road is limited to the first approach.
+- SQLite migration 0013 adds route, sighting time and recall progress to local_marches. Older marches keep their existing deadlines and have no fabricated route. Test on a copy of any important save. No active world was migrated by this work.
+
+## Implementation and verification
+
+Shared rules are in game-core contracts and warfare. The store persists the route and projects observations for the current owner. The command protocol documents the wire format. Buildings and CommandService handle selection and validation. MarchBriefing, MarchPath, MarchColumns, MarchMap and the existing client implement the new views. SettlementBuilder adds SaltmarshRoad once during wilderness construction.
+
+Run `npm run check:types`, `npm run test:core`, `npm run test:server` and `npm run test:luau` with Lune on PATH. Run the focused drills with `node --experimental-strip-types --test server/test/road-to-saltmarsh.test.ts` and `npm run check:marches`.
+
+- Local results include 95 core tests and 120 server tests, zero skips. The 61 Roblox adapter tests are a subset of the server total. Type checks, all four architecture checks, Luau compilation, 81 rules, seven spike checks and the focused march drills passed. Rojo built the default, demo and spike places.
+- The paired HTTP test uses real scouting, the normal clocks and a ten-second polling cadence with injected time. Twenty of 24 defenders are away. The road warning lets all 24 defend and win. The woods delay the warning until only four can defend and the raid wins. Other tests cover private state, early recall, migration, offline settlement, duplicate commands and conservation of troops and loot.
+- Luau tests exercise the actual rendering logic and callbacks with simulated Roblox services, including route clearance, review expiry, invalidated orders, and 2,703 road samples. No Studio visual inspection, physical phone profile or hosted two-instance session has been completed. Do those before release. No deployment or published place changes.
+
+## Next milestone
+
+Check whether players notice the warning in time on real phones. Measure first sighting to visible alert and the time remaining at confirmation. Then extend region identity, neighboring terrain and transfer recovery to a second region before scaling population. This branch does not yet add an endless frontier, new settlement slots, alliances, caravans or a trade market.
+
+---
+
 # HANDBACK — Phase A: "fully functioning"
 
 Branch: `feat/fully-functional-phase-a` (from `main` @ `c9e1e5c`).

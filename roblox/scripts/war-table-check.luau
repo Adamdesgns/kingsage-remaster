@@ -1,0 +1,180 @@
+--!strict
+-- lune run roblox/scripts/war-table-check.luau
+-- Exercise actual War/Map buttons through QueueCommand without starting
+-- the rest of the LocalScript. This checks interaction, not Studio layout.
+local fs = require("@lune/fs")
+local luau = require("@lune/luau")
+local rb = require("@lune/roblox")
+local source = fs.readFile("roblox/src/client/init.client.luau")
+local function section(first: string, after: string): string
+	local start = assert(source:find(first, 1, true), "Missing " .. first)
+	local stop = assert(source:find(after, start, true), "Missing " .. after)
+	return source:sub(start, stop - 1)
+end
+local scriptText = table.concat({
+	"local buildTablePanel, tablePanel; local inTableView, activeTab = true, 'war'",
+	section("local function myKingdomId(", "local gui = Instance.new"),
+	section("local function makeLabel(", "\nend") .. "\nend",
+	section("local attackPlan:", "local function openTableView("),
+	"return buildTablePanel",
+}, "\n")
+
+local home: any = { id = "home", name = "Keep", x = 4, y = 4, kingdomId = "ours", isCapital = true,
+	army = { spear = 13, archer = 7, ram = 1, scout = 3, noble = 2 } }
+local travel = { baseSeconds = 10, perTile = 1, referenceSpeed = 18, woodsPercent = 150,
+	speeds = { spear = 18, archer = 18, ram = 36, noble = 54 } }
+local snapshot: any = {
+	kingdom = { id = "ours" },
+	world = { width = 50, height = 50, villages = {
+		home,
+		{ id = "unknown", name = "Harbor", kingdomId = "theirs", x = 9, y = 4 },
+		{ id = "salt", name = "Saltmarsh", kingdomId = "theirs", x = 14, y = 4 },
+	} },
+	scoutReports = { { targetVillageId = "salt", targetVillageName = "Saltmarsh", observedArmy = { spear = 5 } } },
+	attackTravel = travel,
+}
+
+-- Hold only the live panel. A captured callback can still be invoked after
+-- rebuild to simulate a second activation already queued on the old button.
+local objects: { any } = {}
+local function newInstance(class: string): any
+	local obj: any = { ClassName = class, Activated = {} }
+	function obj.Activated:Connect(callback) obj.click = callback end
+	function obj:FindFirstChild(name)
+		for _, item in objects do
+			if item.Parent == self and item.Name == name then return item end
+		end
+		return nil
+	end
+	function obj:IsA(name) return self.ClassName == name end
+	function obj:Destroy() table.clear(objects) end
+	table.insert(objects, obj)
+	return obj
+end
+local function button(label: string): any
+	for _, obj in objects do
+		if obj.ClassName ~= "TextButton" then continue end
+		local name = obj.Parent:FindFirstChild("Name")
+		if obj.Text == label or obj.Name == label or (name and name.Text:find(label, 1, true)) then return obj end
+	end
+	return nil
+end
+local function press(label: string)
+	local obj = assert(button(label), "Missing button " .. label)
+	obj.click()
+end
+
+local now = 100
+local requests: { any } = {}
+local timers: { () -> () } = {}
+local function noop() end
+local environment = {
+	Buildings = require("../src/shared/Buildings"), MarchBriefing = require("../src/shared/MarchBriefing"),
+	-- The fixture uses decimal seconds for world timestamps.
+	TimeUtil = { isoToEpoch = tonumber }, nowServerSeconds = function() return now end,
+	MarchMap = { draw = noop },
+	latest = { snapshot = snapshot }, panelRows = {}, resourceBar = { Visible = false },
+	camera = { ViewportSize = rb.Vector2.new(390, 844) },
+	GuiService = { GetGuiInset = function() return rb.Vector2.zero, rb.Vector2.zero end },
+	Instance = { new = newInstance }, Color3 = rb.Color3, Vector2 = rb.Vector2, Enum = rb.Enum,
+	UDim = rb.UDim, UDim2 = rb.UDim2, addCorner = noop, addStroke = noop, toast = noop,
+	os = { clock = function() return now end },
+	task = {
+		spawn = function(callback) callback() end,
+		defer = function(callback) callback() end,
+		delay = function(_, callback) table.insert(timers, callback) end,
+	},
+	queueCommand = { InvokeServer = function(_, request)
+		table.insert(requests, request)
+		return { ok = true, message = "Accepted" }
+	end },
+}
+local refresh = luau.load(scriptText, { environment = environment, debugName = "WarTable" })()
+refresh()
+press("Inspect")
+assert(not button("Review") and not button("Send now"), "Unscouted target offered an attack")
+press("Back")
+press("Plan")
+press("21 march")
+press("Woods")
+press("Review")
+assert(button("Send now") and #requests == 0, "Review must not dispatch")
+assert(button("9 march") and button("12 guard"), "Partial force did not preserve the home guard")
+assert(button("Woods").Text:find("0:30", 1, true), "A ram left at home slowed the march")
+print("PASS  scout gate, target selection, half muster, home guard and woods ETA")
+
+-- A heartbeat preserves a valid confirmation. A different roster of the
+-- same size must invalidate it, even if the user still has nine fighters.
+refresh()
+assert(button("Send now"))
+home.army.spear, home.army.archer = 15, 5
+refresh()
+assert(button("Review") and not button("Send now"), "Different troop mix inherited confirmation")
+press("Review")
+local garrison = home.army
+home.army = {}
+refresh()
+home.army = garrison
+refresh()
+assert(button("Review"), "Confirmation revived after the garrison emptied")
+press("Review")
+snapshot.attackTravel = nil
+refresh()
+snapshot.attackTravel = travel
+refresh()
+assert(button("Review"), "Confirmation revived after the forecast disappeared")
+print("PASS  heartbeat, changed roster, empty garrison and missing forecast")
+
+for _, change in { "Road", "Woods", "Ride", "Stand down", "Approach" } do
+	press("Review")
+	press(change)
+	assert(button("Review") and not button("Send now"), "Stale approval after " .. change)
+end
+press("Review")
+press("Map")
+assert(not button("PlanAt_home"), "Own keep offered as a target")
+press("PlanAt_salt")
+assert(button("Review") and not button("Send now"), "Map re-used War approval")
+press("Review")
+now += 9
+press("Send now") -- expired even if the delayed repaint has not fired
+for _, timer in timers do timer() end
+assert(button("Review") and #requests == 0, "Review did not expire safely")
+print("PASS  changing route, conquest, plan or tab and waiting invalidate review")
+
+press("Review")
+local send = assert(button("Send now")).click
+send()
+send()
+assert(#requests == 1 and button("Review") and not button("Send now"), "Double tap sent or rearmed twice")
+local order = requests[1]
+assert(order.kind == "attack" and order.villageId == "home" and order.targetVillageId == "salt")
+assert(order.route == "woods" and order.musterDivisor == 2 and order.withNobles == false)
+local army = order.expectedArmy
+assert(army.spear == 7 and army.archer == 2 and army.scout == 0 and army.ram == 0 and army.noble == 0)
+print("PASS  one confirmed launch carries the reviewed army and destination")
+
+-- Defending players only get a recall suggestion while the column can
+-- still turn in time. Check timing again at the tap, between heartbeats.
+snapshot.marches = { {
+	id = "column", kingdomId = "ours", fromVillageId = "home", targetVillageId = "salt",
+	kind = "attack", status = "outbound", route = "woods", army = army,
+	departedAt = "106", arrivesAt = "180",
+} }
+snapshot.watchReports = { {
+	targetVillageId = "home", direction = "N", status = "approaching",
+	earliestArrival = "120", latestArrival = "135",
+} }
+refresh()
+press("9 bound for Saltmarsh")
+assert(button("Turn back?") and #requests == 1, "Recall must require confirmation")
+now = 114
+press("Turn back?")
+assert(not button("9 bound for Saltmarsh") and #requests == 1, "Late relief was ordered")
+now = 116
+snapshot.watchReports[1].earliestArrival = "130"
+refresh()
+press("9 bound for Saltmarsh")
+press("Turn back?")
+assert(#requests == 2 and requests[2].kind == "marchCancel" and requests[2].marchId == "column")
+print("PASS  watch recall checks its deadline again before sending an order")

@@ -127,6 +127,117 @@ check("fractional or negative counts are floored to a sane whole number", (funct
 	return army.spear == 7 and army.sword == 0 and fighting == 7
 end)())
 
+check("a half raid rounds each type down, leaving odd troops, spies and Counts home", (function()
+	local army, fighting, nobles = Buildings.musterFrom(GARRISON, false, 2)
+	return fighting == 40 and nobles == 0 and army.spear == 20 and army.sword == 6
+		and army.axe == 3 and army.archer == 7 and army.lightCavalry == 3
+		and army.ram == 1 and army.scout == 0 and army.noble == 0
+end)())
+
+check("a quarter conquest keeps all declared Counts and leaves the last rams behind", (function()
+	local army, fighting, nobles = Buildings.musterFrom(GARRISON, true, 4)
+	return fighting == 18 and nobles == 3 and army.spear == 10 and army.sword == 3
+		and army.axe == 1 and army.archer == 3 and army.lightCavalry == 1
+		and army.ram == 0 and army.scout == 0 and army.noble == 3
+end)())
+
+-- Exercise the actual RemoteFunction handler and repeat guard. Stand in for
+-- the Roblox hierarchy, cached snapshot and HTTP boundary only.
+do
+	local posts = {}
+	local snapshot = {
+		world = { version = 1, villages = {
+			{ id = "home", kingdomId = "ours", army = GARRISON },
+			{ id = "away", kingdomId = "theirs" },
+		} },
+		scoutReports = { { targetVillageId = "away" } },
+	}
+	local conflict = false
+	local addRecruits = false
+	local modules = {
+		Buildings = Buildings,
+		BattleConfig = {},
+		WorldSession = {
+			getStatus = function() return "online" end,
+			getIdentity = function() return { kingdomId = "ours", robloxUserId = 1 } end,
+			getState = function() return snapshot end,
+			refetch = function()
+				if conflict then
+					snapshot.world.version += 1
+					if addRecruits then
+						local fresh = table.clone(GARRISON)
+						fresh.spear += 2
+						snapshot.world.villages[1].army = fresh
+					end
+					conflict = false
+				end
+			end,
+		},
+		ApiClient = { postFull = function(_, body)
+			table.insert(posts, body.command)
+			if conflict then
+				return true, 409, { type = "command.rejected", payload = { code = "WORLD_VERSION_CONFLICT" } }
+			end
+			return true, 200, { type = "command.accepted" }
+		end },
+	}
+	local remote = {} :: any
+	local stub = {
+		GenerateGUID = function() return "test" end,
+		PromptTriggered = { Connect = function() end },
+		WaitForChild = function(self, name)
+			if name == "QueueCommand" then return remote end
+			return modules[name] or self
+		end,
+	}
+	luau.load(fs.readFile("roblox/src/server/CommandService.luau"), {
+		debugName = "CommandService",
+		environment = {
+			game = { GetService = function() return stub end },
+			script = { Parent = stub }, require = function(module) return module end,
+			print = function() end, warn = function() end,
+		},
+	})()
+	local player = { Name = "Marshal" }
+	local function attack(fields: any): boolean
+		fields.kind, fields.villageId, fields.targetVillageId = "attack", "home", "away"
+		return remote.OnServerInvoke(player, fields).ok
+	end
+	local expected = Buildings.musterFrom(GARRISON, false, 2)
+	local request = { route = "woods", musterDivisor = 2, expectedArmy = expected }
+	check("the war table sends the confirmed half army once through the woods",
+		attack(request) and attack(request) and #posts == 1 and posts[1].type == "march.launch"
+			and posts[1].payload.route == "woods" and posts[1].payload.army.spear == 20
+			and posts[1].payload.army ~= expected)
+	request.route = "road"
+	check("changing route is a distinct order inside the repeat window",
+		attack(request) and #posts == 2 and posts[2].payload.route == "road")
+	check("the demo's legacy attack still dispatches the full garrison by road",
+		attack({}) and #posts == 3 and posts[3].payload.army.spear == 40 and posts[3].payload.route == "road")
+	local wrong = table.clone(expected)
+	wrong.spear -= 1
+	wrong.axe += 1
+	local before = #posts
+	check("refuse invalid routes, force sizes, absent confirmations and changed rosters",
+		not attack({ route = "tunnel", musterDivisor = 2, expectedArmy = expected })
+			and not attack({ musterDivisor = 3, expectedArmy = Buildings.musterFrom(GARRISON, false, 3) })
+			and not attack({ musterDivisor = 2 })
+			and not attack({ musterDivisor = 2, expectedArmy = wrong })
+			and #posts == before)
+	conflict = true
+	check("an unrelated world update can retry the confirmed army",
+		attack(request) and #posts == before + 2 and not conflict)
+	before = #posts
+	conflict, addRecruits = true, true
+	request.route = "woods"
+	check("fresh recruits invalidate confirmation even if the old army still fits",
+		not attack(request) and #posts == before + 1 and not conflict)
+	snapshot.world.villages[1].army = { spear = 3, noble = 1 }
+	local noEscort = Buildings.musterFrom(snapshot.world.villages[1].army, true, 4)
+	check("a partial force cannot dispatch Counts alone",
+		not attack({ musterDivisor = 4, withNobles = true, expectedArmy = noEscort }) and #posts == before + 1)
+end
+
 -- ---- presets: the label and the payload must never drift apart ----
 
 check("every recruit preset names a troop game-core knows", (function(): boolean

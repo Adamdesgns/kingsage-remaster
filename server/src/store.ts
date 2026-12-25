@@ -33,6 +33,9 @@ import {
   emptyArmy,
   isValidArmy,
   marchDurationSeconds,
+  ATTACK_TRAVEL,
+  attackSchedule,
+  approachDirection,
   resolveBattle,
   retreatSurvivors,
   UNPLANNED_ATTACK_PLAN,
@@ -155,6 +158,16 @@ export type TroopCatalogEntry = {
   nextResearch: { targetLevel: number; cost: ResourceStock } | null;
 };
 
+// An observation, never a redacted copy of the attacker's order. No army,
+// march id, route, source village, exact arrival or private battle plan.
+export type WatchReport = {
+  targetVillageId: string;
+  direction: string;
+  earliestArrival: string;
+  latestArrival: string;
+  status: "approaching" | "at_walls";
+};
+
 export type SharedWorldSnapshot = {
   snapshotVersion: number;
   serverTime: string;
@@ -168,6 +181,8 @@ export type SharedWorldSnapshot = {
   recruitmentJobs: RecruitmentJob[];
   researchJobs: ResearchJob[];
   marches: MarchState[];
+  attackTravel: typeof ATTACK_TRAVEL;
+  watchReports: WatchReport[];
   scoutReports: ScoutReportState[];
   battleSessions: BattleSessionState[];
   notifications: KingdomNotification[];
@@ -422,6 +437,16 @@ export class SharedWorldStore {
     this.migrateHorses();
     this.migrateScoutRealmIntel();
     this.migrateOpenSeats();
+    this.migrateMarchRoutes();
+  }
+
+  private migrateMarchRoutes(): void {
+    const columns = this.db.prepare("PRAGMA table_info(local_marches)").all() as DbRow[];
+    if (!columns.some((column) => column.name === "route")) {
+      this.db.exec(readFileSync(new URL("../db/migrations/0013_march_routes.sql", import.meta.url), "utf8"));
+    }
+    this.db.prepare("INSERT OR IGNORE INTO local_schema_migrations(version, applied_at) VALUES (13, ?)")
+      .run(this.now().toISOString());
   }
 
   /**
@@ -954,9 +979,10 @@ export class SharedWorldStore {
       body: String(row.body),
       sentAt: String(row.sent_at),
     }));
+    const serverTime = this.now().toISOString();
     return {
       snapshotVersion: world.version,
-      serverTime: this.now().toISOString(),
+      serverTime,
       player,
       kingdom,
       arena: {
@@ -989,6 +1015,8 @@ export class SharedWorldStore {
       recruitmentJobs: this.readRecruitmentJobs(worldId).filter((job) => fullWorld.villages.some((village) => village.id === job.villageId && village.kingdomId === player.kingdomId)),
       researchJobs: this.readResearchJobs(worldId).filter((job) => job.kingdomId === player.kingdomId),
       marches: this.readMarches(player.kingdomId),
+      attackTravel: ATTACK_TRAVEL,
+      watchReports: this.readWatchReports(player.kingdomId, serverTime),
       scoutReports: this.readScoutReports(player.kingdomId),
       battleSessions: this.readBattleSessions(player.kingdomId),
       notifications: (this.db.prepare(`
@@ -1434,7 +1462,10 @@ export class SharedWorldStore {
     currentVersion: number,
     published: StoredWorldEvent[],
   ): CommandResult {
-    const { fromVillageId, targetVillageId, kind, army, plan: launchPlan } = payload;
+    const { fromVillageId, targetVillageId, kind, army, plan: launchPlan, route = "road" } = payload;
+    if ((route !== "road" && route !== "woods") || (kind !== "attack" && payload.route !== undefined)) {
+      return this.reject(commandId, "INVALID_ROUTE", "Choose the road or the woods for an attack.", currentVersion);
+    }
     if (!isValidArmy(army) || armyUnitCount(army) < 1 || !["scout", "attack"].includes(kind)) {
       return this.reject(commandId, "INVALID_ARMY", "Send a valid scout or attack formation with at least one troop.", currentVersion);
     }
@@ -1465,7 +1496,9 @@ export class SharedWorldStore {
     const distance = distanceBetween({ x: Number(from.x), y: Number(from.y) }, { x: Number(target.x), y: Number(target.y) });
     // The army that marches decides the pace: a column moves at its slowest
     // unit, so one Trebuchet drags a Crusader raid to a third of its speed.
-    const durationMs = this.marchDurationMs ?? marchDurationSeconds(distance, kind, army) * 1000;
+    const schedule = kind === "attack" ? attackSchedule(distance, army, route, this.marchDurationMs) : null;
+    const durationMs = schedule?.travelMs ?? this.marchDurationMs ?? marchDurationSeconds(distance, kind, army) * 1000;
+    const spottedAt = schedule ? new Date(departedAt.getTime() + schedule.sightingMs).toISOString() : null;
     const march: MarchState = {
       id: `march-${randomUUID()}`,
       worldId,
@@ -1474,6 +1507,7 @@ export class SharedWorldStore {
       targetVillageId,
       kind,
       status: "outbound",
+      ...(schedule && { route }),
       army,
       loot: { wood: 0, stone: 0, iron: 0 },
       departedAt: departedAt.toISOString(),
@@ -1483,9 +1517,9 @@ export class SharedWorldStore {
     this.db.prepare("UPDATE local_villages SET army_json = ?, state_version = state_version + 1 WHERE id = ?")
       .run(JSON.stringify(remaining), fromVillageId);
     this.db.prepare(`
-      INSERT INTO local_marches(id, world_id, kingdom_id, from_village_id, target_village_id, kind, status, army_json, loot_json, departed_at, arrives_at, battle_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
-    `).run(march.id, march.worldId, march.kingdomId, march.fromVillageId, march.targetVillageId, march.kind, march.status, JSON.stringify(march.army), JSON.stringify(march.loot), march.departedAt, march.arrivesAt);
+      INSERT INTO local_marches(id, world_id, kingdom_id, from_village_id, target_village_id, kind, status, army_json, loot_json, departed_at, arrives_at, battle_id, route, spotted_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+    `).run(march.id, march.worldId, march.kingdomId, march.fromVillageId, march.targetVillageId, march.kind, march.status, JSON.stringify(march.army), JSON.stringify(march.loot), march.departedAt, march.arrivesAt, march.route ?? null, spottedAt);
     if (kind === "attack") {
       // auto_resolve_at stays NULL until the march ARRIVES: the deadline is
       // how long the attacker has at the walls, not how long the road is.
@@ -1529,8 +1563,10 @@ export class SharedWorldStore {
       // outbound inside this transaction, so elapsed < the full duration.
       const cancelledAt = this.now();
       const elapsedMs = Math.max(0, cancelledAt.getTime() - new Date(String(row.departed_at)).getTime());
-      this.db.prepare("UPDATE local_marches SET status = 'returning', departed_at = ?, arrives_at = ? WHERE id = ?")
-        .run(cancelledAt.toISOString(), new Date(cancelledAt.getTime() + elapsedMs).toISOString(), String(row.id));
+      const journeyMs = Date.parse(String(row.arrives_at)) - Date.parse(String(row.departed_at));
+      const fraction = row.route && journeyMs > 0 ? Math.min(1, elapsedMs / journeyMs) : null;
+      this.db.prepare("UPDATE local_marches SET status = 'returning', departed_at = ?, arrives_at = ?, return_from_fraction = ? WHERE id = ?")
+        .run(cancelledAt.toISOString(), new Date(cancelledAt.getTime() + elapsedMs).toISOString(), fraction, String(row.id));
       const march = this.readMarch(String(row.id))!;
       const worldVersion = this.incrementWorldVersion(envelope.worldId);
       published.push(this.insertEvent(envelope.worldId, worldVersion, "march.changed", { march, village: this.readVillage(String(row.from_village_id)) }));
@@ -2033,8 +2069,8 @@ export class SharedWorldStore {
     const arrivesAt = new Date(resolvedAt.getTime() + returnMs).toISOString();
     this.db.prepare("UPDATE local_battle_sessions SET status = ?, outcome_json = ?, resolved_at = ? WHERE id = ?")
       .run(status, JSON.stringify(outcome), resolvedAt.toISOString(), String(row.id));
-    this.db.prepare("UPDATE local_marches SET status = 'returning', kind = 'return', army_json = ?, loot_json = ?, arrives_at = ? WHERE id = ?")
-      .run(JSON.stringify(homewardArmy), JSON.stringify(loot), arrivesAt, String(row.march_id));
+    this.db.prepare("UPDATE local_marches SET status = 'returning', kind = 'return', army_json = ?, loot_json = ?, departed_at = ?, arrives_at = ? WHERE id = ?")
+      .run(JSON.stringify(homewardArmy), JSON.stringify(loot), resolvedAt.toISOString(), arrivesAt, String(row.march_id));
     // The march is settled; its plan deadline must never fire again.
     this.db.prepare("UPDATE local_march_plans SET auto_resolve_at = NULL WHERE march_id = ?").run(String(row.march_id));
     const surrenderNote = yieldedCount > 0 ? ` ${yieldedCount} of their troops surrendered and march with you.` : "";
@@ -2579,6 +2615,31 @@ export class SharedWorldStore {
     }));
   }
 
+  // Read-time projection follows current ownership and disappears immediately
+  // on recall or battle entry. No timers, event broadcast or polling per march.
+  private readWatchReports(kingdomId: string, now: string): WatchReport[] {
+    const rows = this.db.prepare(`
+      SELECT m.target_village_id, m.status, m.arrives_at, origin.x AS ox, origin.y AS oy, target.x, target.y
+      FROM local_marches m
+      JOIN local_villages target ON target.id = m.target_village_id
+      JOIN local_villages origin ON origin.id = m.from_village_id
+      WHERE target.kingdom_id = ? AND m.kingdom_id <> ?
+        AND m.kind = 'attack' AND m.status IN ('outbound', 'awaiting_battle')
+        AND m.spotted_at <= ? AND m.battle_id IS NULL
+      ORDER BY m.arrives_at, m.id LIMIT 30
+    `).all(kingdomId, kingdomId, now) as DbRow[];
+    return rows.map((row) => {
+      const floor = Math.floor(Date.parse(String(row.arrives_at)) / 5_000) * 5_000;
+      return {
+        targetVillageId: String(row.target_village_id),
+        direction: approachDirection({ x: Number(row.ox), y: Number(row.oy) }, { x: Number(row.x), y: Number(row.y) }),
+        earliestArrival: new Date(floor).toISOString(),
+        latestArrival: new Date(floor + 5_000).toISOString(),
+        status: row.status === "awaiting_battle" ? "at_walls" : "approaching",
+      };
+    });
+  }
+
   private mapMarch(row: DbRow): MarchState {
     return {
       id: String(row.id),
@@ -2588,6 +2649,8 @@ export class SharedWorldStore {
       targetVillageId: String(row.target_village_id),
       kind: String(row.kind) as MarchState["kind"],
       status: String(row.status) as MarchState["status"],
+      ...(row.route === "road" || row.route === "woods" ? { route: row.route } : {}),
+      ...(typeof row.return_from_fraction === "number" ? { returnFromFraction: row.return_from_fraction } : {}),
       army: parseJson(row.army_json),
       loot: parseJson(row.loot_json),
       departedAt: String(row.departed_at),

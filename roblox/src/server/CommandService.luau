@@ -60,6 +60,10 @@ type QueueRequest = {
 	quantity: number?,
 	targetVillageId: string?,
 	plan: { [string]: string }?,
+	withNobles: boolean?,
+	route: string?,
+	musterDivisor: number?,
+	expectedArmy: { [string]: number }?,
 	battleId: string?,
 	marchId: string?,
 	squad: string?,
@@ -127,11 +131,22 @@ local function sanitizePlan(plan: { [string]: string }?): { [string]: string }
 	return safe
 end
 
--- Everything in the village that marches on an attack. The rule AND the army
--- construction both live in shared/Buildings, so the table dispatched here and
--- the count the war table renders come from one function, never two that drift.
-local function musterFrom(village: any, withNobles: boolean?): ({ [string]: number }, number, number)
-	return Buildings.musterFrom(village and village.army, withNobles)
+-- The client's preview is a precondition, never the source of troop counts.
+-- The demo predates force and route selection and sends none of these fields.
+local function matchesPreview(request: QueueRequest, army: { [string]: number }): boolean
+	local preview = request.expectedArmy
+	if preview == nil then
+		return request.musterDivisor == nil and request.route == nil
+	end
+	if typeof(preview) ~= "table" then
+		return false
+	end
+	for _, troop in Buildings.TROOP_ORDER do
+		if preview[troop] ~= army[troop] then
+			return false
+		end
+	end
+	return true
 end
 
 -- Battle-order sequence per battle. The world server refuses anything but the
@@ -308,14 +323,26 @@ local function buildCommand(request: QueueRequest, snapshot: any, kingdomId: str
 		if not hasScoutReport(snapshot, targetId) then
 			return nil, nil, "Scout them first — nobody attacks blind."
 		end
+		if request.route ~= nil and request.route ~= "road" and request.route ~= "woods" then
+			return nil, nil, "Choose the road or the woods."
+		end
+		if request.musterDivisor ~= nil and not table.find(Buildings.MUSTER_DIVISORS, request.musterDivisor) then
+			return nil, nil, "Choose all, half or a quarter of your fighters."
+		end
+		local route = request.route or "road"
+		local divisor = request.musterDivisor or 1
 		local from = findVillage(snapshot, villageId)
 		-- A conquest is an explicit declaration by the player. Anything the
 		-- client did not say plainly is an ordinary raid, and noblemen stay
 		-- home — never inferred from what happens to be in the barracks.
 		local withNobles = request.withNobles == true
-		local army, fighting, nobles = musterFrom(from, withNobles)
+		local army, fighting, nobles = Buildings.musterFrom(from and from.army, withNobles, divisor)
+		if not matchesPreview(request, army) then
+			return nil, nil, "The muster changed. Review your troops and confirm again."
+		end
 		if fighting < 1 then
-			return nil, nil, "No fighting troops in this village."
+			return nil, nil, if divisor == 1 then "No fighting troops in this village."
+				else "No fighters in this group. Choose a larger force."
 		end
 		if withNobles and nobles < 1 then
 			return nil, nil, "No noblemen here — they are trained at an Academy."
@@ -327,14 +354,13 @@ local function buildCommand(request: QueueRequest, snapshot: any, kingdomId: str
 				fromVillageId = villageId,
 				targetVillageId = targetId,
 				kind = "attack",
+				route = route,
 				army = army,
 				plan = plan,
 			},
-		-- The nobleman count is part of the fingerprint: a raid and a conquest
-		-- on the same target in the same breath are DIFFERENT intents, and the
-		-- 2s same-intent guard must not swallow the second one.
-		}, string.format("attack:%s:%s:%d:%d:%s:%s:%s:%s",
-			villageId, targetId, fighting, nobles, plan.entry, plan.troops, plan.time, plan.style), nil
+		}, string.format("attack:%s:%s:%s:%d:%s:%s:%s:%s:%s",
+			villageId, targetId, route, divisor, Buildings.armyKey(army),
+			plan.entry, plan.troops, plan.time, plan.style), nil
 	end
 
 	-- ---- attending a battle (slice B) ----
@@ -578,6 +604,15 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 				-- never reach here (layers 1-2).
 				WorldSession.refetch(player)
 				snapshot = WorldSession.getState(player) or snapshot
+				-- An unrelated version bump is safe to retry. A changed muster
+				-- requires fresh consent, even when the old force still fits.
+				if request.kind == "attack" then
+					local _, refreshed, reason = buildCommand(request, snapshot, identity.kingdomId)
+					if refreshed ~= fingerprint then
+						result = { ok = false, message = reason or COPY_KEPT_CHANGING }
+						break
+					end
+				end
 			elseif code == "WORLD_VERSION_CONFLICT" then
 				result = { ok = false, message = COPY_KEPT_CHANGING }
 				break

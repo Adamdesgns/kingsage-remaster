@@ -9,7 +9,7 @@ function TimeUtil.isoToEpoch(iso: string?): number?
 	end
 	local ok, dateTime = pcall(DateTime.fromIsoDate, iso)
 	if ok and dateTime then
-		return dateTime.UnixTimestamp
+		return dateTime.UnixTimestampMillis / 1000
 	end
 	return nil
 end
