@@ -3012,14 +3012,15 @@ stateSync.OnClientEvent:Connect(function(payload: { snapshot: any?, status: stri
 	banner.Visible = latest.snapshot ~= nil and latest.status ~= "online"
 
 	refreshSmithy()
-	MarchColumns.update(latest.snapshot, nowServerSeconds)
+	-- An offline banner may keep the last report readable. Only a current
+	-- owner snapshot can put moving troops, villagers or horses in the world.
+	local current = if latest.status == "online" and not latest.outdated then payload.snapshot else nil
+	MarchColumns.update(current, nowServerSeconds)
+	Paddock.update(current)
+	Villagers.update(current, nowServerSeconds())
 	if latest.snapshot then
 		announceNewReports(latest.snapshot)
 		refreshHud()
-		-- The herd on the grass follows the snapshot's herd in the stable,
-		-- and the square breathes - or empties - on the same facts.
-		Paddock.update(latest.snapshot)
-		Villagers.update(latest.snapshot, nowServerSeconds())
 	end
 end)
 

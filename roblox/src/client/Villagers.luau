@@ -49,9 +49,9 @@ local state: {
 	origin: CFrame,
 	villagers: { Villager },
 	connection: RBXScriptConnection?,
-	hidden: boolean,
+	observedCapital: string?,
 	mourning: VillagerSpec.MourningState?,
-} = { folder = nil, villageId = nil, origin = CFrame.identity, villagers = {}, connection = nil, hidden = false, mourning = nil }
+} = { folder = nil, villageId = nil, origin = CFrame.identity, villagers = {}, connection = nil, observedCapital = nil, mourning = nil }
 
 local function clearFolk()
 	if state.connection then
@@ -64,7 +64,6 @@ local function clearFolk()
 	end
 	state.villagers = {}
 	state.villageId = nil
-	state.hidden = false
 end
 
 local function villagerWorldCFrame(villager: Villager): CFrame
@@ -166,6 +165,7 @@ local function buildFolk(village: any)
 	end
 	folder:SetAttribute("VisualPartCount", placed)
 	folder.Parent = workspace
+	state.folder = folder
 	state.connection = RunService.Heartbeat:Connect(tick)
 end
 
@@ -173,7 +173,7 @@ end
 function Villagers.update(snapshot: any, nowSeconds: number)
 	if not snapshot or not snapshot.kingdom then
 		clearFolk()
-		state.mourning = nil
+		state.mourning, state.observedCapital = nil, nil
 		return
 	end
 	local myKingdomId = tostring(snapshot.kingdom.id)
@@ -186,14 +186,15 @@ function Villagers.update(snapshot: any, nowSeconds: number)
 	end
 	if not mine then
 		clearFolk()
-		state.mourning = nil
+		state.mourning, state.observedCapital = nil, nil
 		return
 	end
 
 	-- Mourning is tracked from live power deltas (direction needs two
 	-- observations); the decision itself is VillagerSpec's pure rule.
 	local power = tonumber(mine.realmOfPower)
-	if state.mourning == nil then
+	if state.mourning == nil or state.observedCapital ~= tostring(mine.id) then
+		state.observedCapital = tostring(mine.id)
 		state.mourning = VillagerSpec.newMourningState(power or 0)
 	else
 		state.mourning = VillagerSpec.updateMourning(state.mourning, power, nowSeconds)
@@ -210,10 +211,7 @@ function Villagers.update(snapshot: any, nowSeconds: number)
 
 	local hide = VillagerSpec.shouldHide(state.mourning :: VillagerSpec.MourningState, battleOpenAtHome, nowSeconds)
 	if hide then
-		if state.folder then
-			clearFolk()
-			state.hidden = true
-		end
+		if state.folder then clearFolk() end
 		return
 	end
 	if state.folder and tostring(mine.id) == state.villageId then

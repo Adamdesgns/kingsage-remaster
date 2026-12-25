@@ -100,13 +100,18 @@ local function bannerClient(now: () -> number)
 	local function ignore() end
 	local function isPrompt(_, kind) return kind == "ProximityPrompt" end
 	local prompts = { { Name = "MeetMerlin", IsA = isPrompt }, { Name = "TrainDefense", IsA = isPrompt } }
+	local visible: any = {}
+	local function capture(key: string)
+		return function(snapshot: any) visible[key] = snapshot or false end
+	end
 	local environment = {
 		stateSync = { OnClientEvent = { Connect = function(_, callback) listener = callback end } },
 		latest = latest, banner = banner, battleCall = battleCall,
 		outdatedModal = {}, holding = {}, holdingLabel = {},
 		interruptStory = ignore, announceNewReports = ignore, MerlinCouncil = { holds = ignore },
 		localDetails = { { GetDescendants = function() return prompts end } },
-		refreshSmithy = ignore, MarchColumns = { update = ignore }, Paddock = { update = ignore }, Villagers = { update = ignore },
+		refreshSmithy = ignore, MarchColumns = { update = capture("marches") },
+		Paddock = { update = capture("herd") }, Villagers = { update = capture("town") },
 		openBattle = ignore, waitingMarch = ignore, nowServerSeconds = now,
 		TimeUtil = { isoToEpoch = tonumber }, watchText = function() return "approaching" end,
 		MarchBriefing = luau.load(fs.readFile("roblox/src/shared/MarchBriefing.luau"))(),
@@ -117,7 +122,7 @@ local function bannerClient(now: () -> number)
 	local arming = assert(string.match(client, "local armedRecallId:.-local function recallArmed.-\nend"))
 	luau.load(table.concat({ availability, arming, refresh, "local refreshHud = refreshBattleCall", sync }, "\n"),
 		{ environment = environment })()
-	return listener, battleCall, banner, prompts
+	return listener, battleCall, banner, prompts, visible
 end
 
 local function heartbeatCheck(count: number)
@@ -129,7 +134,7 @@ local function heartbeatCheck(count: number)
 		users[id] = { Parent = players, UserId = id, Name = "P" .. id, DisplayName = "Lord" }
 	end
 	local clock, requests = 0, 0
-	local sync, watch, offline, prompts = bannerClient(function() return clock + 2 end)
+	local sync, watch, offline, prompts, visible = bannerClient(function() return clock + 2 end)
 	local deliveries = {}
 	local heartbeat, server, firstId, departed
 	local function post(path, payload)
@@ -206,11 +211,16 @@ local function heartbeatCheck(count: number)
 	for _, player in users do assert(deliveries[player].status == "offline") end
 	check("second failure sends one offline sync per player" .. group, server.getStatus() == "offline")
 	if count == 1 then
+		check("offline clears owner animations even with a cached snapshot",
+			visible.herd == false and visible.town == false and visible.marches == false)
 		check("offline hides the watch and disables private prompts", offline.Visible and not watch.Visible
 			and prompts[1].Enabled == false and prompts[2].Enabled == false)
 	end
 	tick()
 	if count == 1 then
+		local fresh = deliveries[users[1]].snapshot
+		check("the first fresh snapshot restores the three owner animations",
+			visible.herd == fresh and visible.town == fresh and visible.marches == fresh)
 		check("first recovery sync immediately exposes the short watch", deliveries[users[1]].status == "online"
 			and deliveries[users[1]].snapshot.tick == 30 and not offline.Visible and watch.Visible)
 		check("the short watch offers a recall while the column can still return", string.find(watch.Text, "Recall 5", 1, true) ~= nil)
@@ -229,6 +239,14 @@ local function heartbeatCheck(count: number)
 		check("both recovered batches sync together, excluding the player who left", departed ~= nil
 			and not deliveries[departed] and server.getStatus() == "online")
 	end
+end
+do
+	local sync, _, _, _, visible = bannerClient(function() return 0 end)
+	local current = { kingdom = { id = "ours" }, marches = {}, watchReports = {} }
+	sync({ status = "online", snapshot = current })
+	assert(visible.town == current)
+	sync({ status = "online", outdated = true, snapshot = current })
+	check("an incompatible snapshot clears private animation", visible.herd == false and visible.town == false and visible.marches == false)
 end
 heartbeatCheck(1)
 heartbeatCheck(51)
