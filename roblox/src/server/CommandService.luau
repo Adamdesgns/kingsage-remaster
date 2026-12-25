@@ -545,23 +545,38 @@ local function matchesPractice(result: any, fingerprint: string): boolean
 		or typeof(result.attackerCasualties) ~= "table" then
 		return false
 	end
+	local total = 0
 	for _, squad in PracticeSiegeConfig.SQUADS do
 		local losses = result.attackerCasualties[squad.id]
-		if typeof(losses) ~= "number" or losses < 0 or losses ~= math.floor(losses) then
+		if typeof(losses) ~= "number" or losses < 0 or losses > PracticeSiegeConfig.FORCES[squad.id]
+			or losses ~= math.floor(losses) then
 			return false
 		end
+		total += losses
 	end
+	if total ~= result.attackerCasualties.total then return false end
+	local replayLosses = 0
 	for index = 1, #result.phaseEvents do
 		local event = result.phaseEvents[index]
 		if typeof(event) ~= "table" or typeof(event.phase) ~= "string"
 			or typeof(event.text) ~= "string" or event.text == "" or typeof(event.code) ~= "string" then
 			return false
 		end
-		local point = event.position
-		if point ~= nil and (typeof(point) ~= "table" or typeof(point.x) ~= "number" or typeof(point.y) ~= "number") then
+		local losses = event.casualties
+		if typeof(losses) ~= "number" or losses < 0 or losses > total or losses ~= math.floor(losses) then
 			return false
 		end
+		replayLosses += losses
+		local point = event.position
+		if point ~= nil then
+			if typeof(point) ~= "table" or typeof(point.x) ~= "number" or typeof(point.y) ~= "number" then
+				return false
+			end
+			local size = PracticeSiegeConfig.GRID_SIZE
+			if not (point.x >= 0 and point.x <= size and point.y >= 0 and point.y <= size) then return false end
+		end
 	end
+	if replayLosses ~= total then return false end
 	local last = result.phaseEvents[#result.phaseEvents]
 	return last.code == (if result.outcome == "attackerWin" then "siegeWon" else "siegeLost")
 end

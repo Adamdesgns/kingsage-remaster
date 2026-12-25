@@ -106,8 +106,8 @@ local function accepted(body: any): any
 			mode = "practice", outcome = "attackerWin", validated = body.command.payload,
 			attackerCasualties = { vanguard = 1, archers = 0, riders = 3, total = 4 },
 			phaseEvents = {
-				{ phase = "wall", code = "objectiveWon", text = "The gate opened.", position = { x = 50, y = 34 } },
-				{ phase = "keep", code = "siegeWon", text = "The practice fort is yours." },
+				{ phase = "wall", code = "objectiveWon", text = "The gate opened.", position = { x = 50, y = 34 }, casualties = 1 },
+				{ phase = "keep", code = "siegeWon", text = "The practice fort is yours.", casualties = 3 },
 			},
 		}
 	end
@@ -176,6 +176,20 @@ for _, sample in {
 	{ "non-practice data", function(payload) payload.practiceSiege.mode = "battle" end },
 	{ "outcome missing", function(payload) payload.practiceSiege.outcome = nil end },
 	{ "incomplete casualties", function(payload) payload.practiceSiege.attackerCasualties.riders = nil end },
+	{ "inconsistent score", function(payload) payload.practiceSiege.attackerCasualties.total = 3 end },
+	{ "losses exceed the supplied force", function(payload)
+		local receipt = payload.practiceSiege
+		receipt.attackerCasualties = { vanguard = 1, archers = 0, riders = 11, total = 12 }
+		receipt.phaseEvents[2].casualties = 11
+	end },
+	{ "a missing event loss", function(payload) payload.practiceSiege.phaseEvents[1].casualties = nil end },
+	{ "a negative event loss", function(payload)
+		payload.practiceSiege.phaseEvents[1].casualties = -1
+		payload.practiceSiege.phaseEvents[2].casualties = 5
+	end },
+	{ "a replay with different losses", function(payload) payload.practiceSiege.phaseEvents[2].casualties = 2 end },
+	{ "an off-board marker", function(payload) payload.practiceSiege.phaseEvents[1].position.x = 101 end },
+	{ "an invalid marker", function(payload) payload.practiceSiege.phaseEvents[1].position.y = 0 / 0 end },
 	{ "wrong result for this outcome", function(payload) payload.practiceSiege.outcome = "defenderWin" end },
 	{ "empty event list", function(payload) payload.practiceSiege.phaseEvents = {} end },
 	{ "unrenderable event", function(payload) payload.practiceSiege.phaseEvents[1].position = { y = 34 } end },
