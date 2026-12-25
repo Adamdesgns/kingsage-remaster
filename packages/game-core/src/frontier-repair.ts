@@ -3,7 +3,7 @@
  * distinct roles. The plaque is a public overlay on the original atlas.
  * No accounts, free text, payments, rewards or changes to existing journeys.
  */
-import { WINTER_MEMORY, quoteWinterRoad } from "./frontier-winter.ts";
+import { WINTER_MEMORY, quoteWinterRoad, type WinterDirection } from "./frontier-winter.ts";
 
 const stones = quoteWinterRoad("center", 0).legs[1].crossing;
 if (stones?.kind !== "stepping-stones") throw new Error("The Ring Fort stepping stones are missing");
@@ -95,11 +95,43 @@ export function readFrontierRepair(ledger: FrontierRepair, viewer?: Role) {
 
 /** A completed bridge removes only this storm's wait on the center road.
  * Once the water falls, the original and repaired routes take equal time. */
-export function quoteRepairRoad(ledger: FrontierRepair, road: Parameters<typeof quoteWinterRoad>[0], departedMs: number) {
+export function quoteRepairRoad(
+  ledger: FrontierRepair, road: Parameters<typeof quoteWinterRoad>[0], departedMs: number, direction: WinterDirection = "south",
+) {
   if (departedMs < ledger.clockMs) throw new RangeError("Cannot backdate a new quote");
   const repaired = ledger.completedMs !== null && ledger.crossingId === crossingId && road === "center";
   return quoteWinterRoad(road, departedMs, repaired ? undefined : {
     rainMs: ledger.openedMs + WINTER_MEMORY.rainMs,
     clearsMs: ledger.openedMs + WINTER_MEMORY.deadlineMs,
+  }, direction);
+}
+
+/** The Lake's Debt. Hold the departure fixed across two possible histories.
+ * The bridge's crossing time gives the instant the rider first reaches the
+ * bank, even when the other history keeps them waiting there. */
+function rememberLake() {
+  const clearsMs = WINTER_MEMORY.deadlineMs;
+  const rhys = contributeToRepair(createFrontierRepair(0), { role: "ferryman", order: 1, expiresMs: clearsMs }, 0);
+  const elin = contributeToRepair(rhys.ledger, { role: "captain", order: 1, expiresMs: clearsMs }, 15_000);
+  if (!rhys.receipt || !elin.receipt || elin.ledger.completedMs === null) throw new Error("Missing bridge repair");
+
+  function departure(departureMs: number) {
+    function rider(direction: WinterDirection) {
+      const before = quoteRepairRoad(rhys.ledger, "center", departureMs, direction);
+      const after = quoteRepairRoad(elin.ledger, "center", departureMs, direction);
+      const crossing = after.legs.find((leg) => leg.crossing?.id === crossingId);
+      if (!crossing) throw new Error("Missing Ring Fort crossing");
+      return Object.freeze({
+        bankMs: crossing.startsMs - departureMs,
+        stonesMs: before.arrivesMs - departureMs,
+        bridgeMs: after.arrivesMs - departureMs,
+      });
+    }
+    return Object.freeze({ departureMs, south: rider("south"), north: rider("north") });
+  }
+  return Object.freeze({
+    version: 1, clearsMs, early: departure(elin.ledger.completedMs), late: departure(180_000),
   });
 }
+
+export const LAKE_MEMORY = rememberLake();

@@ -103,12 +103,15 @@ local executable = between(client, 'local PracticeSiege = require(script:WaitFor
 	.. between(client, "local orders = {", "-- Defined down in the battle-view")
 	.. between(client, "local function exitTableView()", "local function invokeQueue")
 	.. between(client, "local function sectionHeader", "-- Every troop the report actually saw")
+	.. between(client, "local function watchText(", "local function recall(")
 	.. between(client, "local function scoutPowerText", "function buildTablePanel()")
 	.. between(client, "function buildTablePanel()", "local function openTableView")
 	.. between(client, "local function openTableView", "requestOpenLocalTable = openTableView")
+	.. between(client, "local function interruptStory()", 'battleCall:GetPropertyChangedSignal("Visible"):Connect(interruptStory)')
 	.. [[
 buildBattlePanel = guardProduction
 return {
+	interrupt = interruptStory,
 	configure = function(view, tab)
 		inTableView = view
 		activeTab = tab
@@ -185,6 +188,9 @@ local function context(width: number): any
 		require = function(token) assert(token == moduleToken); return plannerModule end,
 		remotes = { WaitForChild = function(_self, name) assert(name == "QueueCommand"); return remote end },
 		workspace = { CurrentCamera = camera }, gui = gui,
+		battleCall = { Visible = false }, villageLabel = tostring,
+		MarchBriefing = require("../src/shared/MarchBriefing"), TimeUtil = { isoToEpoch = tonumber },
+		nowServerSeconds = function() return 100 end,
 		MerlinCouncil = { close = function() end, holds = function() return false end },
 		Instance = { new = instance }, Enum = enum, UDim = { new = dim },
 		UDim2 = { new = dim2, fromOffset = function(x, y) return dim2(0, x, 0, y) end },
@@ -212,7 +218,7 @@ local function context(width: number): any
 		while #queue > 0 do table.remove(queue, 1)() end
 	end
 	return {
-		api = api, planner = planner, sent = sent, camera = camera,
+		api = api, planner = planner, sent = sent, camera = camera, snapshot = latest.snapshot,
 		flush = function() drain(spawned); drain(deferred) end,
 		respond = function(response, fails) nextResponse = response; networkFailure = fails == true end,
 		loseVillage = function() ownsVillage = false end,
@@ -327,6 +333,41 @@ for _, width in { 320, 390 } do
 	ctx.planner.back()
 	ctx.flush()
 	check(width .. " exit returns to normal War and clears the spell", not ctx.planner.trial and not ctx.api.state().practice and findText(ctx.api.state().panel, "Practice siege") ~= nil)
+end
+
+-- Danger can arrive between drawing a row and handling its tap, before
+-- the banner has repainted. Exercise the current state, not a stale button.
+for field, warning in {
+	battleSessions = { status = "open", defenderVillageId = "home" },
+	marches = { status = "awaiting_battle", id = "wave", targetVillageId = "fort" },
+	watchReports = { status = "at_walls", targetVillageId = "home", direction = "N" },
+} do
+	local ctx = context(320)
+	ctx.api.configure(true, "war")
+	ctx.api.build()
+	local original = ctx.api.state().panel
+	local buttons = { "Play as Merlin", "Train defense", "Practice siege" }
+	ctx.snapshot[field] = { warning }
+	for _, caption in buttons do
+		assert(findText(original, caption)).Activated:Fire()
+		check(field .. " blocks a pending " .. caption .. " tap", not ctx.api.state().practice and ctx.planner.builds == 0)
+	end
+	ctx.api.heartbeat()
+	ctx.flush()
+	local panel = ctx.api.state().panel
+	for _, caption in buttons do assert(not findText(panel, caption)) end
+	if field == "marches" then assert(findText(panel, "Take field")) end
+	check(field .. " leaves live controls in charge", ctx.api.state().inTable and #ctx.sent == 0)
+	ctx.snapshot[field] = {}
+	ctx.snapshot.battleSessions = { { status = "resolved" } }
+	ctx.snapshot.marches = { { status = "returning", targetVillageId = "fort", arrivesAt = "125" } }
+	ctx.api.heartbeat()
+	ctx.flush()
+	assert(findText(ctx.api.state().panel, "Play as Merlin")).Activated:Fire()
+	check(field .. " clearing permits training during an ordinary return", ctx.api.state().practice and ctx.planner.trial)
+	ctx.snapshot[field] = { warning }
+	ctx.api.interrupt()
+	check(field .. " interrupts practice before the banner repaints", not ctx.api.state().inTable and not ctx.planner.trial and #ctx.sent == 0)
 end
 
 local transport = context(390)

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   createFrontierRepair, contributeToRepair as give, setRepairListing as list,
-  readFrontierRepair as read, quoteRepairRoad as quote, type FrontierRepair,
+  readFrontierRepair as read, quoteRepairRoad as quote, LAKE_MEMORY, type FrontierRepair,
 } from "../src/frontier-repair.ts";
 import { quoteWinterRoad, WINTER_MEMORY } from "../src/frontier-winter.ts";
 import { sampleFrontierTravel } from "../src/frontier-travel.ts";
@@ -127,4 +127,73 @@ test("only new trips over the repaired stones lose their wait, and no trip beats
   assert.deepEqual(quote(after, "center", atClearance), quote(fresh, "center", atClearance));
   assert.deepEqual(quote(after, "center", late), quote(fresh, "center", late));
   assert.throws(() => quote(after, "center", done - 1), RangeError);
+});
+
+test("The Lake's Debt compares the same departure and discloses only travel times", () => {
+  assert.deepEqual(LAKE_MEMORY, {
+    version: 1, clearsMs: 280_000,
+    early: {
+      departureMs: 15_000,
+      south: { bankMs: 25_070, stonesMs: 311_000, bridgeMs: 131_000 },
+      north: { bankMs: 104_609, stonesMs: 311_000, bridgeMs: 131_000 },
+    },
+    late: {
+      departureMs: 180_000,
+      south: { bankMs: 25_070, stonesMs: 311_000, bridgeMs: 131_000 },
+      north: { bankMs: 104_609, stonesMs: 131_000, bridgeMs: 131_000 },
+    },
+  });
+  assert.ok(Object.isFrozen(LAKE_MEMORY) && Object.isFrozen(LAKE_MEMORY.late) && Object.isFrozen(LAKE_MEMORY.late.north));
+});
+
+test("the three roads reverse through the same atlas crossings before weather is applied", () => {
+  const built = finished();
+  for (const road of ["west", "center", "east"] as const) {
+    const out = quoteWinterRoad(road, done);
+    const back = quoteWinterRoad(road, done, undefined, "north");
+    assert.deepEqual(quote(built, road, done, "south"), out);
+    assert.deepEqual(quote(built, road, done), out);
+    assert.deepEqual(quote(built, road, done, "north"), back);
+    if (road !== "center") assert.deepEqual(quote(fresh, road, done, "north"), back);
+    assert.equal(back.arrivesMs, out.arrivesMs);
+    assert.equal(back.legs.length, out.legs.length);
+    for (const [i, leg] of back.legs.entries()) {
+      const opposite = out.legs.at(-i - 1)!;
+      assert.deepEqual(leg.from, opposite.to);
+      assert.deepEqual(leg.to, opposite.from);
+      assert.deepEqual(leg.crossing, opposite.crossing);
+    }
+  }
+  assert.throws(() => quote(built, "center", done, "up" as "north"), RangeError);
+});
+
+test("the two banks have distinct wait positions and exact last flooded departures", () => {
+  const pending = partial();
+  const built = finished();
+  for (const [direction, bank, entryMs, firstClear] of [
+    ["south", "v1:2:2", 25_070, 254_930], ["north", "v1:2:3", 104_609, 175_391],
+  ] as const) {
+    const prior = quote(pending, "center", done, direction);
+    const unlocked = quote(built, "center", done, direction);
+    const crossing = unlocked.legs.find((leg) => leg.crossing?.id === crossingId)!;
+    assert.equal(crossing.startsMs, done + entryMs);
+    assert.equal(crossing.from.regionId, bank);
+    for (const offset of [0, 179_999]) {
+      const waiting = sampleFrontierTravel(prior, crossing.startsMs + offset);
+      assert.equal(waiting.regionId, bank);
+      assert.deepEqual(waiting.global, crossing.from.global);
+    }
+    assert.equal(sampleFrontierTravel(prior, crossing.startsMs + 180_000).crossingId, crossingId);
+    assert.equal(sampleFrontierTravel(unlocked, crossing.startsMs).crossingId, crossingId);
+    for (const offset of [-1, 0, 1]) {
+      const departure = start + firstClear + offset;
+      const old = quote(pending, "center", departure, direction);
+      const repaired = quote(built, "center", departure, direction);
+      assert.equal(old.arrivesMs - repaired.arrivesMs, offset < 0 ? 180_000 : 0);
+      const forecast = { rainMs: crossing.startsMs + offset, clearsMs: start + WINTER_MEMORY.deadlineMs };
+      const winter = quoteWinterRoad("center", done, forecast, direction);
+      assert.equal(winter.arrivesMs - unlocked.arrivesMs, offset <= 0 ? 180_000 : 0);
+    }
+    assert.equal(prior.arrivesMs, done + 311_000, "the accepted wet trip is still on its original clock");
+  }
 });

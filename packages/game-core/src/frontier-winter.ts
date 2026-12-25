@@ -2,8 +2,13 @@
 import { emptyArmy } from "./contracts.ts";
 import { planFrontierTravel, type FrontierJourney } from "./frontier-travel.ts";
 
-const roads = { west: ["W", "S", "S", "E"], center: ["S", "S"], east: ["E", "S", "S", "W"] } as const;
-type Road = keyof typeof roads;
+// Both ends lie on the same meridian. The west and east detours stay on
+// their own side of it in either direction.
+function roadsFor(step: "S" | "N") {
+  return { west: ["W", step, step, "E"], center: [step, step], east: ["E", step, step, "W"] } as const;
+}
+type Road = keyof ReturnType<typeof roadsFor>;
+export type WinterDirection = "south" | "north";
 type Forecast = { rainMs: number; clearsMs: number };
 const stonesId = "v1:2:2:S";
 const delayMs = 180_000;
@@ -12,10 +17,14 @@ const rainMs = 20_000;
 
 /** Check the forecast at entry to these particular stones. Rain starting at
  * entry counts, rain clearing at entry does not. The crossing stays open. */
-export function quoteWinterRoad(road: Road, departedMs: number, forecast?: Forecast): FrontierJourney {
+export function quoteWinterRoad(
+  road: Road, departedMs: number, forecast?: Forecast, direction: WinterDirection = "south",
+): FrontierJourney {
+  if (direction !== "south" && direction !== "north") throw new RangeError("Unknown winter direction");
+  const roads = roadsFor(direction === "south" ? "S" : "N");
   if (typeof road !== "string" || !Object.hasOwn(roads, road)) throw new RangeError("Unknown winter road");
   const journey = planFrontierTravel({
-    seed: "gate-b-emberfall", origin: { x: 2, y: 2 }, directions: roads[road],
+    seed: "gate-b-emberfall", origin: { x: 2, y: direction === "south" ? 2 : 4 }, directions: roads[road],
     army: { ...emptyArmy(), axe: 12 }, route: "road", departedMs,
   });
   if (!forecast) return journey;

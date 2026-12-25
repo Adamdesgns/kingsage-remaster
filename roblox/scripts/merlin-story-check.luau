@@ -42,6 +42,48 @@ local forecast = process.exec("node", { "--experimental-strip-types", "--input-t
 assert(forecast.ok, forecast.stderr)
 assert(serde.encode("json", Winter.ink) == serde.encode("json", serde.decode("json", forecast.stdout)),
 	"The printed roads have drifted from the generated atlas")
+local Lake = require("../src/client/LakeMemory")
+local crossing = process.exec("node", { "--experimental-strip-types", "--input-type=module", "-e",
+	"import { LAKE_MEMORY } from './packages/game-core/src/frontier-repair.ts'; console.log(JSON.stringify(LAKE_MEMORY))" })
+assert(crossing.ok, crossing.stderr)
+assert(serde.encode("json", Lake.ink) == serde.encode("json", serde.decode("json", crossing.stdout)),
+	"The two banks must agree with the same private repair receipts")
+do
+	local story = Lake.begin()
+	local function pick(id) assert(story.choose(id), id) return story.page() end
+	local function refuses(id)
+		local line = story.page().line
+		assert(not story.choose(id) and line == story.page().line, "accepted " .. id)
+	end
+	for _, id in {"wall", "bridge", "later", "rewindLake", "resetLake", "book", "nonsense"} do refuses(id) end
+	local clue = pick("waterSight")
+	assert(clue.north == "5:11" and clue.south == "5:11" and clue.canPick)
+	refuses("waterSight")
+	local first = pick("wall")
+	assert(first.mended and not first.dryCrossing and not first.repaired and first.line:find("late"))
+	refuses("later")
+	refuses("bridge")
+	pick("rewindLake")
+	local both = pick("bridge")
+	assert(not both.mended and both.repaired and both.north == "2:11" and both.south == "2:11")
+	local morning = pick("later")
+	assert(not morning.canPick and not morning.mended and not morning.repaired)
+	refuses("later")
+	refuses("bridge")
+	clue = pick("waterSight")
+	assert(clue.north == "2:11" and clue.south == "5:11" and clue.canPick)
+	local wrong = pick("bridge")
+	assert(wrong.line:find("flour") and wrong.north == "2:11")
+	refuses("resetLake")
+	pick("rewindLake")
+	local right = pick("wall")
+	assert(right.mended and right.dryCrossing and not right.repaired and right.line:find("bread"))
+	assert(right.north == "2:11" and right.south == "5:11")
+	refuses("later")
+	pick("resetLake")
+	assert(story.page().line == Lake.begin().page().line)
+	print("PASS  two water levels, acts, route consequences and illegal choices")
+end
 local BeaconMemory = require("../src/client/BeaconMemory")
 local Story = require("../src/client/MerlinStory")
 for _, broken in { {}, { version = 99 }, false, "stale" } do
@@ -127,6 +169,11 @@ local latest: any = { status = "online", snapshot = { merlinMemory = memory } }
 local info = {}
 local trials, drills = 0, 0
 local mapFault = false
+local lakeFault = false
+local actualLake = luau.load(fs.readFile("roblox/src/client/LakeScene.luau"), { environment = {
+	Instance = { new = create }, Color3 = rb.Color3, ColorSequence = rb.ColorSequence,
+	Vector2 = rb.Vector2, Enum = rb.Enum, UDim = rb.UDim, UDim2 = rb.UDim2,
+} })()
 local actualMap = luau.load(fs.readFile("roblox/src/client/WinterMap.luau"), { environment = {
 	Instance = { new = create }, Color3 = rb.Color3, ColorSequence = rb.ColorSequence,
 	Vector2 = rb.Vector2, Enum = rb.Enum, UDim = rb.UDim, UDim2 = rb.UDim2,
@@ -135,6 +182,11 @@ local env: any = {
 	game = { GetService = function(_, key) return assert(services[key], key) end },
 	workspace = world, script = { Parent = { WaitForChild = function(_, key) return key end, FindFirstChild = function(_, key) return key end } },
 	require = function(key)
+		if key == "LakeMemory" then return Lake end
+		if key == "LakeScene" then
+			if lakeFault then error("Missing visiting artist") end
+			return actualLake
+		end
 		if key == "WinterMemory" then return Winter end
 		if key == "WinterMap" then
 			if mapFault then error("Missing optional map") end
@@ -174,6 +226,7 @@ local function exitTableView() leave() inTableView, practiceOpen = false, false 
 ]],
 	section("local function ownerDetailRoot(", "local function hookLocalPrompt("),
 	section("local function refreshLocalPromptAvailability(", "local function installPrivateDetail("),
+	section("local function openBattle(): any", "local function openTableTraining("),
 	section("local function interruptStory()", "battleCall.Activated:Connect("),
 	"return function() interruptStory() refreshLocalPromptAvailability() end",
 }, "\n")
@@ -222,6 +275,11 @@ root.OwnerUserId = 99
 promptEvent:fire(drill, avatar)
 root.OwnerUserId = avatar.UserId
 latest.snapshot.watchReports = {{ status = "approaching" }}
+assert(not battleCall.Visible)
+speak()
+closed()
+promptEvent:fire(oar, avatar)
+closed()
 promptEvent:fire(drill, avatar)
 latest.snapshot.watchReports = nil
 assert(drills == 0)
@@ -263,7 +321,11 @@ mapFault = true
 speak()
 assert(not find("WinterRoad") and find("LastLight") and find("MagicLesson"))
 press("CloseStory")
-mapFault = false
+mapFault, lakeFault = false, true
+speak()
+assert(not find("LakeDebt") and find("WinterRoad") and node("WinterRoad").Size.X.Scale == 1)
+press("CloseStory")
+lakeFault = false
 speak()
 local spells = node("PlayAsMerlin")
 assert(spells.LayoutOrder < node("Heading").LayoutOrder and spells.Size.Y.Offset >= 44)
@@ -272,6 +334,47 @@ press("woods")
 local previous = node("Line").Text
 local function roadButton(id) return assert(node("Leaf"):FindFirstChild(id)) end
 local function mapButton(id) return assert(node("WinterMap"):FindFirstChild(id)) end
+assert(node("LakeDebt").Position.X.Scale == 0.5 and node("WinterRoad").Size.X.Scale == 0.5)
+local function ride(name, clock)
+	assert(node("Journeys"):FindFirstChild(name).Text:find(clock), name .. " does not take " .. clock)
+end
+local function site(id)
+	local control = assert(node("LakeScene"):FindFirstChild(id), id)
+	assert(control.ClassName == "TextButton")
+	return control
+end
+press("LakeDebt")
+assert(node("Heading").Text == "The Lake’s Debt" and not find("Journeys") and not find("WinterRoad"))
+local spell = node("waterSight")
+press("waterSight")
+ride("North", "5:11")
+ride("South", "5:11")
+local wall = site("wall")
+wall.Activated:fire()
+assert(node("Line").Text:find("late") and not find("later") and not find("bridge"))
+press("rewindLake")
+wall.Activated:fire()
+spell.Activated:fire()
+roadButton("bridge").Activated:fire()
+ride("North", "2:11")
+ride("South", "2:11")
+press("later")
+assert(not find("Journeys") and node("Prompt").Text:find("north rider"))
+press("waterSight")
+assert(node("Line").Text:find("over 4 seconds"))
+ride("North", "2:11")
+ride("South", "5:11")
+site("bridge").Activated:fire()
+assert(node("Line").Text:find("flour") and not find("resetLake"))
+press("rewindLake")
+roadButton("wall").Activated:fire()
+ride("South", "5:11")
+assert(node("Line").Text:find("bread"))
+press("resetLake")
+assert(not find("Journeys") and node("Prompt").Text:find("both riders"))
+press("book")
+assert(node("Line").Text == previous)
+print("PASS  The Lake’s Debt, spell, both banks, wrong turns, scene and footer, replay, return to book")
 press("WinterRoad")
 assert(not find("MagicLesson") and not find("LastLight"))
 press("ReturnToBook")
@@ -312,6 +415,28 @@ closed()
 latest.snapshot.watchReports = nil
 refresh()
 print("PASS  Winter Road uses the actual forecast, preserves both riders and drops stale map taps after warning")
+for _, danger in {
+	{ "battleSessions", { status = "open" } },
+	{ "marches", { status = "awaiting_battle" } },
+	{ "watchReports", { status = "approaching" } },
+} do
+	speak()
+	press("LakeDebt")
+	press("waterSight")
+	local lateInput = site("bridge")
+	latest.snapshot[danger[1]] = { danger[2] }
+	assert(not battleCall.Visible)
+	refresh()
+	lateInput.Activated:fire()
+	closed()
+	speak()
+	closed()
+	promptEvent:fire(oar, avatar)
+	closed()
+	latest.snapshot[danger[1]] = nil
+	refresh()
+end
+print("PASS  all three urgent snapshots interrupt the lake and block stories before a banner paints")
 speak()
 press("woods")
 assert(node("Line").Text == previous)

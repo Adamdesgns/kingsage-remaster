@@ -1493,9 +1493,36 @@ local function scoutPowerText(report: any): string
 	return string.format("Realm of Power: %d / %d (observed)", math.floor(power), math.floor(maximum))
 end
 
+-- A battle of mine that is still being fought.
+local function openBattle(): any
+	for _, battle in ((latest.snapshot and latest.snapshot.battleSessions) or {}) do
+		if tostring(battle.status) == "open" then
+			return battle
+		end
+	end
+	return nil
+end
+
+-- An army of mine standing at a wall with no battle joined yet.
+local function waitingMarch(): any
+	for _, march in ((latest.snapshot and latest.snapshot.marches) or {}) do
+		if tostring(march.status) == "awaiting_battle" and not march.battleId then
+			return march
+		end
+	end
+	return nil
+end
+
+-- An incoming snapshot can reach a table button before the banner repaints.
+-- Training and the story must defer to the same orders as the banner.
+local function dangerPending(): boolean
+	local watch = latest.snapshot and latest.snapshot.watchReports
+	return (watch and watch[1] ~= nil) or openBattle() ~= nil or waitingMarch() ~= nil
+end
+
 local function openTableTraining(villageId: string, defend: boolean)
 	if not inTableView or activeTab ~= "war" or practiceOpen or latest.status ~= "online" or latest.outdated
-		or not latest.snapshot or (latest.snapshot.watchReports and latest.snapshot.watchReports[1]) then return end
+		or not latest.snapshot or dangerPending() then return end
 	local detail = localDetails[villageId]
 	local model = detail and detail:FindFirstChild("Merlin")
 	local opened = if defend then practiceSiege:beginDefense()
@@ -1551,11 +1578,11 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 		end
 	end
 
-	if #reports == 0 then
+	if not dangerPending() then
 		local function ready(): boolean
 			local current = latest.snapshot
 			if not inTableView or activeTab ~= "war" or practiceOpen or latest.outdated or not tableInfo
-				or latest.status ~= "online" or not current or (current.watchReports and current.watchReports[1])
+				or latest.status ~= "online" or not current or dangerPending()
 				or scroll.Parent ~= tablePanel then return false end
 			local bound = myVillage(tableInfo.villageId)
 			return bound ~= nil and tostring(bound.id) == villageId
@@ -2154,26 +2181,6 @@ local orderInput: RBXScriptConnection? = nil
 local onFoot = false
 local preBattleCFrame: CFrame? = nil
 
--- A battle of mine that is still being fought.
-local function openBattle(): any
-	for _, battle in ((latest.snapshot and latest.snapshot.battleSessions) or {}) do
-		if tostring(battle.status) == "open" then
-			return battle
-		end
-	end
-	return nil
-end
-
--- An army of mine standing at a wall with no battle joined yet.
-local function waitingMarch(): any
-	for _, march in ((latest.snapshot and latest.snapshot.marches) or {}) do
-		if tostring(march.status) == "awaiting_battle" and not march.battleId then
-			return march
-		end
-	end
-	return nil
-end
-
 local function battleAtMs(battle: any): number
 	local opened = TimeUtil.isoToEpoch(battle and battle.openedAt)
 	if not opened then
@@ -2509,10 +2516,10 @@ end
 -- One listener also handles the chair streaming out and back in. Stories
 -- always yield to real orders, sightings, respawns and connection failures.
 local function interruptStory()
-	local watch = latest.snapshot and latest.snapshot.watchReports
-	if latest.status ~= "online" or latest.outdated or battleCall.Visible or (watch and watch[1]) then
+	local urgent = battleCall.Visible or dangerPending()
+	if latest.status ~= "online" or latest.outdated or urgent then
 		MerlinCouncil.close()
-		if inTableView and practiceOpen and (practiceSiege.trial or battleCall.Visible or (watch and watch[1])) then
+		if inTableView and practiceOpen and (practiceSiege.trial or urgent) then
 			exitTableView()
 		end
 	end
@@ -2524,7 +2531,7 @@ player.CharacterRemoving:Connect(function()
 end)
 game:GetService("ProximityPromptService").PromptTriggered:Connect(function(prompt: ProximityPrompt, who: Player)
 	if who ~= player or not prompt.Enabled or inTableView or inBattleView or battleCall.Visible
-		or latest.outdated or latest.status ~= "online" or not latest.snapshot or MerlinCouncil.isOpen() then return end
+		or latest.outdated or latest.status ~= "online" or not latest.snapshot or dangerPending() or MerlinCouncil.isOpen() then return end
 	local defend = prompt.Name == "TrainDefense"
 	if defend or prompt.Name == "MeetMerlin" then
 		if not ownerDetailRoot(prompt) or (defend and not prompt:FindFirstAncestor("CaptainElin")) then return end
@@ -2538,7 +2545,7 @@ game:GetService("ProximityPromptService").PromptTriggered:Connect(function(promp
 		if not home or not home:IsDescendantOf(workspace) or inTableView or inBattleView or battleCall.Visible
 			or latest.status ~= "online" or latest.outdated or not latest.snapshot then return end
 		local id = tostring(home:GetAttribute("VillageId"))
-		if not myVillage(id) or (latest.snapshot.watchReports and latest.snapshot.watchReports[1]) then return end
+		if not myVillage(id) or dangerPending() then return end
 		openTableView({
 			centerX = tonumber(home:GetAttribute("CenterX")) or 0,
 			centerZ = tonumber(home:GetAttribute("CenterZ")) or 0,

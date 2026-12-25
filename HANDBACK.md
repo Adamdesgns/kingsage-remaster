@@ -1,20 +1,24 @@
-# Kingsmarch | The Winter Road
+# Kingsmarch | The Lake’s Debt
 
-**December 25, 2026** · `feat/merlin-siege-codex` · Built on `ed68180`
+**December 25, 2026** · `feat/merlin-siege-codex` · Built on `f65db0c`
 
-Walk to Merlin and choose **The Winter Road**. Take the first letter through Ring Fort. Cast **Rain Sight** and guide the next rider by tapping a landmark or the time below it. The first ride stays at 2:11. The same stones flood on the second journey. The oak gets the letter to Pendragon Beacon with thirteen seconds left. Read the two letters together.
+Find Merlin and choose **The Lake’s Debt**. Cast **Water Sight**. Tap the mill or the river to spend Elin’s one story stone. Try the bridge first, then **Ride later**, cast again and mend the wall. Both trips take 2:11 with the bridge. In the later telling the north rider reaches the stones 4.609 seconds after the water clears. Mending the wall preserves the flour and the north rider arrives in 2:11. The south rider still needs 5:11. [Compare both endings](docs/verification/lakes-debt.svg).
+
+The route calculation now runs through the same crossing in both directions. The two repairs are alternatives inside a story. There is no player donation, stored choice or real mill upgrade. An incoming sighting, open battle or army waiting at the wall blocks practice and stories even if the warning has yet to appear.
+
+For another route challenge, choose **The Winter Road**. Take the first letter through Ring Fort. Cast **Rain Sight** and guide the next rider by tapping a landmark or the time below it. The first ride stays at 2:11. The same stones flood on the second journey. The oak gets the letter to Pendragon Beacon with thirteen seconds left. Read the two letters together.
 
 The nine-region atlas supplies the routes. The memory carries fixed, tested travel times with no added network request, live weather, city action or real cargo. Only the center crossing is delayed. The offline rehearsal holds a rider on the near bank for three minutes starting 25.070 seconds into the trip. All 311,001 millisecond samples were compared with a dry journey plus that wait. The map is a schematic. No real geography or enemy data is shown.
 
 Also available in the same book are **Ring Fort** and **The Last Light**. Choosing a road in Saltmarsh still starts **The Thirteenth Chair**. Find Captain Elin at the gate for defense practice. Use **War → Practice siege** to draw freely. On foot, tap **Orders** or **Reports** for the Herald.
 
-Run `npm run verify:kingsmarch` with Node, Lune and Rojo. The last complete pass covered 162 core tests, 178 server tests including 78 Roblox checks, 72 Luau files, 35 connection checks and all three place builds. Both map and story callbacks ran at simulated sizes with no real players. Finish the [field test](docs/verification/2026-12-25-ring-fort.md) in Studio and on a phone before accepting the planner. G-01 still needs the recording and five unfamiliar players. Main and published worlds remain untouched.
+Run `npm run verify:kingsmarch` with Node, Lune and Rojo. The last complete pass covered 165 core tests, 178 server tests including 78 Roblox checks, 77 Luau files, 35 connection checks and all three place builds. Both map and story callbacks ran at simulated sizes with no real players. Finish the [field test](docs/verification/2026-12-25-ring-fort.md) in Studio and on a phone before accepting the planner. G-01 still needs the recording and five unfamiliar players. Main and published worlds remain untouched.
 
 At the bottom of the practice board the full 44-pixel flag target now stays on the canvas. A stationary press preserves the route. An explicit gate touch after a one-step wobble along the tower run used to leave the gate behind the wall in 33 of 240 simulated traces. All 240 now match the tapped plan for entry and outcome. Larger detours still count. See the [map study](docs/verification/winter-road.svg) for four projected Winter Road layouts.
 
 Offline only, two distinct fictional contributors can rebuild the crossing. In rain, the next trip takes 131 seconds instead of 311. A trip already accepted keeps its time. The plaque shows the year and only the names still opted in. Stock and receipts stay private. This single-writer simulation has no account or economy connection.
 
-Next, stress watch interruptions, then try the repair as a reversible memory with the crossing visible in both directions. Keep live transfer, rewards, ownership decisions, mobile sign-off and starter settings separate. Dated entries below are earlier checkpoints.
+Next, check leaving interaction range while already walking. The current movement hook depends on a new speed event and can miss a steady walk. Keep live transfer, rewards, ownership decisions, mobile sign-off and starter settings separate. Dated entries below are earlier checkpoints.
 
 ---
 
