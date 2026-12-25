@@ -1,0 +1,230 @@
+--!strict
+-- Drive both real story prompts and the actual client button closures using
+-- game-core's current memory. No live world, Studio or rendering in this test.
+local fs, luau = require("@lune/fs"), require("@lune/luau")
+local rb, process, serde = require("@lune/roblox"), require("@lune/process"), require("@lune/serde")
+local source = fs.readFile("roblox/src/client/init.client.luau")
+local function section(first: string, after: string): string
+	local start = assert(source:find(first, 1, true), first)
+	local stop = assert(source:find(after, start, true), after)
+	return source:sub(start, stop - 1)
+end
+local result = process.exec("node", { "--experimental-strip-types", "--input-type=module", "-e",
+	"import { MERLIN_MEMORY } from './packages/game-core/src/merlin.ts'; console.log(JSON.stringify(MERLIN_MEMORY))" })
+assert(result.ok, result.stderr)
+local memory = serde.decode("json", result.stdout)
+local Story = require("../src/client/MerlinStory")
+for _, broken in { {}, { version = 99 }, false, "stale" } do
+	assert(not Story.begin(broken, false))
+end
+for _, problem in { -1, 0/0, math.huge, 0.1, "25000", memory.road.arrivalMs + 1 } do
+	local changed = table.clone(memory)
+	changed.road = table.clone(memory.road)
+	changed.road.spottedMs = problem
+	assert(not Story.begin(changed, false))
+end
+local changed = table.clone(memory)
+changed.ferryMs = memory.road.arrivalMs
+assert(not Story.begin(changed, false), "Tied arrival cannot clear the deadline")
+changed.ferryMs = memory.woods.arrivalMs
+local tie = assert(Story.begin(changed, false))
+assert(not tie.choose("next") and tie.choose("woods") and not tie.choose("next"))
+assert(tie.page().line:find("bell", 1, true))
+assert(tie.choose("compare") and tie.choose("next"))
+assert(not tie.choose("again") and not tie.choose("leave"))
+print("PASS  version, malformed timelines, strict ties and illegal transitions")
+
+local function signal(): any
+	local event: any = { listeners = {} }
+	function event:Connect(callback)
+		local connection = { Disconnect = function() self.listeners[callback] = nil end }
+		self.listeners[callback] = true
+		return connection
+	end
+	function event:fire(...)
+		for fn in table.clone(self.listeners) do fn(...) end
+	end
+	return event
+end
+local objects = {}
+local function create(class: string, name: string?, parent: any?): any
+	local item: any = { ClassName = class, Name = name or class, Parent = parent, Destroying = signal(), AncestryChanged = signal(), Activated = signal() }
+	function item:IsA(kind) return self.ClassName == kind end
+	function item:GetAttribute(key) return self[key] end
+	function item:GetDescendants()
+		local nodes = {}
+		for _, node in objects do
+			if node:IsDescendantOf(self) then table.insert(nodes, node) end
+		end
+		return nodes
+	end
+	function item:IsDescendantOf(node)
+		return self.Parent ~= nil and (self.Parent == node or self.Parent:IsDescendantOf(node))
+	end
+	function item:FindFirstAncestor(wanted)
+		local node = self.Parent
+		while node and node.Name ~= wanted do node = node.Parent end
+		return node
+	end
+	function item:FindFirstChild(wanted, deep)
+		for _, node in objects do
+			if node.Name == wanted and (node.Parent == self or (deep and node:IsDescendantOf(self))) then return node end
+		end
+		return nil
+	end
+	function item:Destroy()
+		self.Destroying:fire()
+		self.Parent = nil
+	end
+	table.insert(objects, item)
+	return item
+end
+local gui, root = create("ScreenGui"), create("Model")
+local merlin = create("ProximityPrompt", "MeetMerlin", root)
+local world = create("Workspace")
+local chair = create("Model", "FerrymansChair", world)
+local oar = create("ProximityPrompt", "ReadOar", create("Part", "Blade", chair))
+root.Parent = world
+local avatar = { CharacterRemoving = signal(), UserId = 12 }
+local input = { InputBegan = signal(), GetLastInputType = function() return rb.Enum.UserInputType.Gamepad1 end }
+local selection: any = { GetGuiInset = function() return rb.Vector2.new(0, 36), rb.Vector2.new(0, 12) end }
+local promptEvent, warning, resize = signal(), signal(), signal()
+local services = { GuiService = selection, UserInputService = input, ProximityPromptService = { PromptTriggered = promptEvent } }
+local camera = { ViewportSize = rb.Vector2.new(360, 780), GetPropertyChangedSignal = function() return resize end }
+world.CurrentCamera = camera
+local battleCall = { Visible = false, GetPropertyChangedSignal = function() return warning end }
+local latest: any = { status = "online", snapshot = { merlinMemory = memory } }
+local info = {}
+local env: any = {
+	game = { GetService = function(_, key) return assert(services[key], key) end },
+	workspace = world, script = { Parent = { WaitForChild = function(_, key) return key end } },
+	require = function(key) assert(key == "MerlinStory") return Story end,
+	Instance = { new = create }, Color3 = rb.Color3, Vector2 = rb.Vector2, Enum = rb.Enum,
+	UDim = rb.UDim, UDim2 = rb.UDim2, latest = latest, player = avatar, gui = gui, localDetails = { root },
+	battleCall = battleCall, toast = function(line) table.insert(info, line) end,
+}
+env.MerlinCouncil = luau.load(fs.readFile("roblox/src/client/MerlinCouncil.luau"), { environment = env })()
+local bridge = table.concat({
+	section("local function ownerDetailRoot(", "local function hookLocalPrompt("),
+	section("local function refreshLocalPromptAvailability(", "local function installPrivateDetail("),
+	section("local function interruptStory()", "battleCall.Activated:Connect("),
+	"return function() interruptStory() refreshLocalPromptAvailability() end",
+}, "\n")
+local refresh = luau.load(bridge, { environment = env })()
+local function find(name: string): any return gui:FindFirstChild(name, true) end
+local function node(name: string): any return assert(find(name), "Missing " .. name) end
+local function press(name: string)
+	local obj = node(name)
+	assert(obj.ClassName == "TextButton" and obj.Size.Y.Offset >= 44)
+	obj.Activated:fire()
+end
+local function speak() promptEvent:fire(merlin, avatar) end
+local function closed()
+	assert(not find("MerlinCouncil") and not env.MerlinCouncil.isOpen())
+	assert(next(resize.listeners) == nil and next(input.InputBegan.listeners) == nil)
+end
+root.VisibilityLayer, root.OwnerUserId = "OwnerDetail", 99
+merlin.Enabled, oar.Enabled = true, true
+speak()
+closed()
+root.OwnerUserId = avatar.UserId
+promptEvent:fire(merlin, {})
+local falseOar = create("ProximityPrompt", "ReadOar", root)
+falseOar.Enabled = true
+promptEvent:fire(falseOar, avatar)
+closed()
+latest.snapshot.merlinMemory = nil
+speak()
+assert(#info == 1 and merlin.Enabled)
+closed()
+promptEvent:fire(oar, avatar)
+assert(not oar.Enabled and node("Line").Text:find("fine coat") and not find("road"))
+press("leave")
+assert(oar.Enabled)
+closed()
+print("PASS  owner check, no phantom prompt, missing snapshot field and chair first")
+
+latest.snapshot.merlinMemory = memory
+speak()
+local opening = node("Line").Text
+local initial = node("woods")
+assert(node("Foot").Text:find("No troops") and selection.SelectedObject == node("road"))
+assert(node("Road"):FindFirstChild("Duration").Text == "25s")
+assert(node("Woods"):FindFirstChild("Duration").Text == "34s")
+refresh()
+assert(not merlin.Enabled and node("Line").Text == opening)
+press("woods")
+assert(node("Line").Text:find("4s late") and not find("next"))
+press("compare")
+assert(node("Line").Text:find("5s to spare"))
+press("next")
+initial.Activated:fire()
+assert(node("Heading").Text:find("iron chain") and not find("next"))
+assert(node("Road"):FindFirstChild("Duration").Text == "18.75s")
+assert(node("Woods"):FindFirstChild("Duration").Text == "12s")
+press("road")
+assert(node("Line").Text:find("3.75s late") and not find("next"))
+press("compare")
+assert(node("Line").Text:find("3s to spare"))
+press("compare")
+assert(not find("next"))
+press("compare")
+press("next")
+assert(node("Line").Text:find("thirteenth chair") and not find("Compare"))
+press("again")
+assert(node("Line").Text == opening)
+press("road")
+press("next")
+press("woods")
+press("next")
+press("leave")
+assert(merlin.Enabled and selection.SelectedObject == nil)
+closed()
+print("PASS  both nights, four outcomes, replay, single-change comparison and stale tap")
+
+speak()
+for _, dim in { {320, 568}, {568, 320}, {390, 844}, {1024, 768} } do
+	camera.ViewportSize = rb.Vector2.new(dim[1], dim[2])
+	resize:fire()
+	local frame = node("MerlinCouncil")
+	assert(frame.Size.X.Offset <= dim[1] - 20 and frame.Position.X.Offset >= 10)
+	assert(frame.Size.Y.Offset + frame.Position.Y.Offset <= dim[2] - 20 and frame.Position.Y.Offset >= 46)
+	assert(node("Story").Size.Y.Offset + node("Leaf").Size.Y.Offset + frame.Size.Y.Offset > 100)
+	assert(node("road").Text:find("25s") and node("woods").Text:find("34s"))
+	assert(node("Prompt").LayoutOrder < node("Line").LayoutOrder)
+end
+local stale = node("CloseStory")
+battleCall.Visible = true
+warning:fire()
+speak()
+closed()
+battleCall.Visible = false
+speak()
+stale.Activated:fire()
+assert(find("MerlinCouncil"))
+latest.status = "reconnecting"
+refresh()
+assert(not merlin.Enabled)
+closed()
+latest.status = "online"
+refresh()
+speak()
+press("CloseStory")
+closed()
+speak()
+input.InputBegan:fire({ KeyCode = rb.Enum.KeyCode.ButtonB }, false)
+closed()
+speak()
+avatar.CharacterRemoving:fire()
+closed()
+promptEvent:fire(oar, avatar)
+assert(find("MerlinCouncil"))
+chair.Parent = nil
+oar.AncestryChanged:fire()
+closed()
+chair.Parent = world
+promptEvent:fire(oar, avatar)
+assert(find("MerlinCouncil"))
+oar:Destroy()
+closed()
+print("PASS  portrait/landscape bounds, reconnect, warning, stale close, gamepad, respawn and stream-out")

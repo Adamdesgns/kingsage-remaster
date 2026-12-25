@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="1540" viewBox="0 0 1200 1540" role="img" aria-labelledby="title desc">
+<title id="title">Arthur’s Marches • Kingsmarch frontier study</title>
+<desc id="desc">Generated preview of nine regions from gate-b-emberfall, separate from the live world. The red road leads south from the Round Table Carving across stepping stones to a Ring Fort, then over a Roman causeway to the Pendragon Beacon.</desc>
+<defs>
+<linearGradient id="vellum" x2="100%" y2="100%"><stop stop-color="#f4e4bd"/><stop offset=".5" stop-color="#fff6dc"/><stop offset="1" stop-color="#eddbb5"/></linearGradient>
+<g id="star"><path d="M0-9L2-2L9 0L2 2L0 9L-2 2L-9 0L-2-2Z" fill="#98652d"/></g>
+<g id="pen-greenwood"><path d="M-14 5q-7-6 2-11q5-10 11 0q8 7 0 11ZM-7-4V10M-4 4Q-7-6 0-8Q6-20 12-7Q21-1 13 4ZM7-7V8M4-3l3 3l4-5M-12 10h10M3 8h8" fill="none" stroke="#3f6247" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+<pattern id="greenwood" width="170" height="138" patternUnits="userSpaceOnUse">
+<rect width="170" height="138" fill="#abc392"/>
+<g opacity=".49"><use xlink:href="#pen-greenwood" x="30" y="29" /><use xlink:href="#pen-greenwood" x="118" y="51" /><use xlink:href="#pen-greenwood" x="70" y="112" /></g>
+<path d="M57 65h7m-3 4h13m60 38h17m-22 5h11M6 94h11m4 0h2M91 11h7" fill="none" stroke="#3f6247" stroke-width="2" opacity=".32"/>
+</pattern>
+<g id="pen-riverlands"><path d="M-20 0q5-5 10 0t10 0t10 0t10 0M-12 7q5-5 10 0t10 0M-9-7q5-5 10 0t10 0" fill="none" stroke="#32646f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+<pattern id="riverlands" width="170" height="138" patternUnits="userSpaceOnUse">
+<rect width="170" height="138" fill="#a4cacc"/>
+<g opacity=".49"><use xlink:href="#pen-riverlands" x="30" y="29" /><use xlink:href="#pen-riverlands" x="118" y="51" /><use xlink:href="#pen-riverlands" x="70" y="112" /></g>
+<path d="M57 65h7m-3 4h13m60 38h17m-22 5h11M6 94h11m4 0h2M91 11h7" fill="none" stroke="#32646f" stroke-width="2" opacity=".32"/>
+</pattern>
+<g id="pen-uplands"><path d="M-22 7l12-13l6 6l8-13l10 14l3-3l6 9M-10 7l6-7M-6 7l7-10M0 6l3-5M3-12l3 9l4-2M-18 10h18M7 9h8" fill="none" stroke="#925f31" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+<pattern id="uplands" width="170" height="138" patternUnits="userSpaceOnUse">
+<rect width="170" height="138" fill="#e8c68a"/>
+<g opacity=".49"><use xlink:href="#pen-uplands" x="30" y="29" /><use xlink:href="#pen-uplands" x="118" y="51" /><use xlink:href="#pen-uplands" x="70" y="112" /></g>
+<path d="M57 65h7m-3 4h13m60 38h17m-22 5h11M6 94h11m4 0h2M91 11h7" fill="none" stroke="#925f31" stroke-width="2" opacity=".32"/>
+</pattern>
+<g id="pen-fen"><path d="M-19 5h10m3 0h17m3 0h6M-11 10h17M-9 3q0-9-5-11M-6 3q0-12-1-16M-3 3q-1-10 4-13M5 3q0-7-3-8M10 3q0-7 5-9M7 3v-13" fill="none" stroke="#5b6537" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+<pattern id="fen" width="170" height="138" patternUnits="userSpaceOnUse">
+<rect width="170" height="138" fill="#c5c68c"/>
+<g opacity=".49"><use xlink:href="#pen-fen" x="30" y="29" /><use xlink:href="#pen-fen" x="118" y="51" /><use xlink:href="#pen-fen" x="70" y="112" /></g>
+<path d="M57 65h7m-3 4h13m60 38h17m-22 5h11M6 94h11m4 0h2M91 11h7" fill="none" stroke="#5b6537" stroke-width="2" opacity=".32"/>
+</pattern>
+<g id="oak-bridge"><circle r="18" stroke="#fff2d1" stroke-width="2" fill="#233c39"/><path d="M-10-9v18M10-9v18M-7-6H7M-7-2H7M-7 2H7M-7 6H7" fill="none" stroke="#fff2d1" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g id="stepping-stones"><circle r="18" stroke="#fff2d1" stroke-width="2" fill="#233c39"/><path d="M-9 7l3 1M1 2l6-2M-6-6l4-2" fill="none" stroke="#fff2d1" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g id="ridge-track"><circle r="18" stroke="#fff2d1" stroke-width="2" fill="#233c39"/><path d="M-11 6L-2-8L4 1L7-3L12 6M-6 6L-2 0" fill="none" stroke="#fff2d1" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g id="roman-causeway"><circle r="18" stroke="#fff2d1" stroke-width="2" fill="#233c39"/><path d="M-11-6h22M-11-2h22M-11 7V3a5.5 5.5 0 0 1 11 0V7V3a5.5 5.5 0 0 1 11 0V7" fill="none" stroke="#fff2d1" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g id="hollow-oak"><circle r="27" stroke="#233c39" stroke-width="3" fill="#fff2d1"/><circle r="23" stroke="#98652d" stroke-width="1" fill="none"/><path d="M-8 13l6-7v-8l-7 2q-10-3-4-10q-2-7 6-6q5-8 11-1q10-3 9 6q9 6-1 11L4-1v8l6 6ZM-2 12V7q2-6 4 0v5M-8-8l7 6l7-9M0-3l8-3M-12 14h25" fill="none" stroke="#233c39" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g id="round-table-carving"><circle r="27" stroke="#233c39" stroke-width="3" fill="#fff2d1"/><circle r="23" stroke="#98652d" stroke-width="1" fill="none"/><path d="M0-16a16 16 0 1 0 .1 0ZM0-10a10 10 0 1 0 .1 0ZM0-16v6M0 10v6M10 0h6M-16 0h6M7 7l4 4M-7 7l-4 4M7-7l4-4M-7-7l-4-4M0-6V6M-3-3h6" fill="none" stroke="#233c39" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g id="broken-aqueduct"><circle r="27" stroke="#233c39" stroke-width="3" fill="#fff2d1"/><circle r="23" stroke="#98652d" stroke-width="1" fill="none"/><path d="M-18 12V-11h17l-3 4l4 4L-3 4h-2a5 5 0 0 0-10 0v8ZM18 12V-11H8l2 4l-5 3l2 5q8-6 8 5v6ZM-18-7h14M11-7h7M-18 13h14m10 0h13" fill="none" stroke="#233c39" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g id="cwm-cairn"><circle r="27" stroke="#233c39" stroke-width="3" fill="#fff2d1"/><circle r="23" stroke="#98652d" stroke-width="1" fill="none"/><path d="M-16 12l2-7l12-2l4 9ZM2 12l-1-8l11 1l4 7ZM-11 4l2-7l15-2l4 9ZM-5-4l2-8h6l2 7ZM-18 13h36M-1-16v-4M-8-11l-3-3M8-11l3-3" fill="none" stroke="#233c39" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g id="ring-fort"><circle r="27" stroke="#233c39" stroke-width="3" fill="#fff2d1"/><circle r="23" stroke="#98652d" stroke-width="1" fill="none"/><path d="M-16-7q14-11 32 0v13q-16 12-32 0ZM-16-7q13 12 32 0M-8-2v-6l-6-1M8-2v-6l6-1M-3 10V5q3-5 6 0v5M0-8v-10l8 3l-8 2M-12-1v6m24-6v6" fill="none" stroke="#233c39" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g id="drowned-bell"><circle r="27" stroke="#233c39" stroke-width="3" fill="#fff2d1"/><circle r="23" stroke="#98652d" stroke-width="1" fill="none"/><path d="M-13 7q4-4 4-11q0-8 9-8q9 0 9 8q0 7 4 11ZM-9 3H9M-2-12v-4h4v4M-3 7q3 6 6 0M-16 14q4-4 8 0t8 0t8 0t8 0" fill="none" stroke="#233c39" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g id="pendragon-beacon"><circle r="27" stroke="#233c39" stroke-width="3" fill="#fff2d1"/><circle r="23" stroke="#98652d" stroke-width="1" fill="none"/><path d="M-11 15l3-13l-3-5h22L8 2l3 13ZM-8 2H8M0 7v4M-5-5q-6-5 1-10l1 4q3-3 2-10Q11-10 5-5M-12 15h24" fill="none" stroke="#233c39" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g id="reed-chapel"><circle r="27" stroke="#233c39" stroke-width="3" fill="#fff2d1"/><circle r="23" stroke="#98652d" stroke-width="1" fill="none"/><path d="M-15 12V-3l8-10L1-3V12ZM-15-3H1L14-1l-4-8H-3M13-1V12H1M-7-12v-8M-10-17h6M-10 12V5q3-6 6 0v7M7 2v5M-17 13h33" fill="none" stroke="#233c39" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></g>
+</defs>
+<g font-family="Georgia, 'Times New Roman', 'Liberation Serif', serif" fill="#233c39" text-anchor="middle">
+<rect width="1200" height="1540" fill="url(#vellum)"/>
+<rect x="14" y="14" width="1172" height="1512" fill="none" stroke="#233c39" stroke-width="3"/>
+<rect x="21" y="21" width="1158" height="1498" fill="none" stroke="#98652d"/>
+<use xlink:href="#star" x="39" y="39" />
+<use xlink:href="#star" x="39" y="1501" />
+<use xlink:href="#star" x="1161" y="39" />
+<use xlink:href="#star" x="1161" y="1501" />
+<g transform="translate(125 101)" stroke="#98652d">
+<circle r="44" fill="none"/><circle r="38" fill="none" stroke-dasharray="2 4"/>
+<path d="M-28-28L0-7L28-28L7 0L28 28L0 7L-28 28L-7 0Z" fill="#98652d"/>
+<path d="M0-48L9-9L57 0L9 9L0 56L-9 9L-57 0L-9-9Z" fill="#fff2d1"/>
+<path d="M0-48L9-9L0 0ZM57 0L9 9L0 0ZM0 56L-9 9L0 0ZM-57 0L-9-9L0 0Z" stroke="none"/>
+<circle r="5" fill="#9b2f1e"/></g>
+<text x="125" y="49" font-size="21" font-weight="bold">N</text>
+<text x="600" y="63" font-size="21" font-family="Arial, 'Liberation Sans', sans-serif" font-weight="bold" letter-spacing="3" fill="#9b2f1e">KINGSMARCH   •   FRONTIER ATLAS</text>
+<text x="600" y="132" font-size="74" font-weight="bold">Arthur’s Marches</text>
+<text x="1052" y="87" font-size="20" font-family="Arial, 'Liberation Sans', sans-serif" font-weight="bold" letter-spacing="3">PLATE</text>
+<text x="1052" y="136" font-size="51" >I</text>
+<path d="M220 155H580M620 155H980" fill="none" stroke="#98652d" stroke-width="1.5" />
+<use xlink:href="#star" x="600" y="155" />
+<g transform="translate(75 207)">
+<text x="175" y="-14" font-size="20" font-family="Arial, 'Liberation Sans', sans-serif" font-weight="bold" letter-spacing="3">X 1</text>
+<text x="-27" y="182" font-size="19" font-family="Arial, 'Liberation Sans', sans-serif" font-weight="bold" letter-spacing="3">Y2</text>
+<text x="525" y="-14" font-size="20" font-family="Arial, 'Liberation Sans', sans-serif" font-weight="bold" letter-spacing="3">X 2</text>
+<text x="-27" y="532" font-size="19" font-family="Arial, 'Liberation Sans', sans-serif" font-weight="bold" letter-spacing="3">Y3</text>
+<text x="875" y="-14" font-size="20" font-family="Arial, 'Liberation Sans', sans-serif" font-weight="bold" letter-spacing="3">X 3</text>
+<text x="-27" y="882" font-size="19" font-family="Arial, 'Liberation Sans', sans-serif" font-weight="bold" letter-spacing="3">Y4</text>
+<rect x="0" y="0" width="350" height="350" fill="url(#greenwood)"/>
+<rect x="350" y="0" width="350" height="350" fill="url(#greenwood)"/>
+<rect x="700" y="0" width="350" height="350" fill="url(#riverlands)"/>
+<rect x="0" y="350" width="350" height="350" fill="url(#uplands)"/>
+<rect x="350" y="350" width="350" height="350" fill="url(#uplands)"/>
+<rect x="700" y="350" width="350" height="350" fill="url(#fen)"/>
+<rect x="0" y="700" width="350" height="350" fill="url(#uplands)"/>
+<rect x="350" y="700" width="350" height="350" fill="url(#uplands)"/>
+<rect x="700" y="700" width="350" height="350" fill="url(#fen)"/>
+<path d="M0 350h1050M350 0v1050" fill="none" stroke="#233c39" stroke-width="1.6" stroke-dasharray="8 7" opacity=".72"/>
+<path d="M0 700h1050M700 0v1050" fill="none" stroke="#233c39" stroke-width="1.6" stroke-dasharray="8 7" opacity=".72"/>
+<path d="M192.5,241.5L101.5,3.5L101.5,0M192.5,241.5L346.5,143.5L350,143.5M192.5,241.5L269.5,346.5L269.5,350M192.5,241.5L3.5,178.5L0,178.5M479.5,220.5L640.5,3.5L640.5,0M479.5,220.5L696.5,108.5L700,108.5M479.5,220.5L353.5,143.5L350,143.5M899.5,129.5L864.5,3.5L864.5,0M899.5,129.5L1046.5,178.5L1050,178.5M899.5,129.5L787.5,346.5L787.5,350M899.5,129.5L703.5,108.5L700,108.5M192.5,458.5L269.5,353.5L269.5,350M192.5,458.5L346.5,528.5L350,528.5M192.5,458.5L45.5,696.5L45.5,700M192.5,458.5L3.5,507.5L0,507.5M472.5,500.5L696.5,619.5L700,619.5M472.5,500.5L353.5,528.5L350,528.5M843.5,465.5L787.5,353.5L787.5,350M843.5,465.5L1046.5,598.5L1050,598.5M843.5,465.5L955.5,696.5L955.5,700M843.5,465.5L703.5,619.5L700,619.5M108.5,864.5L45.5,703.5L45.5,700M108.5,864.5L346.5,976.5L350,976.5M108.5,864.5L87.5,1046.5L87.5,1050M108.5,864.5L3.5,948.5L0,948.5M486.5,899.5L696.5,878.5L700,878.5M486.5,899.5L500.5,1046.5L500.5,1050M486.5,899.5L353.5,976.5L350,976.5M892.5,836.5L955.5,703.5L955.5,700M892.5,836.5L1046.5,913.5L1050,913.5M892.5,836.5L857.5,1046.5L857.5,1050M892.5,836.5L703.5,878.5L700,878.5" fill="none" stroke="#74532b" stroke-width="8" />
+<path d="M192.5,241.5L101.5,3.5L101.5,0M192.5,241.5L346.5,143.5L350,143.5M192.5,241.5L269.5,346.5L269.5,350M192.5,241.5L3.5,178.5L0,178.5M479.5,220.5L640.5,3.5L640.5,0M479.5,220.5L696.5,108.5L700,108.5M479.5,220.5L353.5,143.5L350,143.5M899.5,129.5L864.5,3.5L864.5,0M899.5,129.5L1046.5,178.5L1050,178.5M899.5,129.5L787.5,346.5L787.5,350M899.5,129.5L703.5,108.5L700,108.5M192.5,458.5L269.5,353.5L269.5,350M192.5,458.5L346.5,528.5L350,528.5M192.5,458.5L45.5,696.5L45.5,700M192.5,458.5L3.5,507.5L0,507.5M472.5,500.5L696.5,619.5L700,619.5M472.5,500.5L353.5,528.5L350,528.5M843.5,465.5L787.5,353.5L787.5,350M843.5,465.5L1046.5,598.5L1050,598.5M843.5,465.5L955.5,696.5L955.5,700M843.5,465.5L703.5,619.5L700,619.5M108.5,864.5L45.5,703.5L45.5,700M108.5,864.5L346.5,976.5L350,976.5M108.5,864.5L87.5,1046.5L87.5,1050M108.5,864.5L3.5,948.5L0,948.5M486.5,899.5L696.5,878.5L700,878.5M486.5,899.5L500.5,1046.5L500.5,1050M486.5,899.5L353.5,976.5L350,976.5M892.5,836.5L955.5,703.5L955.5,700M892.5,836.5L1046.5,913.5L1050,913.5M892.5,836.5L857.5,1046.5L857.5,1050M892.5,836.5L703.5,878.5L700,878.5" fill="none" stroke="#fff0c8" stroke-width="4" />
+<path d="M479.5,220.5L521.5,346.5L521.5,350M472.5,500.5L521.5,353.5L521.5,350M472.5,500.5L479.5,696.5L479.5,700M486.5,899.5L479.5,703.5L479.5,700" fill="none" stroke="#fff2d1" stroke-width="15" />
+<path d="M479.5,220.5L521.5,346.5L521.5,350M472.5,500.5L521.5,353.5L521.5,350M472.5,500.5L479.5,696.5L479.5,700M486.5,899.5L479.5,703.5L479.5,700" fill="none" stroke="#9b2f1e" stroke-width="9" />
+<use xlink:href="#stepping-stones" x="350" y="143.5" />
+<use xlink:href="#ridge-track" x="269.5" y="350" />
+<use xlink:href="#oak-bridge" x="700" y="108.5" />
+<circle cx="521.5" cy="350" r="23" fill="#9b2f1e"/>
+<use xlink:href="#stepping-stones" x="521.5" y="350" />
+<use xlink:href="#oak-bridge" x="787.5" y="350" />
+<use xlink:href="#stepping-stones" x="350" y="528.5" />
+<use xlink:href="#ridge-track" x="45.5" y="700" />
+<use xlink:href="#stepping-stones" x="700" y="619.5" />
+<circle cx="479.5" cy="700" r="23" fill="#9b2f1e"/>
+<use xlink:href="#roman-causeway" x="479.5" y="700" />
+<use xlink:href="#oak-bridge" x="955.5" y="700" />
+<use xlink:href="#ridge-track" x="350" y="976.5" />
+<use xlink:href="#oak-bridge" x="700" y="878.5" />
+<use xlink:href="#hollow-oak" x="192.5" y="241.5" />
+<text x="192.5" y="296.5" font-size="25" font-weight="bold" text-anchor="middle" stroke="#fff2d1" stroke-linejoin="round" stroke-width="7" aria-hidden="true">Hollow Oak</text>
+<text x="192.5" y="296.5" font-size="25" font-weight="bold" text-anchor="middle">Hollow Oak</text>
+<circle cx="479.5" cy="220.5" r="33" fill="#9b2f1e"/>
+<use xlink:href="#round-table-carving" x="479.5" y="220.5" />
+<text x="520.5" y="216" font-size="25" font-weight="bold" text-anchor="start" stroke="#fff2d1" stroke-linejoin="round" stroke-width="7" aria-hidden="true">Round Table</text>
+<text x="520.5" y="216" font-size="25" font-weight="bold" text-anchor="start">Round Table</text>
+<text x="520.5" y="241" font-size="25" font-weight="bold" text-anchor="start" stroke="#fff2d1" stroke-linejoin="round" stroke-width="7" aria-hidden="true">Carving</text>
+<text x="520.5" y="241" font-size="25" font-weight="bold" text-anchor="start">Carving</text>
+<use xlink:href="#broken-aqueduct" x="899.5" y="129.5" />
+<text x="899.5" y="184.5" font-size="25" font-weight="bold" text-anchor="middle" stroke="#fff2d1" stroke-linejoin="round" stroke-width="7" aria-hidden="true">Broken Aqueduct</text>
+<text x="899.5" y="184.5" font-size="25" font-weight="bold" text-anchor="middle">Broken Aqueduct</text>
+<use xlink:href="#cwm-cairn" x="192.5" y="458.5" />
+<text x="192.5" y="513.5" font-size="25" font-weight="bold" text-anchor="middle" stroke="#fff2d1" stroke-linejoin="round" stroke-width="7" aria-hidden="true">Cwm Cairn</text>
+<text x="192.5" y="513.5" font-size="25" font-weight="bold" text-anchor="middle">Cwm Cairn</text>
+<circle cx="472.5" cy="500.5" r="33" fill="#9b2f1e"/>
+<use xlink:href="#ring-fort" x="472.5" y="500.5" />
+<text x="513.5" y="508.5" font-size="25" font-weight="bold" text-anchor="start" stroke="#fff2d1" stroke-linejoin="round" stroke-width="7" aria-hidden="true">Ring Fort</text>
+<text x="513.5" y="508.5" font-size="25" font-weight="bold" text-anchor="start">Ring Fort</text>
+<use xlink:href="#drowned-bell" x="843.5" y="465.5" />
+<text x="843.5" y="520.5" font-size="25" font-weight="bold" text-anchor="middle" stroke="#fff2d1" stroke-linejoin="round" stroke-width="7" aria-hidden="true">Drowned Bell</text>
+<text x="843.5" y="520.5" font-size="25" font-weight="bold" text-anchor="middle">Drowned Bell</text>
+<use xlink:href="#ring-fort" x="108.5" y="864.5" />
+<text x="108.5" y="919.5" font-size="25" font-weight="bold" text-anchor="middle" stroke="#fff2d1" stroke-linejoin="round" stroke-width="7" aria-hidden="true">Ring Fort</text>
+<text x="108.5" y="919.5" font-size="25" font-weight="bold" text-anchor="middle">Ring Fort</text>
+<circle cx="486.5" cy="899.5" r="33" fill="#9b2f1e"/>
+<use xlink:href="#pendragon-beacon" x="486.5" y="899.5" />
+<text x="527.5" y="927" font-size="25" font-weight="bold" text-anchor="start" stroke="#fff2d1" stroke-linejoin="round" stroke-width="7" aria-hidden="true">Pendragon</text>
+<text x="527.5" y="927" font-size="25" font-weight="bold" text-anchor="start">Pendragon</text>
+<text x="527.5" y="952" font-size="25" font-weight="bold" text-anchor="start" stroke="#fff2d1" stroke-linejoin="round" stroke-width="7" aria-hidden="true">Beacon</text>
+<text x="527.5" y="952" font-size="25" font-weight="bold" text-anchor="start">Beacon</text>
+<use xlink:href="#reed-chapel" x="892.5" y="836.5" />
+<text x="892.5" y="891.5" font-size="25" font-weight="bold" text-anchor="middle" stroke="#fff2d1" stroke-linejoin="round" stroke-width="7" aria-hidden="true">Reed Chapel</text>
+<text x="892.5" y="891.5" font-size="25" font-weight="bold" text-anchor="middle">Reed Chapel</text>
+<rect width="1050" height="1050" stroke="#233c39" stroke-width="4" fill="none"/>
+<rect x="-7" y="-7" width="1064" height="1064" stroke="#98652d" stroke-width="1.5" fill="none"/></g>
+<rect x="66" y="1292" width="50" height="34" rx="3" fill="#abc392" stroke="#233c39"/>
+<use xlink:href="#pen-greenwood" x="91" y="1309" />
+<text x="130" y="1317" font-size="25" text-anchor="start">Greenwood</text>
+<rect x="322" y="1292" width="50" height="34" rx="3" fill="#a4cacc" stroke="#233c39"/>
+<use xlink:href="#pen-riverlands" x="347" y="1309" />
+<text x="386" y="1317" font-size="25" text-anchor="start">Riverlands</text>
+<rect x="578" y="1292" width="50" height="34" rx="3" fill="#e8c68a" stroke="#233c39"/>
+<use xlink:href="#pen-uplands" x="603" y="1309" />
+<text x="642" y="1317" font-size="25" text-anchor="start">Uplands</text>
+<rect x="834" y="1292" width="50" height="34" rx="3" fill="#c5c68c" stroke="#233c39"/>
+<use xlink:href="#pen-fen" x="859" y="1309" />
+<text x="898" y="1317" font-size="25" text-anchor="start">Fen</text>
+<use xlink:href="#oak-bridge" x="91" y="1360" />
+<text x="130" y="1368" font-size="25" text-anchor="start">Oak bridge</text>
+<use xlink:href="#stepping-stones" x="347" y="1360" />
+<text x="386" y="1368" font-size="25" text-anchor="start">Stepping stones</text>
+<use xlink:href="#ridge-track" x="603" y="1360" />
+<text x="642" y="1368" font-size="25" text-anchor="start">Ridge track</text>
+<use xlink:href="#roman-causeway" x="859" y="1360" />
+<text x="898" y="1368" font-size="25" text-anchor="start">Roman causeway</text>
+<path d="M70 1402H1130" fill="none" stroke="#98652d" stroke-width="1.5" />
+<path d="M76 1439H140" fill="none" stroke="#9b2f1e" stroke-width="8" />
+<text x="158" y="1447" font-size="25" text-anchor="start" font-weight="bold">South from the carving to Pendragon Beacon</text>
+<text x="1124" y="1447" font-size="21" font-style="italic" text-anchor="end">50 × 50 tiles per region</text>
+<text x="600" y="1491" font-size="22" font-family="Arial, 'Liberation Sans', sans-serif">Generated preview   •   v1   •   Seed gate-b-emberfall   •   Separate from live Emberfall</text>
+</g></svg>

@@ -1,3 +1,37 @@
+# Kingsmarch | Merlin and the Thirteenth Chair
+
+**December 25, 2026** · Development branch `feat/road-to-saltmarsh-codex` · Previous checkpoint `61edaee`
+
+[Living world roadmap](docs/plans/2026-12-25-kingsmarch-living-world.md) · [Atlas](docs/plans/arthurs-marches.svg) · [World design and edge cases](docs/plans/kingsmarch-world-contract.md) · [Playtest](docs/plans/kingsmarch-merlin-playtest.md)
+
+## What changed
+
+- The same private settlement that receives the War Table now receives a 32-part Merlin. One light, no character controller and no independent server loop. From the gate walk up the street toward the keep. He stands seven studs to your right at local Z 70. Stop near him and use E, gamepad X or the on-screen prompt.
+- Try the **woods** on the first night to miss the ferry. Switch to the **road** to catch it. On the second night try the **road** first, then the **woods**. Compare travel time with time in sight. There is no clock on reading and no reward or cost. A real warning takes priority. Reopening starts the memory over.
+- The memory is a fixed escort of twelve Berserkers on the original Saltmarsh route. The world service projects the same exercise for everyone using the actual schedule function. The ferry and chain are fictional practice conditions only. No schema changes in this increment. No model service, assets uploaded, third-party characters or external calls from the book.
+- On the left verge coming from the first keep, just before the stone bridge, approach the oak chair. Read the oar for the ferryman's version. This static public object needs no Merlin completion. A different map can lack the bridge.
+- On real attack review, Merlin points out a different name in the scout report, an empty home guard or the extra time through woods. Reports without a usable timestamp show an unknown time. Updated review fields cover the ruler, most recent report, estimated duration and remaining guard. Normal launches still go through the external world server.
+- Unconfirmed orders no longer claim that nothing was spent. The adapter recognizes matching, correctly shaped receipts. Check orders on a fresh snapshot before repeating. There is no cross-session pending-order recovery yet.
+- The versioned frontier generator and illustrated map are offline prototypes. They have no influence on admission, live Emberfall, combat, teleport or storage. Regenerate the atlas with `node --experimental-strip-types scripts/draw-frontier.mjs`.
+
+## Run and verify
+
+Use the normal local place and disposable seeded world described in **Play the branch** below. Keep the same revision on both sides. A world server from before this revision will not supply the exercise timings. Avoid the self-driving demo for hands-on tests. The Saltmarsh development world does not include the planned beginner shield. Keep real attack tests confined to consenting test identities and throwaway data.
+
+Run `npm run check:merlin`, `npm run check:marches`, `npm run check:atlas` and `lune run roblox/scripts/order-feedback-check.luau` from the root. The full checks below used Node 24.24.0, Lune 0.10.5 and Rojo 7.8.1 on Linux, with test-only HTTP services on loopback.
+
+| Check | Local evidence |
+|---|---|
+| Shared TypeScript and server | Type check passed. 103 core and 121 server tests passed with zero skips, including the 62 Roblox adapter tests |
+| Luau | 47 files compile, 81 rule checks and seven spike checks. March, chair, Merlin, UI and receipt drills also passed |
+| Places and architecture | Default, demo and spike Rojo builds. Architecture checks A through D |
+| Frontier | 968 directed border comparisons across two seeds, frozen samples, negative coordinates, limits and reverse visits. Nine-region map matches the generator |
+| Visual review | Offline reconstruction from real level-14 settlement parts to inspect stance, robe, staff and book grip. Approximate materials, lighting and camera. No Studio rendering or device measurements |
+
+The original roadmap and practice fort on `feat/practice-siege-codex` remain separate. First test whether someone unfamiliar can find Merlin, explain both nights and react to a real warning without help. Then reconcile the fixed-fort gate lesson and complete real phone evidence before the starter-city and protection work. No live changes, new permissions, publication or merge. To back out this increment on a development copy, run both sides from `61edaee`. The existing Saltmarsh migration remains in place.
+
+---
+
 # Kingsmarch | The road to Saltmarsh
 
 Work on `feat/road-to-saltmarsh-codex` started from `main` at `9b478db`. This is the first playable change toward a persistent, expanding multiplayer world. The earlier Phase A handback follows for reference.

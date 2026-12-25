@@ -156,6 +156,7 @@ do
 	local addRecruits = false
 	local modules = {
 		Buildings = Buildings,
+		OrderFeedback = require("../src/shared/OrderFeedback"),
 		BattleConfig = {},
 		WorldSession = {
 			getStatus = function() return "online" end,
@@ -176,9 +177,14 @@ do
 		ApiClient = { postFull = function(_, body)
 			table.insert(posts, body.command)
 			if conflict then
-				return true, 409, { type = "command.rejected", payload = { code = "WORLD_VERSION_CONFLICT" } }
+				return true, 409, { type = "command.rejected", payload = {
+					commandId = body.commandId, code = "WORLD_VERSION_CONFLICT",
+					message = "World changed.", currentWorldVersion = snapshot.world.version + 1,
+				} }
 			end
-			return true, 200, { type = "command.accepted" }
+			return true, 200, { type = "command.accepted", payload = {
+				commandId = body.commandId, worldVersion = snapshot.world.version + 1,
+			} }
 		end },
 	}
 	local remote = {} :: any

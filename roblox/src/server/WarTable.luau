@@ -202,6 +202,15 @@ local function ensureTable(player: Player)
 	if not decorationOk then
 		warn(string.format("WarTable decoration failed for player %d: %s", player.UserId, tostring(decorationError)))
 	end
+	-- Keep the scholar beside the table in the private detail tree. His
+	-- separate part budget and build must never delay publication of the table.
+	local merlinOk, merlinError = pcall(function()
+		local MerlinWayfarer = require(script.Parent.MerlinWayfarer)
+		MerlinWayfarer.build(settlement, CFrame.new(centerX, 0, centerZ))
+	end)
+	if not merlinOk then
+		warn("Merlin unavailable: " .. tostring(merlinError))
+	end
 	-- The source model lives in ServerStorage. Refresh only its owner so the
 	-- client-local settlement receives the newly completed campaign table.
 	SettlementBuilder.syncPlayer(player, if villageId ~= nil then tostring(villageId) else nil)

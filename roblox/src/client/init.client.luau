@@ -49,6 +49,9 @@ local Villagers = require(script:WaitForChild("Villagers"))
 local MarchBriefing = require(shared:WaitForChild("MarchBriefing"))
 local MarchColumns = require(script:WaitForChild("MarchColumns"))
 local MarchMap = require(script:WaitForChild("MarchMap"))
+local MerlinCouncil = require(script:WaitForChild("MerlinCouncil"))
+local MerlinStory = require(script:WaitForChild("MerlinStory"))
+local OrderFeedback = require(shared:WaitForChild("OrderFeedback"))
 
 local remotes = ReplicatedStorage:WaitForChild("WorldRemotes")
 local stateSync = remotes:WaitForChild("StateSync") :: RemoteEvent
@@ -153,6 +156,8 @@ end
 
 local function hookLocalPrompt(prompt: ProximityPrompt)
 	prompt.Enabled = latest.status == "online"
+	-- The same local story listener handles owner and streamed public prompts.
+	if prompt.Name == "MeetMerlin" then return end
 	prompt.Triggered:Connect(function()
 		local root = ownerDetailRoot(prompt)
 		if not root then
@@ -200,7 +205,7 @@ local function hookLocalPrompt(prompt: ProximityPrompt)
 			end)
 			local feedback = localCommandFeedback
 			if feedback then
-				feedback(if ok then result else { ok = false, message = "The realm didn't answer — nothing was spent." })
+				feedback(if ok then result else { ok = false, message = OrderFeedback.UNCERTAIN })
 			end
 		end)
 	end)
@@ -211,7 +216,7 @@ local function refreshLocalPromptAvailability()
 	for _, detail in localDetails do
 		for _, descendant in detail:GetDescendants() do
 			if descendant:IsA("ProximityPrompt") then
-				descendant.Enabled = enabled
+				descendant.Enabled = enabled and not MerlinCouncil.holds(descendant)
 			end
 		end
 	end
@@ -464,7 +469,7 @@ end
 local function ageText(iso: string?): string
 	local at = TimeUtil.isoToEpoch(iso)
 	if not at then
-		return "just now"
+		return "time unknown"
 	end
 	local elapsed = math.max(nowServerSeconds() - at, 0)
 	if elapsed < 90 then
@@ -780,7 +785,7 @@ local function toast(message: string, good: boolean?)
 	end)
 end
 localCommandFeedback = function(result: any)
-	toast(tostring(result and result.message or "The realm didn't answer — nothing was spent."), result and result.ok == true)
+	toast(tostring(result and result.message or OrderFeedback.UNCERTAIN), result and result.ok == true)
 end
 toastRemote.OnClientEvent:Connect(function(result: { ok: boolean, message: string })
 	toast(tostring(result.message), result.ok)
@@ -994,6 +999,7 @@ local attackPlan: { [string]: string } = Buildings.defaultAttackPlan()
 local orders = {
 	target = nil :: string?, route = "road", size = 1, scrollTop = false,
 	army = nil :: { [string]: number }?, armedAt = 0,
+	reviewOwner = nil :: string?, reviewReport = nil :: string?, reviewEta = 0, reviewGuard = 0,
 }
 local rideWithNobles = false
 
@@ -1036,10 +1042,10 @@ local function invokeQueue(request: { [string]: any })
 		local ok, result = pcall(function()
 			return queueCommand:InvokeServer(request)
 		end)
-		if ok and typeof(result) == "table" then
-			toast(tostring(result.message), result.ok == true)
+		if ok and typeof(result) == "table" and typeof(result.message) == "string" then
+			toast(result.message, result.ok == true)
 		else
-			toast("The realm didn't answer — nothing was spent.", false)
+			toast(OrderFeedback.UNCERTAIN, false)
 		end
 	end)
 end
@@ -1564,8 +1570,12 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 				else armySummary(army) .. (if divisor > 1 then " · Each fighter type rounds down." else ""), 36)
 			roster.AutomaticSize = Enum.AutomaticSize.Y
 
+			local eta = if not forecast then 0 elseif orders.route == "road" then forecast.road else forecast.woods
+			local targetOwner, reportId = tostring(selected.kingdomId), tostring(report.id)
 			if fighters < 1 or not forecast or (orders.army and
-				(Buildings.armyKey(orders.army) ~= Buildings.armyKey(army) or os.clock() - orders.armedAt >= 8)) then
+				(Buildings.armyKey(orders.army) ~= Buildings.armyKey(army) or os.clock() - orders.armedAt >= 8
+				or orders.reviewOwner ~= targetOwner or orders.reviewReport ~= reportId
+				or orders.reviewEta ~= eta or orders.reviewGuard ~= total - fighters)) then
 				disarmAttack()
 			end
 			if fighters > 0 and forecast then
@@ -1592,6 +1602,8 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 						if armed and (orders.army ~= reviewedArmy or os.clock() - orders.armedAt >= 8) then return end
 						if not armed then
 							orders.army, orders.armedAt = army, os.clock()
+							orders.reviewOwner, orders.reviewReport = targetOwner, reportId
+							orders.reviewEta, orders.reviewGuard = eta, total - fighters
 							buildTablePanel()
 							task.delay(8.05, function()
 								if inTableView and orders.army == army then
@@ -1606,18 +1618,25 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 						invokeQueue({
 							kind = "attack", villageId = villageId, targetVillageId = targetId, plan = table.clone(attackPlan),
 							withNobles = conquering, musterDivisor = divisor, route = orders.route, expectedArmy = expected,
+							expectedOwner = targetOwner, expectedReport = report.id, expectedGuard = total - fighters,
 						})
 						buildTablePanel()
 					end)
 				send.Size = UDim2.new(1, -8, 0, 46)
 				if armed then
-					local eta = if orders.route == "road" then forecast.road else forecast.woods
 					local summary = string.format("Confirm %d fighters%s via %s to %s. ETA %s. %d fighters remain.",
 						fighters, if counts == 1 then " + 1 Count" elseif counts > 1 then " + " .. counts .. " Counts" else "", orders.route,
 						tostring(selected.name), clockText(eta), total - fighters)
 					local review = noteRow(scroll, nextOrder(), summary, 46)
 					review.AutomaticSize = Enum.AutomaticSize.Y
 					review.TextColor3 = HUD_GOLD
+					-- Facts the commander can already see. Merlin has no
+					-- access to the target's current army or resources.
+					local counsel = MerlinStory.counsel(orders.route, total - fighters,
+						forecast.woods - forecast.road, report.targetKingdomName,
+						if kingdomFor(targetOwner) then owner else "")
+					local advice = noteRow(scroll, nextOrder(), "Merlin   /   " .. counsel, 44)
+					advice.AutomaticSize = Enum.AutomaticSize.Y
 				end
 			elseif fighters > 0 then
 				noteRow(scroll, nextOrder(), "Travel times unavailable. Check the world server version.", 44)
@@ -2014,6 +2033,7 @@ local function openTableView(info: { centerX: number, centerZ: number, boundsHal
 	if inTableView then
 		return
 	end
+	MerlinCouncil.close()
 	inTableView = true
 	refreshHudModeVisibility()
 	tableInfo = info
@@ -2046,8 +2066,9 @@ local function hookCharacter(character: Model)
 	local humanoid = character:WaitForChild("Humanoid", 10)
 	if humanoid and humanoid:IsA("Humanoid") then
 		humanoid.Running:Connect(function(speed)
-			if inTableView and speed > 1 then
-				exitTableView()
+			if speed > 1 then
+				MerlinCouncil.close()
+				if inTableView then exitTableView() end
 			end
 		end)
 	end
@@ -2192,6 +2213,7 @@ function enterBattle(battle: any): boolean
 		toast("That battlefield is not on your map yet.", false)
 		return false
 	end
+	MerlinCouncil.close()
 	exitTableView()
 	if not BattleScene.start(battle, village) then
 		return false
@@ -2418,6 +2440,30 @@ local function refreshBattleCall()
 	end
 	battleCall.Visible = false
 end
+
+-- One listener also handles the chair streaming out and back in. Stories
+-- always yield to real orders, sightings, respawns and connection failures.
+local function interruptStory()
+	if latest.status ~= "online" or latest.outdated or battleCall.Visible then
+		MerlinCouncil.close()
+	end
+end
+battleCall:GetPropertyChangedSignal("Visible"):Connect(interruptStory)
+player.CharacterRemoving:Connect(MerlinCouncil.close)
+game:GetService("ProximityPromptService").PromptTriggered:Connect(function(prompt: ProximityPrompt, who: Player)
+	if who ~= player or not prompt.Enabled or inTableView or inBattleView or battleCall.Visible
+		or latest.outdated or latest.status ~= "online" or not latest.snapshot or MerlinCouncil.isOpen() then return end
+	if prompt.Name == "MeetMerlin" then
+		if not ownerDetailRoot(prompt) then return end
+	elseif prompt.Name == "ReadOar" then
+		if not prompt:FindFirstAncestor("FerrymansChair") then return end
+	else
+		return
+	end
+	if not MerlinCouncil.open(gui, prompt, latest.snapshot.merlinMemory) then
+		toast("Merlin’s pages are missing. Try again after the realm updates.", false)
+	end
+end)
 
 battleCall.Activated:Connect(function()
 	local battle = openBattle()
@@ -2865,6 +2911,7 @@ stateSync.OnClientEvent:Connect(function(payload: { snapshot: any?, status: stri
 	latest.clockOffset = tonumber(payload.clockOffset) or latest.clockOffset
 	latest.outdated = payload.outdated == true
 	latest.sessionError = payload.sessionError
+	interruptStory()
 	-- Client-local prompts are not reached by the server's Workspace scan, so
 	-- mirror the same online/offline gate on every private owner detail.
 	refreshLocalPromptAvailability()

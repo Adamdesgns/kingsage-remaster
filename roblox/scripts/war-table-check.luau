@@ -25,12 +25,14 @@ local travel = { baseSeconds = 10, perTile = 1, referenceSpeed = 18, woodsPercen
 	speeds = { spear = 18, archer = 18, ram = 36, noble = 54 } }
 local snapshot: any = {
 	kingdom = { id = "ours" },
-	world = { width = 50, height = 50, villages = {
+	world = { width = 50, height = 50, kingdoms = {
+		{ id = "theirs", name = "Hill" }, { id = "other", name = "Fen" },
+	}, villages = {
 		home,
 		{ id = "unknown", name = "Harbor", kingdomId = "theirs", x = 9, y = 4 },
 		{ id = "salt", name = "Saltmarsh", kingdomId = "theirs", x = 14, y = 4 },
 	} },
-	scoutReports = { { targetVillageId = "salt", targetVillageName = "Saltmarsh", observedArmy = { spear = 5 } } },
+	scoutReports = { { id = "scout1", targetKingdomName = "Hill", targetVillageId = "salt", targetVillageName = "Saltmarsh", observedArmy = { spear = 5 } } },
 	attackTravel = travel,
 }
 
@@ -66,6 +68,13 @@ end
 
 local now = 100
 local requests: { any } = {}
+local messages = {}
+local function hasText(text: string): boolean
+	for _, obj in objects do
+		if obj.Text and obj.Text:find(text, 1, true) then return true end
+	end
+	return false
+end
 local timers: { () -> () } = {}
 local function noop() end
 local environment = {
@@ -73,11 +82,12 @@ local environment = {
 	-- The fixture uses decimal seconds for world timestamps.
 	TimeUtil = { isoToEpoch = tonumber }, nowServerSeconds = function() return now end,
 	MarchMap = { draw = noop },
+	MerlinStory = require("../src/client/MerlinStory"), OrderFeedback = require("../src/shared/OrderFeedback"),
 	latest = { snapshot = snapshot }, panelRows = {}, resourceBar = { Visible = false },
 	camera = { ViewportSize = rb.Vector2.new(390, 844) },
 	GuiService = { GetGuiInset = function() return rb.Vector2.zero, rb.Vector2.zero end },
 	Instance = { new = newInstance }, Color3 = rb.Color3, Vector2 = rb.Vector2, Enum = rb.Enum,
-	UDim = rb.UDim, UDim2 = rb.UDim2, addCorner = noop, addStroke = noop, toast = noop,
+	UDim = rb.UDim, UDim2 = rb.UDim2, addCorner = noop, addStroke = noop, toast = function(line) table.insert(messages, line) end,
 	os = { clock = function() return now end },
 	task = {
 		spawn = function(callback) callback() end,
@@ -95,10 +105,40 @@ press("Inspect")
 assert(not button("Review") and not button("Send now"), "Unscouted target offered an attack")
 press("Back")
 press("Plan")
+press("Review")
+assert(hasText("Every fighter here") and not hasText("trees cost"))
 press("21 march")
+press("Review")
+assert(hasText("road saves 10s") and not hasText("Every fighter here"))
 press("Woods")
 press("Review")
 assert(button("Send now") and #requests == 0, "Review must not dispatch")
+assert(hasText("trees cost 10s") and hasText("Merlin") and not hasText("different ruler"))
+local captured = assert(button("Send now")).click
+snapshot.world.villages[3].kingdomId = "other"
+refresh()
+captured()
+assert(#requests == 0 and button("Review"), "Reused approval for a new owner")
+press("Review")
+assert(hasText("different ruler"))
+snapshot.scoutReports[1].id = "scout2"
+refresh()
+assert(button("Review"), "Reused approval for new intelligence")
+snapshot.world.villages[3].kingdomId = "theirs"
+refresh()
+press("Review")
+home.army.ram = 0
+refresh()
+assert(button("Review"), "Reused approval with fewer troops guarding home")
+home.army.ram = 1
+press("Review")
+travel.woodsPercent = 140
+refresh()
+assert(button("Review"), "Reused approval with a new ETA")
+travel.woodsPercent = 150
+refresh()
+press("Review")
+print("PASS  Merlin uses known facts and a change of ruler, report, time or guard disarms the order")
 assert(button("9 march") and button("12 guard"), "Partial force did not preserve the home guard")
 assert(button("Woods").Text:find("0:30", 1, true), "A ram left at home slowed the march")
 print("PASS  scout gate, target selection, half muster, home guard and woods ETA")
@@ -150,6 +190,7 @@ assert(#requests == 1 and button("Review") and not button("Send now"), "Double t
 local order = requests[1]
 assert(order.kind == "attack" and order.villageId == "home" and order.targetVillageId == "salt")
 assert(order.route == "woods" and order.musterDivisor == 2 and order.withNobles == false)
+assert(order.expectedGuard == 12 and order.expectedOwner == "theirs" and order.expectedReport == "scout2")
 local army = order.expectedArmy
 assert(army.spear == 7 and army.archer == 2 and army.scout == 0 and army.ram == 0 and army.noble == 0)
 print("PASS  one confirmed launch carries the reviewed army and destination")
@@ -178,3 +219,10 @@ press("9 bound for Saltmarsh")
 press("Turn back?")
 assert(#requests == 2 and requests[2].kind == "marchCancel" and requests[2].marchId == "column")
 print("PASS  watch recall checks its deadline again before sending an order")
+
+-- A lost reply may mean the command already ran. Never invite a blind retry.
+environment.queueCommand.InvokeServer = function() error("lost reply") end
+press("Review")
+press("Send now")
+assert(messages[#messages] == environment.OrderFeedback.UNCERTAIN)
+print("PASS  lost remote response uses the unconfirmed-order warning")

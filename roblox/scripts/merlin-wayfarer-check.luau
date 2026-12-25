@@ -1,0 +1,115 @@
+--!strict
+-- Run the real settlement, owner replication and table builders against Lune
+-- instances. Stub only the game services, player record and event dispatch.
+local fs = require("@lune/fs")
+local luau = require("@lune/luau")
+local r = require("@lune/roblox")
+local v = r.Vector3.new
+local modules: any = {
+	Buildings = require("../src/shared/Buildings"),
+	Config = require("../src/shared/Config"),
+	MarketRowSpec = require("../src/shared/MarketRowSpec"),
+	MarchPath = require("../src/shared/MarchPath"),
+}
+local function noop() end
+local stateChanged: any
+modules.WorldSession = { StateChanged = { Event = { Connect = function(_, callback) stateChanged = callback end } } }
+local container: any = { MerlinWayfarer = "MerlinWayfarer" }
+function container:WaitForChild(name) return if name == "WorldShared" then self else name end
+local players = { PlayerAdded = { Connect = noop }, PlayerRemoving = { Connect = noop }, GetPlayers = function() return {} end }
+local services: any = { ReplicatedStorage = container, ServerStorage = r.Instance.new("Folder"), Players = players }
+local gui = r.Instance.new("PlayerGui")
+local player = { Parent = players, UserId = 100, Name = "Home", FindFirstChildOfClass = function(_, key)
+	return if key == "PlayerGui" then gui else nil
+end }
+local world = r.Instance.new("Folder")
+local env = {
+	CFrame = r.CFrame, Vector3 = r.Vector3, Vector2 = r.Vector2, UDim2 = r.UDim2, Color3 = r.Color3, Enum = r.Enum,
+	Instance = r.Instance, workspace = world, game = { GetService = function(_, key) return services[key] end },
+	script = { Parent = container }, require = function(key) return assert(modules[key], key) end,
+	task = { spawn = noop, defer = function(callback, ...) callback(...) end },
+}
+for _, name in { "WorldStyle", "SaltmarshRoad", "SettlementBuilder", "MerlinWayfarer", "WarTable" } do
+	local file = "roblox/src/server/" .. name .. ".luau"
+	modules[name] = luau.load(fs.readFile(file), { debugName = file, environment = env })()
+end
+
+local home = { id = "home", name = "Keep", kingdomId = "ours", x = 19, y = 33, isCapital = true, buildings = {}, stateVersion = 1 }
+local other = { id = "away", name = "Coast", kingdomId = "theirs", x = 18, y = 44 }
+local snapshot = { world = { villages = { other, home } } }
+local function refresh()
+	modules.SettlementBuilder.onState(player, snapshot, "ours")
+	stateChanged(player)
+end
+
+local function check()
+	local detail = assert(gui:FindFirstChild("SettlementDetail_home", true))
+	assert(detail:GetAttribute("OwnerUserId") == player.UserId and detail:GetAttribute("VisibilityLayer") == "OwnerDetail")
+	assert(not gui:FindFirstChild("SettlementDetail_away", true))
+	assert(not world:FindFirstChild("Merlin", true) and not world:FindFirstChild("MeetMerlin", true), "Fog shell revealed Merlin")
+	local merlin = assert(detail:FindFirstChild("Merlin"), "Missing Merlin in owner detail")
+	local prompt = assert(merlin:FindFirstChild("MeetMerlin", true))
+	local anchor = merlin.PrimaryPart
+	assert(prompt.Parent == anchor and anchor.Name == "Mantle")
+	assert(prompt.ActionText == "Hear Arthur’s story" and prompt.ObjectText == "Merlin")
+	assert(prompt.KeyboardKeyCode == r.Enum.KeyCode.E and prompt.GamepadKeyCode == r.Enum.KeyCode.ButtonX)
+	assert(prompt.ClickablePrompt and prompt.HoldDuration == 0 and not prompt.RequiresLineOfSight)
+	local at, reach = anchor.CFrame.Position, prompt.MaxActivationDistance
+	local tableModel = assert(detail:FindFirstChild("WarTable"))
+	local street = assert(detail:FindFirstChild("StreetMain"))
+	local paving = street.CFrame.Y + street.Size.Y / 2
+	local fromGate = v(street.CFrame.X, paving + 3, at.Z)
+	assert((at - fromGate).Magnitude < reach - 1 and at.Z < detail.GateSpawn.CFrame.Z and at.Z > tableModel.TableTop.CFrame.Z)
+	local prompts, merlins = 0, 0
+	for _, item in gui:GetDescendants() do
+		if item.Name == "Merlin" then merlins += 1 end
+		if not item:IsA("ProximityPrompt") then continue end
+		if item.Name == "MeetMerlin" then
+			prompts += 1
+		else
+			local holder = item.Parent
+			local otherAnchor = if holder:IsA("Model") then holder.PrimaryPart else holder
+			assert((at - otherAnchor.CFrame.Position).Magnitude > reach + item.MaxActivationDistance, "Prompt overlap with " .. item.Name)
+		end
+	end
+	assert(merlins == 1 and prompts == 1)
+	local parts, lights = 0, 0
+	for _, item in merlin:GetDescendants() do
+		if item:IsA("PointLight") then
+			assert(not item.Shadows and item.Parent == merlin.Amber)
+			lights += 1
+		elseif item:IsA("BasePart") then
+			parts += 1
+			assert(item.Anchored and not item.CanCollide and not item.CanTouch and not item.CanQuery)
+			local x = item.CFrame.X - street.CFrame.X
+			assert(x >= 4 and x < 10, "Merlin should leave clear lanes for the player and villagers")
+		else
+			assert(item == prompt, "Unexpected Merlin child " .. item.Name)
+		end
+	end
+	assert(parts == merlin:GetAttribute("VisualPartCount") and parts <= merlin:GetAttribute("VisualPartBudget") and parts <= 32)
+	assert(lights == 1 and merlin.Amber.Material == r.Enum.Material.Neon and merlin:FindFirstChild("BeardLock"))
+	local staff = merlin.RowanStaff
+	assert(math.abs(staff.CFrame.Y - staff.Size.Y / 2 - paving) < 0.01)
+	local grip = staff.CFrame:PointToObjectSpace(merlin.Grip.CFrame.Position)
+	assert(math.abs(grip.X) + math.abs(grip.Z) < 0.01 and math.abs(grip.Y) < staff.Size.Y / 2)
+	local cover, hand = merlin.LeatherCover, merlin.BookHand
+	local offset = cover.CFrame:PointToObjectSpace(hand.CFrame.Position)
+	assert(math.abs(offset.X) <= cover.Size.X / 2 and offset.Y < -cover.Size.Y / 2)
+	assert(offset.Y + hand.Size.Y / 2 > -cover.Size.Y / 2, "Book has no support")
+	assert(offset.Z + hand.Size.Z / 2 > cover.Size.Z / 2, "Hand disappears into the cover")
+	assert(merlin.HoodFold.Shape == r.Enum.PartType.Ball and merlin:FindFirstChild("Brow"))
+	return parts
+end
+
+for _, level in { 0, 1, 20 } do
+	for _, building in modules.Buildings.ORDER do home.buildings[building] = level end
+	home.stateVersion += 1
+	refresh()
+	refresh()
+	print(string.format("PASS  Merlin at level %d, %d parts, one private prompt, gate approach and staff grip", level, check()))
+end
+home.kingdomId = "theirs"
+refresh()
+assert(not gui:FindFirstChild("MeetMerlin", true), "Previous owner kept Merlin")
+print("PASS  Merlin leaves with revoked owner detail")

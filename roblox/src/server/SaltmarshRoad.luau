@@ -62,6 +62,66 @@ local function marsh(parent: Instance, crossing: CFrame)
 	end
 end
 
+-- The thirteenth guest. A single static landmark for everyone, including
+-- visitors who have never spoken with Merlin. No Seat, quest or command.
+local function ferrymansChair(parent: Instance, crossing: CFrame)
+	local chair = Instance.new("Model")
+	chair.Name = "FerrymansChair"
+	-- The near bank on the left coming from the first keep. Face both the
+	-- road and the approaching traveller, clear of the stone parapet.
+	local cf, v, turn = CFrame.new, Vector3.new, CFrame.Angles
+	local feet = crossing * cf(12, 0, -40) * turn(0, math.pi + 0.68, 0)
+	local count, budget = 0, 20
+	local function piece(name: string, offset: CFrame, size: Vector3, colour: Color3, material: Enum.Material?): Part
+		count += 1
+		assert(count <= budget, "Ferryman's chair exceeded visual part budget")
+		return add(chair, name, feet * offset, size, colour, material or Enum.Material.Wood)
+	end
+
+	-- Worn seat boards, paired stretchers and a rail back.
+	local oak = Color3.fromRGB(134, 106, 77)
+	for _, side in { -1, 1 } do
+		local x = side * 1.15
+		for _, z in { -1, 1 } do
+			piece("OakLeg", cf(x, 0.85, z), v(0.34, 1.7, 0.34), P.timber)
+		end
+		piece("Stretcher", cf(x, 0.71, 0), v(0.18, 0.23, 1.72), P.timberDark)
+		piece("BackPost", cf(x, 3.18, -1), v(0.34, 2.46, 0.34), P.timber)
+	end
+	for i = -1, 1 do
+		piece("SeatBoard", cf(0, 1.84, i * 0.84), v(2.88, 0.28, 0.81), if i == 0 then P.timberLight else oak)
+	end
+	piece("LowerRail", cf(0, 3, -1), v(2, 0.41, 0.23), oak)
+	piece("CrestRail", cf(0, 4.01, -1), v(2, 0.64, 0.29), oak)
+
+	-- The oar rests against the back. Two cuts beneath the pin mark the
+	-- two nights. Both the oar and the prompt are readable from the road.
+	local oar = cf(-2.91, 0.092, -0.36) * turn(-0.086, 0, -0.57)
+	piece("OarGrip", oar * cf(0, 0.36, 0), v(0.29, 0.72, 0.29), P.timberDark)
+	piece("OarShaft", oar * cf(0, 3.11, 0), v(0.26, 4.86, 0.26), P.timberLight)
+	piece("OarBand", oar * cf(0, 5.39, 0), v(0.34, 0.29, 0.34), P.iron, M.iron)
+	local blade = piece("OarBlade", oar * cf(0, 6.58, 0), v(0.96, 2.12, 0.23), P.timber)
+	piece("SunPin", oar * cf(0, 6.99, 0.14) * turn(0, 0, math.pi / 4), v(0.43, 0.43, 0.08), P.bannerGold, M.iron)
+	for _, offset in { -0.14, 0.14 } do
+		piece("Notch", oar * cf(offset, 6.17, 0.12) * turn(0, 0, -0.22), v(0.08, 0.47, 0.04), P.timberDark)
+	end
+
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.Name = "ReadOar"
+	prompt.ActionText = "Read the carving"
+	prompt.ObjectText = "The empty chair"
+	prompt.KeyboardKeyCode = Enum.KeyCode.E
+	prompt.GamepadKeyCode = Enum.KeyCode.ButtonX
+	prompt.ClickablePrompt = true
+	prompt.RequiresLineOfSight = false
+	prompt.HoldDuration = 0
+	prompt.MaxActivationDistance = 15
+	prompt.Parent = blade
+	chair:SetAttribute("VisualPartCount", count)
+	chair:SetAttribute("VisualPartBudget", budget)
+	chair.Parent = parent
+end
+
 local function lookout(parent: Instance, tower: CFrame)
 	local function piece(name: string, offset: CFrame, size: Vector3, color: Color3, material: Enum.Material)
 		return add(parent, name, tower * offset, size, color, material)
@@ -131,6 +191,9 @@ function SaltmarshRoad.build(villages: { any }, parent: Instance): ((number, num
 	end
 	marsh(folder, crossing)
 	lookout(folder, crossing * CFrame.new(29, 0, 44))
+	-- An optional story prop must never block the route or wilderness.
+	local built, reason = pcall(ferrymansChair, folder, crossing)
+	if not built then warn("Saltmarsh chair unavailable: " .. tostring(reason)) end
 	folder.Parent = parent
 
 	return function(x: number, z: number): boolean

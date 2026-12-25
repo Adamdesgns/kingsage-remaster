@@ -41,6 +41,14 @@ The target's current owner receives `watchReports` on the usual state pull. Each
 
 For attack columns, `departedAt` and `arrivesAt` describe the current travel leg. A recalled attack keeps its original route and gets `returnFromFraction`, the fraction of the outbound path reached when recalled. Survivors returning from combat have a fresh departure time and traverse the entire route in reverse at the normal return pace. Pre-migration orders keep their original deadlines and no route is invented for them.
 
+## Merlin and order review in Roblox
+
+The additive snapshot field `merlinMemory` has `version: 1`, `ferryMs`, `chainMs` and two legs named `road` and `woods`. Each leg has `arrivalMs` and `spottedMs` relative to departure. The ferry leaves at `ferryMs` from departure. The watch needs `chainMs` after spotting the column to close the ford. Ties miss the deadline. This fixed historical example uses `attackSchedule` without debug clock overrides. It has no command, reward, real scout report, shield change or progress write. An absent or incompatible example disables the exercise. The carving can be read on its own.
+
+A reviewed Roblox attack sends its expected roster, remaining fighter count, target kingdom ID and report ID to the Roblox adapter. These are consistency checks for the selected order, including a version retry. They stay out of the world command payload. Older tools can omit review metadata. The world service validates its own state and the actual submitted command.
+
+A matching `commandId` and success receipt (200) confirm acceptance. A matching refusal (409, or 429 with `RATE_LIMITED`) confirms rejection. A final transport failure, malformed receipt or mismatched identifier leaves the result unconfirmed. The client asks the player to check orders before retrying. Transport retries use the original ID. The UI does not yet recover an unknown receipt across sessions.
+
 ## Supported Gate A commands
 
 - `village.build.queue`

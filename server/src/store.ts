@@ -72,6 +72,7 @@ import {
   type VillageState,
   type WorldState,
 } from "../../packages/game-core/src/index.ts";
+import { MERLIN_MEMORY } from "../../packages/game-core/src/merlin.ts";
 
 type DbRow = Record<string, unknown>;
 
@@ -182,6 +183,7 @@ export type SharedWorldSnapshot = {
   researchJobs: ResearchJob[];
   marches: MarchState[];
   attackTravel: typeof ATTACK_TRAVEL;
+  merlinMemory: typeof MERLIN_MEMORY;
   watchReports: WatchReport[];
   scoutReports: ScoutReportState[];
   battleSessions: BattleSessionState[];
@@ -1016,6 +1018,7 @@ export class SharedWorldStore {
       researchJobs: this.readResearchJobs(worldId).filter((job) => job.kingdomId === player.kingdomId),
       marches: this.readMarches(player.kingdomId),
       attackTravel: ATTACK_TRAVEL,
+      merlinMemory: MERLIN_MEMORY,
       watchReports: this.readWatchReports(player.kingdomId, serverTime),
       scoutReports: this.readScoutReports(player.kingdomId),
       battleSessions: this.readBattleSessions(player.kingdomId),

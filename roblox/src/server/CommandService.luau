@@ -19,6 +19,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local shared = ReplicatedStorage:WaitForChild("WorldShared")
 local Buildings = require(shared:WaitForChild("Buildings"))
 local BattleConfig = require(shared:WaitForChild("BattleConfig"))
+local OrderFeedback = require(shared:WaitForChild("OrderFeedback"))
 local ApiClient = require(script.Parent:WaitForChild("ApiClient"))
 local WorldSession = require(script.Parent:WaitForChild("WorldSession"))
 
@@ -26,7 +27,6 @@ local remotes = ReplicatedStorage:WaitForChild("WorldRemotes")
 local queueCommandRemote = remotes:WaitForChild("QueueCommand") :: RemoteFunction
 local toastRemote = remotes:WaitForChild("Toast") :: RemoteEvent
 
-local COPY_UNREACHABLE = "The realm didn't answer — nothing was spent."
 local COPY_RECONNECTING = "Reconnecting to the realm…"
 local COPY_OUTDATED = "The kingdom has been updated — rejoin to get the new version."
 local COPY_KEPT_CHANGING = "The world kept changing — try again."
@@ -64,6 +64,9 @@ type QueueRequest = {
 	route: string?,
 	musterDivisor: number?,
 	expectedArmy: { [string]: number }?,
+	expectedOwner: string?,
+	expectedReport: string?,
+	expectedGuard: number?,
 	battleId: string?,
 	marchId: string?,
 	squad: string?,
@@ -96,19 +99,6 @@ end
 
 local function isKnownTroop(troop: string?): boolean
 	return typeof(troop) == "string" and Buildings.TROOP_NAMES[troop] ~= nil
-end
-
-local function hasScoutReport(snapshot: any, targetVillageId: string): boolean
-	local reports = snapshot and snapshot.scoutReports
-	if typeof(reports) ~= "table" then
-		return false
-	end
-	for _, report in reports do
-		if tostring(report.targetVillageId) == targetVillageId then
-			return true
-		end
-	end
-	return false
 end
 
 -- Rebuilds the plan from the shared axes rather than trusting the client's
@@ -320,8 +310,15 @@ local function buildCommand(request: QueueRequest, snapshot: any, kingdomId: str
 		end
 		-- The world server enforces this too (SCOUT_REQUIRED); saying it here
 		-- turns a round trip into an instant, honest answer.
-		if not hasScoutReport(snapshot, targetId) then
+		local reviewed = reportFor(snapshot, targetId)
+		if not reviewed then
 			return nil, nil, "Scout them first — nobody attacks blind."
+		end
+		-- Check again on the version-conflict path before a real launch.
+		-- Older tools without a review screen do not send these fields.
+		if (request.expectedOwner ~= nil and request.expectedOwner ~= target.kingdomId)
+			or (request.expectedReport ~= nil and request.expectedReport ~= reviewed.id) then
+			return nil, nil, "The target or scout report changed. Review the march again."
 		end
 		if request.route ~= nil and request.route ~= "road" and request.route ~= "woods" then
 			return nil, nil, "Choose the road or the woods."
@@ -337,6 +334,12 @@ local function buildCommand(request: QueueRequest, snapshot: any, kingdomId: str
 		-- home — never inferred from what happens to be in the barracks.
 		local withNobles = request.withNobles == true
 		local army, fighting, nobles = Buildings.musterFrom(from and from.army, withNobles, divisor)
+		if request.expectedGuard ~= nil then
+			local _, total = Buildings.musterFrom(from and from.army, false)
+			if request.expectedGuard ~= total - fighting then
+				return nil, nil, "The home guard changed. Review the march again."
+			end
+		end
 		if not matchesPreview(request, army) then
 			return nil, nil, "The muster changed. Review your troops and confirm again."
 		end
@@ -473,13 +476,27 @@ local function buildCommand(request: QueueRequest, snapshot: any, kingdomId: str
 end
 
 local function postOnce(robloxUserId: number, expectedWorldVersion: number, command: { [string]: any }): (boolean, any)
-	local answered, _status, body = ApiClient.postFull("/api/roblox/commands", {
+	local commandId = HttpService:GenerateGUID(false)
+	local answered, status, body = ApiClient.postFull("/api/roblox/commands", {
 		robloxUserId = robloxUserId,
-		commandId = HttpService:GenerateGUID(false),
+		commandId = commandId,
 		expectedWorldVersion = expectedWorldVersion,
 		command = command,
 	})
-	return answered, body
+	-- Only a receipt for this exact order can confirm its outcome or trigger
+	-- a corrective retry. HTTP errors without a receipt reveal no details.
+	-- The rate limiter sends a 429 before the store. The store uses 409
+	-- for all refusals, including stale versions and invalid order sequences.
+	if not answered or typeof(body) ~= "table" or typeof(body.payload) ~= "table"
+		or body.payload.commandId ~= commandId then
+		return false, nil
+	end
+	local payload = body.payload
+	local accepted = status == 200 and body.type == "command.accepted" and typeof(payload.worldVersion) == "number"
+	local refused = body.type == "command.rejected" and typeof(payload.code) == "string"
+		and typeof(payload.message) == "string" and typeof(payload.currentWorldVersion) == "number"
+		and (status == 409 or (status == 429 and payload.code == "RATE_LIMITED"))
+	return accepted or refused, body
 end
 
 local function runQueue(player: Player, request: QueueRequest): QueueResult
@@ -563,13 +580,15 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 	end
 
 	local result: QueueResult
+	local failure = "refused"
 	for attempt = 1, 2 do
-		local answered, body = postOnce(identity.robloxUserId, snapshot.world.version, command)
-		if not answered then
-			result = { ok = false, message = COPY_UNREACHABLE }
+		local confirmed, body = postOnce(identity.robloxUserId, snapshot.world.version, command)
+		if not confirmed then
+			failure = "unconfirmed"
+			result = { ok = false, message = OrderFeedback.UNCERTAIN }
 			break
 		end
-		if typeof(body) == "table" and body.type == "command.accepted" then
+		if body.type == "command.accepted" then
 			WorldSession.refetch(player)
 			local success = "By your order."
 			if request.kind == "scout" then
@@ -596,8 +615,8 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 			result = { ok = true, message = success }
 			break
 		end
-		if typeof(body) == "table" and body.type == "command.rejected" then
-			local code = tostring(body.payload and body.payload.code or "?")
+		if body.type == "command.rejected" then
+			local code = body.payload.code
 			if code == "WORLD_VERSION_CONFLICT" and attempt == 1 then
 				-- Our snapshot went stale under the heartbeat (someone else
 				-- acted). Refresh and try once more; same-player double-taps
@@ -620,7 +639,7 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 				-- The realm names the sequence it wants. Take it and try once
 				-- more, rather than making the player tap again for a number
 				-- they cannot see.
-				local told = tonumber(string.match(tostring(body.payload and body.payload.message or ""), "sequence (%d+)"))
+				local told = tonumber(string.match(body.payload.message, "sequence (%d+)"))
 				if told then
 					orderSequence[request.battleId] = told - 1
 					local rebuilt, _rebuiltFingerprint = buildCommand(request, snapshot, identity.kingdomId)
@@ -628,27 +647,22 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 						command = rebuilt
 					end
 				else
-					result = { ok = false, message = tostring(body.payload and body.payload.message or "The realm refused that order.") }
+					result = { ok = false, message = body.payload.message }
 					break
 				end
 			else
-				result = { ok = false, message = tostring(body.payload and body.payload.message or "The realm refused that order.") }
+				result = { ok = false, message = body.payload.message }
 				break
 			end
-		else
-			-- Auth/config errors (BAD_KEY, ROBLOX_DISABLED, ...) must never
-			-- leak "why" to players (spec §8): present as unreachable.
-			result = { ok = false, message = COPY_UNREACHABLE }
-			break
 		end
 	end
 	result = result or { ok = false, message = COPY_KEPT_CHANGING }
 	-- A refused order used to be invisible in Studio: the player saw a toast
 	-- for three seconds and the Output said nothing, so a whole play session
 	-- could pass with NOTHING reaching the realm and no way to tell why.
-	-- Every refusal now names itself.
 	if not result.ok then
-		warn(string.format("[World] refused %s for %s (village=%s target=%s): %s", tostring(request.kind), player.Name, tostring(request.villageId), tostring(request.targetVillageId), result.message))
+		warn(string.format("[World] %s %s for %s (village=%s target=%s): %s", failure, tostring(request.kind),
+			player.Name, tostring(request.villageId), tostring(request.targetVillageId), result.message))
 	else
 		print(string.format("[World] accepted %s for %s (village=%s)", tostring(request.kind), player.Name, tostring(request.villageId)))
 	end
@@ -668,7 +682,7 @@ function CommandService.queue(player: Player, request: QueueRequest): QueueResul
 		return result
 	end
 	warn("[World] queue error: " .. tostring(result))
-	return { ok = false, message = COPY_UNREACHABLE }
+	return { ok = false, message = OrderFeedback.UNCERTAIN }
 end
 
 -- War-table buttons (client-initiated)

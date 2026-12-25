@@ -47,10 +47,11 @@ assert(crossing and tower and folder:FindFirstChild("Beacon", true))
 local x, _, z = path.sample(route, 0.25)
 assert(math.abs(crossing.CFrame.X - x) < 0.01 and math.abs(crossing.CFrame.Z - z) < 0.01)
 assert(preventsTree(tower.CFrame.X, tower.CFrame.Z) and not preventsTree(0, 0))
+local chair = assert(folder:FindFirstChild("FerrymansChair", true), "Missing the ferryman's chair")
 local tread, parts, water = {}, 0, 0
 for _, piece in folder:GetDescendants() do
 	if not piece:IsA("BasePart") then continue end
-	parts += 1
+	if piece.Parent ~= chair then parts += 1 end
 	local size = piece.Size
 	assert(math.max(size.X, size.Y, size.Z) <= config.MAX_PART_STUDS and piece.Anchored)
 	assert(not piece.CanTouch and (piece == tower or not piece.CanCollide))
@@ -76,3 +77,49 @@ for i = 0, 2702 do
 	assert(onRoad, "Road misses marching path at " .. i)
 end
 print(string.format("PASS  Saltmarsh crossing, tower, water, collision and tree clearances (%d parts, 2703 path samples)", parts))
+
+-- The marker stands on dry ground on the near bank. Check all eight corners
+-- of every piece, including the sloping oar. Test against a bounding box
+-- enclosing each of the three shallow pools.
+local prompt = assert(chair.OarBlade:FindFirstChild("ReadOar"))
+assert(prompt:IsA("ProximityPrompt") and prompt.ActionText == "Read the carving" and prompt.ObjectText == "The empty chair")
+assert(prompt.KeyboardKeyCode == r.Enum.KeyCode.E and prompt.GamepadKeyCode == r.Enum.KeyCode.ButtonX)
+assert(prompt.ClickablePrompt and prompt.HoldDuration == 0 and not prompt.RequiresLineOfSight)
+local anchor = crossing.CFrame:PointToObjectSpace(chair.OarBlade.CFrame.Position)
+local reader = r.Vector3.new(0, 3, anchor.Z)
+assert((anchor - reader).Magnitude < prompt.MaxActivationDistance - 1, "Must be reachable on the centreline")
+assert(chair.SunPin.Material == r.Enum.Material.Metal and chair:FindFirstChild("OarShaft"))
+local chairParts, feet, cuts, oarBottom = 0, 0, 0, math.huge
+local pools = {}
+for _, item in folder:GetDescendants() do
+	if item.Name == "Shallows" then table.insert(pools, item) end
+end
+for _, piece in chair:GetDescendants() do
+	if piece == prompt then continue end
+	assert(piece:IsA("Part") and piece.Parent == chair and not piece.CanQuery)
+	chairParts += 1
+	if piece.Name == "Notch" then cuts += 1 end
+	if piece.Name == "OakLeg" then
+		feet += 1
+		assert(math.abs(piece.CFrame.Y - piece.Size.Y / 2 - crossing.CFrame.Y) < 0.01, "Floating chair")
+	end
+	for sx = -1, 1, 2 do
+		for sy = -1, 1, 2 do
+			for sz = -1, 1, 2 do
+				local p = piece.CFrame:PointToWorldSpace(piece.Size * r.Vector3.new(sx, sy, sz) / 2)
+				local bank = crossing.CFrame:PointToObjectSpace(p)
+				assert(bank.X > 8.5 and bank.X < 17 and bank.Z > -45 and bank.Z < -36, "Chair outside dry verge")
+				assert(bank.Y > -0.01 and preventsTree(p.X, p.Z), "Buried detail or tree conflict")
+				if piece.Name == "OarGrip" then oarBottom = math.min(oarBottom, bank.Y) end
+				for _, pool in pools do
+					local localPoint = pool.CFrame:PointToObjectSpace(p)
+					assert(math.abs(localPoint.Y) > pool.Size.Y / 2 or math.abs(localPoint.Z) > pool.Size.Z / 2, "Chair in marsh")
+				end
+			end
+		end
+	end
+end
+assert(feet == 4 and cuts == 2 and math.abs(oarBottom) < 0.01)
+assert(chairParts == chair:GetAttribute("VisualPartCount"))
+assert(chairParts <= chair:GetAttribute("VisualPartBudget") and chairParts <= 20)
+print(string.format("PASS  Ferryman's chair on dry verge, one readable oar, %d parts", chairParts))
