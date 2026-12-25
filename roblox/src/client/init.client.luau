@@ -941,6 +941,9 @@ end
 camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
 	refreshHudModeVisibility()
 	if inTableView then
+		-- Rotation changes the mapping between a finger and the fort.
+		-- Preserve the last complete route, not a stroke across two sizes.
+		if practiceOpen and practiceSiege:isDrawing() then practiceSiege:cancelDrawing() end
 		buildTablePanel()
 	elseif inBattleView then
 		buildBattlePanel()
@@ -2031,13 +2034,26 @@ function buildTablePanel()
 	local panelTop = if resourceBar.Visible
 		then resourceBar.Position.Y.Offset + resourceBar.Size.Y.Offset + 8
 		else math.max(math.floor(topLeftInset.Y) + 8, 8)
-	local panelWidth = math.max(1, math.min(340, math.floor(viewport.X) - safeLeft - safeRight))
+	local usableWidth = math.max(1, math.floor(viewport.X) - safeLeft - safeRight)
+	local panelWidth = math.min(340, usableWidth)
 	local panelHeight = math.max(180, math.floor(viewport.Y) - panelTop - safeBottom)
+	-- If a square would be taller than the scroll window, put it beside
+	-- the controls. Reserve 268px for controls when possible. A 224px
+	-- minimum board keeps the flags inside and the tower labels apart.
+	local gap, boardEdge = 8, 0
+	if contentView == "practice" and panelHeight - 108 < panelWidth - 12 then
+		local controls = math.clamp(usableWidth - 224 - gap, 232, 268)
+		local fit = math.min(328, panelHeight, usableWidth - controls - gap)
+		if fit >= 224 then
+			boardEdge = fit
+			panelWidth = math.min(panelWidth, usableWidth - boardEdge - gap)
+		end
+	end
 	local panel = Instance.new("Frame")
 	panel.Name = "TablePanel"
 	panel:SetAttribute("ContentView", contentView)
 	panel.Size = UDim2.fromOffset(panelWidth, panelHeight)
-	panel.Position = UDim2.fromOffset(safeLeft, panelTop)
+	panel.Position = UDim2.fromOffset(safeLeft + (if boardEdge > 0 then boardEdge + gap else 0), panelTop)
 	panel.BackgroundColor3 = Color3.fromRGB(18, 18, 26)
 	panel.BackgroundTransparency = 0.02
 	panel.ZIndex = 2
@@ -2094,11 +2110,21 @@ function buildTablePanel()
 	layout.Parent = scroll
 
 	if activeTab == "war" and practiceOpen then
+		local board: Frame? = nil
+		if boardEdge > 0 then
+			local host = Instance.new("Frame")
+			host.Name = "PracticeBoard"
+			host.BackgroundTransparency = 1
+			host.Size = UDim2.fromOffset(boardEdge, boardEdge)
+			host.Position = UDim2.fromOffset(-boardEdge - gap, 0)
+			host.Parent = panel
+			board = host
+		end
 		practiceSiege:build(scroll, function()
 			practiceOpen = false
 			practiceSiege:hide()
 			buildTablePanel()
-		end)
+		end, board)
 	elseif activeTab == "war" then
 		buildWarTab(scroll, village, villageId)
 	elseif activeTab == "map" then

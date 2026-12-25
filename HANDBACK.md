@@ -1,6 +1,10 @@
-# Kingsmarch | The King Who Waited
+# Kingsmarch | Ring Fort in landscape
 
-**December 25, 2026** · `feat/merlin-siege-codex` · Built on `a154737`
+**December 25, 2026** · `feat/merlin-siege-codex` · Built on `3f99319`
+
+Choose **War → Practice siege**. The attacker’s flag and assigned target share a gold rim. The old 328-pixel square was clipped by a 148-pixel scroll window on a simulated 568×320 screen. At that size the whole 256-pixel board now stays on the left with 288 pixels of controls on the right. Rotation cancels an incomplete gesture and keeps the earlier plan. The brown obstacle uses the resolver’s actual bounds. BLOCK becomes CLEAR on a confirmed success and changes back on rewind.
+
+The separate board needs at least 464×224 usable pixels after insets, HUD and margins. Taller screens keep the square in the scroll. On very small screens that cannot fit either arrangement the board still scrolls. Try tap turns to split a route across gestures.
 
 Walk to Merlin and choose **The King Who Waited**. Pick **Guard gate**, seal the orders, cast **First Light**, then **Read ashes**. The first attack breaks at the gate on step 5 and 36 defenders survive. Next night, try the same orders before rewinding to **Hold keep**. The gate falls either way. The last stand on step 12 saves 13 with the keep reserve. [Supper and dawn](docs/verification/cold-supper.svg) shows the same empty chair after the candle burns down.
 
@@ -18,11 +22,11 @@ Also available in the same book are **Ring Fort** and **The Last Light**. Choosi
 
 Run `npm run verify:kingsmarch` with Node, Lune and Rojo. The last complete pass covered 175 core tests, 178 server tests including 78 Roblox checks, 80 Luau files, 35 connection checks and all three place builds. Both map and story callbacks ran at simulated sizes with no real players. Finish the [field test](docs/verification/2026-12-25-ring-fort.md) in Studio and on a phone before accepting the planner. G-01 still needs the recording and five unfamiliar players. Main and published worlds remain untouched.
 
-At the bottom of the practice board the full 44-pixel flag target now stays on the canvas. A stationary press preserves the route. An explicit gate touch after a one-step wobble along the tower run used to leave the gate behind the wall in 33 of 240 simulated traces. All 240 now match the tapped plan for entry and outcome. Larger detours still count. See the [map study](docs/verification/winter-road.svg) for four projected Winter Road layouts.
+At the bottom of the practice board the full 44-pixel flag target now stays on the canvas. A stationary press preserves the route. An explicit gate touch after a one-step wobble along the tower run used to leave the gate behind the wall in 33 of 240 simulated traces. The expanded sweep now matches gate entry and victor in all 420 cases at seven widths. Larger detours still count. See the [map study](docs/verification/winter-road.svg) for four projected Winter Road layouts.
 
 Offline only, two distinct fictional contributors can rebuild the crossing. In rain, the next trip takes 131 seconds instead of 311. A trip already accepted keeps its time. The plaque shows the year and only the names still opted in. Stock and receipts stay private. This single-writer simulation has no account or economy connection.
 
-Walking away from an open book or lesson now closes it even when the player was already moving. The existing quarter-second check uses the prompt’s own radius and current ownership. The War Table has no dependency on Merlin’s distance. Next, check the full practice board and touch controls in a short landscape viewport. Keep live transfer, rewards, ownership decisions, mobile sign-off and starter settings separate. Dated entries below are earlier checkpoints.
+Walking away from an open book or lesson now closes it even when the player was already moving. The existing quarter-second check uses the prompt’s own radius and current ownership. The War Table has no dependency on Merlin’s distance. Next, check the toughest small-screen layouts in Studio and run the no-coaching field test. For offline work, rehearse the first horse contract and compare reserved and unreserved stable stock. Keep live transfer, rewards, ownership decisions, mobile sign-off and starter settings separate. Dated entries below are earlier checkpoints.
 
 ---
 

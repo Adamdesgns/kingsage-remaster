@@ -278,6 +278,10 @@ function Controller:_disconnectDrawing()
 	end
 end
 
+function Controller:cancelDrawing()
+	self:_disconnectDrawing()
+end
+
 function Controller:isDrawing(): boolean
 	return self.drawing
 end
@@ -392,6 +396,8 @@ function Controller:_drawRoutes()
 		for _, objective in Config.OBJECTIVES do
 			local structure = canvas:FindFirstChild(objective.id)
 			if structure and structure:IsA("Frame") then
+				local caption = structure:FindFirstChild("BarricadeState")
+				if caption and caption:IsA("TextLabel") then caption.Text = objective.short end
 				structure.BackgroundColor3 = if objective.id == "keep" then Color3.fromRGB(178, 151, 96)
 					elseif objective.id == "barricade" then Color3.fromRGB(105, 72, 45)
 					else Color3.fromRGB(158, 148, 128)
@@ -436,6 +442,8 @@ function Controller:_drawRoutes()
 				local structure = canvas:FindFirstChild(event.feature)
 				if structure and structure:IsA("Frame") then
 					structure.BackgroundColor3 = Color3.fromRGB(103, 170, 113)
+					local caption = structure:FindFirstChild("BarricadeState")
+					if caption and caption:IsA("TextLabel") then caption.Text = "CLEAR" end
 				end
 				local range = canvas:FindFirstChild(event.feature .. "Range")
 				if range and range:IsA("Frame") then
@@ -784,7 +792,7 @@ function Controller:reset()
 	self.requestToken += 1
 end
 
-function Controller:build(parent: ScrollingFrame, onBack: () -> ())
+function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame?)
 	self:_disconnectDrawing()
 	self.canvas = nil
 	self.routeLayer = nil
@@ -828,12 +836,13 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> ())
 		label(root, "You are Merlin. Practice only. No real troops spent.", 13)
 	else
 		label(root, "PRACTICE SIEGE", 17, true)
-		label(root, "Practice army. Your city troops are safe.", 14, true)
+		label(root, "You attack with practice troops. Your city troops are safe.", 14, true)
 		local force = Config.FORCES
 		label(root, string.format("%d Vanguard   ·   %d Archers   ·   %d Riders", force.vanguard, force.archers, force.riders), 14)
 		label(root, if self.tapMode then "Clear a route to start over. Tap each turn. The last line joins the keep."
-			else "Drag from your flag through its target. Lift to reach the keep. Swipe elsewhere to scroll.", 14)
-		label(root, "Guard the gate. Clearing a tower stops its fire. Only the open gate lets troops in. Follow the wall to GATE, then dodge the brown barricade.", 13)
+			elseif board then "Drag from the lit flag through its marked target. Lift to reach the keep. Scroll here for orders."
+			else "Drag from the lit flag through its marked target. Lift to reach the keep. Swipe elsewhere to scroll.", 14)
+		label(root, "The enemy guards GATE. Clearing a tower stops its fire. Only the open gate lets troops in. Dodge the brown barricade.", 13)
 
 		local squadRow = row(root, 44)
 		for index, squad in Config.SQUADS do
@@ -874,15 +883,15 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> ())
 	-- Frame clipping can let rotated children escape over the scrolling tabs.
 	local canvas = Instance.new("CanvasGroup")
 	canvas.Name = "RouteCanvas"
-	canvas.Size = UDim2.new(1, 0, 0, math.max(1, parent.AbsoluteSize.X - 12))
+	canvas.Size = if board then UDim2.fromScale(1, 1) else UDim2.new(1, 0, 0, math.max(1, parent.AbsoluteSize.X - 12))
 	canvas.BackgroundColor3 = Color3.fromRGB(82, 102, 66)
 	canvas.BorderSizePixel = 0
 	canvas.ClipsDescendants = true
 	canvas.Active = true
-	canvas.Parent = root
+	canvas.Parent = board or root
 	self.canvas = canvas
 	local function resizeCanvas()
-		if canvas.Parent and canvas.AbsoluteSize.X > 0 then
+		if not board and canvas.Parent and canvas.AbsoluteSize.X > 0 then
 			canvas.Size = UDim2.new(1, 0, 0, canvas.AbsoluteSize.X)
 		end
 	end
@@ -909,21 +918,25 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> ())
 		local post = feature(canvas, "GatePost", { x = edge, y = Config.FRONT_WALL_Y }, Color3.fromRGB(250, 222, 149), 4, 36)
 		post.ZIndex = 3
 	end
-	local barricade = Instance.new("Frame")
-	barricade.Name = "Barricade"
-	barricade.Position = UDim2.fromScale(Config.BARRICADE.minimum.x / 100, 1 - Config.BARRICADE.maximum.y / 100)
-	barricade.Size = UDim2.fromScale((Config.BARRICADE.maximum.x - Config.BARRICADE.minimum.x) / 100, (Config.BARRICADE.maximum.y - Config.BARRICADE.minimum.y) / 100)
-	barricade.BackgroundColor3 = Color3.fromRGB(92, 66, 44)
-	barricade.BorderSizePixel = 0
-	barricade.ZIndex = 2
-	barricade.Parent = canvas
-
 	for _, objective in Config.OBJECTIVES do
 		local featureColor = if objective.id == "keep" then Color3.fromRGB(178, 151, 96)
 			elseif objective.id == "barricade" then Color3.fromRGB(105, 72, 45)
 			else Color3.fromRGB(158, 148, 128)
-		local marker = feature(canvas, objective.id, objective.position, featureColor, 42, 26)
+		local marker = feature(canvas, objective.id, objective.position, featureColor, 45, 28)
+		-- The resolver charges only path length inside this rectangle.
+		-- A fixed-size label here used to cover most of the safe margin.
+		if objective.id == "barricade" then
+			local area = Config.BARRICADE
+			marker.Size = UDim2.fromScale((area.maximum.x - area.minimum.x) / Config.GRID_SIZE,
+				(area.maximum.y - area.minimum.y) / Config.GRID_SIZE)
+		end
 		marker.ZIndex = 5
+		if not trial and objective.id == chosen.id then
+			local edge = Instance.new("UIStroke")
+			edge.Name = "AssignedTarget"
+			edge.Thickness, edge.Color = 3, Color3.fromRGB(255, 229, 147)
+			edge.Parent = marker
+		end
 		if objective.id == "westTower" or objective.id == "eastTower" then
 			local corner = Instance.new("UICorner")
 			corner.CornerRadius = UDim.new(1, 0)
@@ -936,15 +949,29 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> ())
 		text.TextColor3 = Color3.fromRGB(25, 24, 23)
 		text.TextSize = 12
 		text.Text = objective.short
+		if objective.id == "barricade" then
+			text.Name = "BarricadeState"
+			text.AnchorPoint, text.Position = Vector2.new(0.5, 1), UDim2.new(0.5, 0, 0, -4)
+			text.Size = UDim2.fromOffset(54, 18)
+			text.BackgroundTransparency, text.BorderSizePixel = 0.1, 0
+			text.BackgroundColor3, text.TextColor3 = Color3.fromRGB(26, 31, 29), Color3.fromRGB(255, 241, 206)
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius, corner.Parent = UDim.new(0, 4), text
+		end
 		text.ZIndex = 3
 		text.Parent = marker
 	end
 	for _, squad in Config.SQUADS do
 		local flag = feature(canvas, squad.id .. "Flag", squad.start, colorFrom(squad.color), 22, 22)
-		if squad.id == selected.id and not trial and not self.tapMode then
+		if squad.id == selected.id and not trial then
+			-- Keep the outline inside the flag at the short landscape edge.
+			local rim = Instance.new("Frame")
+			rim.Name, rim.Size = "SelectedFlag", UDim2.fromOffset(18, 18)
+			rim.Position, rim.BackgroundTransparency = UDim2.fromOffset(2, 2), 1
+			rim.Parent = flag
 			local border = Instance.new("UIStroke")
-			border.Thickness, border.Color = 3, Color3.fromRGB(255, 229, 147)
-			border.Parent = flag
+			border.Thickness, border.Color = 2, Color3.fromRGB(255, 229, 147)
+			border.Parent = rim
 		end
 		flag.ZIndex = 6
 		local letter = Instance.new("TextLabel")

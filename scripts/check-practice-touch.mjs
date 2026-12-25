@@ -8,7 +8,9 @@ import { resolvePracticeSiege } from "../packages/game-core/src/practice-siege.t
 const samples = JSON.parse(execFileSync("lune", ["run", "roblox/scripts/practice-client-check.luau", "--touch"], {
   cwd: fileURLToPath(new URL("../", import.meta.url)), encoding: "utf8", maxBuffer: 4 * 1024 * 1024,
 }));
-assert.equal(samples.length, 240);
+const widths = [224, 256, 268, 292, 296, 328, 432];
+assert.deepEqual([...new Set(samples.map(sample => sample.width))].sort((a, b) => a - b), widths);
+assert.equal(samples.length, 60 * widths.length);
 const groups = new Map();
 for (const sample of samples) {
   const { width, squad, jitter, reference } = sample;
@@ -23,6 +25,6 @@ for (const sample of samples) {
     assert.equal(actual.outcome, expected.outcome, group + " " + input + " changed the outcome");
   }
 }
-assert.equal(groups.size, 40);
+assert.equal(groups.size, 10 * widths.length);
 for (const count of groups.values()) assert.equal(count, 6);
-console.log("PASS  240 matched practice traces across four board widths, two towers and 0–4px vertical drift");
+console.log(`PASS  ${samples.length} matched practice traces across ${widths.length} board widths, two towers and 0–4px vertical drift`);

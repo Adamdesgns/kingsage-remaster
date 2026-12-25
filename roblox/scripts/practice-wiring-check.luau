@@ -25,18 +25,29 @@ local function signal(): any
 	local listeners = {}
 	return {
 		Connect = function(_self, callback)
-			table.insert(listeners, callback)
-			return { Disconnect = function() end }
+			listeners[callback] = true
+			return { Disconnect = function() listeners[callback] = nil end }
 		end,
 		Fire = function(_self, ...)
-			for _, callback in listeners do callback(...) end
+			for callback in table.clone(listeners) do callback(...) end
 		end,
 	}
 end
 
+local function pixels(value: any, parent: any)
+	if not value then return roblox.Vector2.zero end
+	return roblox.Vector2.new(value.X.Scale * parent.X + value.X.Offset, value.Y.Scale * parent.Y + value.Y.Offset)
+end
+
 local function instance(class: string): any
-	local props = { ClassName = class, children = {}, attributes = {}, Activated = signal(), Triggered = signal(), CanvasPosition = { X = 0, Y = 0 } }
+	local props = { ClassName = class, children = {}, attributes = {}, Activated = signal(), Triggered = signal(),
+		CanvasPosition = { X = 0, Y = 0 }, ScrollingEnabled = true, InputBegan = signal() }
 	local object = {}
+	local changed = {}
+	function object:GetPropertyChangedSignal(name)
+		changed[name] = changed[name] or signal()
+		return changed[name]
+	end
 	function object:IsA(name) return name == class or name == "GuiObject" end
 	function object:SetAttribute(key, value) props.attributes[key] = value end
 	function object:GetAttribute(key) return props.attributes[key] end
@@ -59,7 +70,12 @@ local function instance(class: string): any
 		self.Parent = nil
 	end
 	return setmetatable(object, {
-		__index = props,
+		__index = function(_, key)
+			if key == "AbsoluteSize" then
+				return pixels(props.Size, if props.Parent then props.Parent.AbsoluteSize else roblox.Vector2.zero)
+			end
+			return props[key]
+		end,
 		__newindex = function(self, key, value)
 			if key == "Parent" then
 				if props.Parent then
@@ -107,11 +123,13 @@ local executable = between(client, 'local PracticeSiege = require(script:WaitFor
 	.. between(client, "local function scoutPowerText", "function buildTablePanel()")
 	.. between(client, "function buildTablePanel()", "local function openTableView")
 	.. between(client, "local function openTableView", "requestOpenLocalTable = openTableView")
+	.. between(client, 'camera:GetPropertyChangedSignal("ViewportSize"):Connect(', 'banner:GetPropertyChangedSignal("Visible"):Connect(')
 	.. between(client, "local function interruptStory()", 'battleCall:GetPropertyChangedSignal("Visible"):Connect(interruptStory)')
 	.. [[
 buildBattlePanel = guardProduction
 return {
 	interrupt = interruptStory,
+	controller = practiceSiege,
 	configure = function(view, tab)
 		inTableView = view
 		activeTab = tab
@@ -133,9 +151,35 @@ return {
 }
 ]]
 
-local function context(width: number): any
+-- The layout cases use the production planner in the same tree as the
+-- production table. The other scenarios retain the controller spy.
+local function mobilePlanner(input, deferred)
+	local shared = { WaitForChild = function(_, name) return name end }
+	local storage = { WaitForChild = function() return shared end }
+	local modules = {
+		PracticeSiegeConfig = Config, PracticeReview = require("../src/client/PracticeReview"),
+		DefenseDrill = require("../src/client/DefenseDrill"),
+		MerlinTrial = {}, MerlinEffigy = {}, -- not used in free practice
+	}
+	return luau.load(fs.readFile("roblox/src/client/PracticeSiege.luau"), { environment = {
+		game = { GetService = function(_, name)
+			if name == "UserInputService" then return input end
+			assert(name == "ReplicatedStorage")
+			return storage
+		end },
+		script = { Parent = shared }, require = function(name) return assert(modules[name], name) end,
+		Instance = { new = instance }, Enum = enum, UDim = roblox.UDim, UDim2 = roblox.UDim2,
+		Vector2 = roblox.Vector2, Color3 = roblox.Color3,
+		task = { defer = function(callback) table.insert(deferred, callback) end },
+	} })()
+end
+
+local function context(width: number, screen: any?): any
 	local gui = instance("ScreenGui")
-	local camera = { ViewportSize = { X = width, Y = 844 }, CameraType = "Scriptable" }
+	local resized = signal()
+	local camera = { ViewportSize = { X = width, Y = if screen then screen.height else 844 }, CameraType = "Scriptable" }
+	function camera:GetPropertyChangedSignal(name) assert(name == "ViewportSize"); return resized end
+	local input = { InputChanged = signal(), InputEnded = signal(), WindowFocusReleased = signal() }
 	local village = { id = "home", kingdomId = "mine", army = { scout = 5 } }
 	local latest = { status = "online", snapshot = { world = { villages = { village } } } }
 	local detail = instance("Model")
@@ -176,6 +220,7 @@ local function context(width: number): any
 		planner.submit, planner.changed = submit, changed
 		return planner
 	end
+	if screen then plannerModule = mobilePlanner(input, deferred) end
 	local function forbidden() error("practice called a production battle/queue action") end
 	local moduleToken = {}
 	local remote = { InvokeServer = function(_self, request)
@@ -196,7 +241,10 @@ local function context(width: number): any
 		UDim2 = { new = dim2, fromOffset = function(x, y) return dim2(0, x, 0, y) end },
 		Color3 = { new = function(...) return { ... } end, fromRGB = function(...) return { ... } end },
 		CFrame = roblox.CFrame, Vector3 = roblox.Vector3,
-		GuiService = { GetGuiInset = function() return {X=0,Y=0}, {X=0,Y=0} end },
+		GuiService = { GetGuiInset = function()
+			if screen then return { X = screen.left, Y = screen.top }, { X = screen.right, Y = screen.bottom } end
+			return {X=0,Y=0}, {X=0,Y=0}
+		end },
 		resourceBar = { Visible = false }, HUD_GOLD = {}, panelRows = {},
 		refreshHudModeVisibility = function() end,
 		myVillage = function(id) assert(id == "home"); return if ownsVillage then village else nil end,
@@ -218,7 +266,12 @@ local function context(width: number): any
 		while #queue > 0 do table.remove(queue, 1)() end
 	end
 	return {
-		api = api, planner = planner, sent = sent, camera = camera, snapshot = latest.snapshot,
+		api = api, planner = planner, sent = sent, camera = camera, snapshot = latest.snapshot, input = input,
+		resize = function(nextScreen)
+			screen = nextScreen
+			camera.ViewportSize = { X = screen.width, Y = screen.height }
+			resized:Fire()
+		end,
 		flush = function() drain(spawned); drain(deferred) end,
 		respond = function(response, fails) nextResponse = response; networkFailure = fails == true end,
 		loseVillage = function() ownsVillage = false end,
@@ -370,6 +423,122 @@ for field, warning in {
 	ctx.snapshot[field] = { warning }
 	ctx.api.interrupt()
 	check(field .. " interrupts practice before the banner repaints", not ctx.api.state().inTable and not ctx.planner.trial and #ctx.sent == 0)
+end
+
+-- Project the actual table and board sizes, including the non-scrolling
+-- tabs and exit button. For inline practice, scroll the board into view.
+-- We don't simulate automatic text layout or the device's gesture recognizer.
+local portrait = { width = 320, height = 568, top = 36, bottom = 12, left = 0, right = 0 }
+local landscape = { width = 568, height = 320, top = 36, bottom = 12, left = 0, right = 0 }
+local notch = { width = 640, height = 360, top = 36, bottom = 12, left = 24, right = 16 }
+local phone = context(portrait.width, portrait)
+local controller = phone.api.controller
+local function project(screen, edge, controls, split)
+	phone.flush()
+	local panel = phone.api.state().panel
+	local body = panel:FindFirstChild("Body")
+	local canvas = controller.canvas
+	local host = panel:FindFirstChild("PracticeBoard")
+	local origin = pixels(panel.Position, roblox.Vector2.new(screen.width, screen.height))
+	local lower = origin + panel.AbsoluteSize
+	local tag = string.format("%dx%d", screen.width, screen.height)
+	assert(lower.X <= screen.width - screen.right - 8 and lower.Y <= screen.height - screen.bottom - 8)
+	assert(origin.X >= screen.left + 8 and origin.Y >= screen.top + 8)
+	assert(canvas and canvas.Active and canvas.ClipsDescendants)
+	if split then
+		assert(host and canvas.Parent == host and not panel.ClipsDescendants,
+			string.format("%s board height %d cannot fit the %dpx scroll window", tag, canvas.AbsoluteSize.Y, body.AbsoluteSize.Y))
+		canvas.AbsolutePosition = origin + pixels(host.Position, panel.AbsoluteSize) + pixels(canvas.Position, host.AbsoluteSize)
+		assert(host.AbsoluteSize == canvas.AbsoluteSize)
+		assert(canvas.AbsolutePosition.X + edge + 8 == origin.X)
+	else
+		assert(not host and canvas.Parent.Parent == body and body.AbsoluteSize.Y >= edge)
+		canvas.AbsolutePosition = origin + pixels(body.Position, panel.AbsoluteSize) + roblox.Vector2.new(0, body.AbsoluteSize.Y - edge)
+	end
+	assert(canvas.AbsolutePosition.X >= screen.left + 8 and canvas.AbsolutePosition.Y >= screen.top + 8)
+	assert(canvas.AbsolutePosition.Y + edge <= lower.Y)
+	check(tag .. " square fits safe bounds and leaves room for the controls", canvas.AbsoluteSize == roblox.Vector2.new(edge, edge)
+		and body.AbsoluteSize.X == controls and body.AbsoluteSize.Y >= 44)
+	local boards = 0
+	for _, node in panel:GetDescendants() do
+		if node.Name == "RouteCanvas" then boards += 1 end
+		if node:IsA("TextButton") then
+			assert(node.AbsoluteSize.X >= 44 and node.AbsoluteSize.Y >= 44 and node.AbsoluteSize.X <= controls,
+				"Small or overflowing control: " .. tostring(node.Text))
+		end
+	end
+	assert(boards == 1)
+	local right = 0
+	for _, name in { "westTower", "gate", "eastTower" } do
+		local marker = canvas:FindFirstChild(name)
+		local center = pixels(marker.Position, canvas.AbsoluteSize)
+		assert(center.X - marker.AbsoluteSize.X / 2 > right, "wall labels overlap")
+		right = center.X + marker.AbsoluteSize.X / 2
+	end
+	return canvas
+end
+
+local function touch(canvas, name)
+	local marker = assert(canvas:FindFirstChild(name))
+	local point = pixels(marker.Position, canvas.AbsoluteSize)
+	local half = marker.AbsoluteSize / 2
+	assert(point.X >= half.X and point.X + half.X <= canvas.AbsoluteSize.X)
+	assert(point.Y >= half.Y and point.Y + half.Y <= canvas.AbsoluteSize.Y)
+	return canvas.AbsolutePosition + point
+end
+
+local function begin(canvas)
+	local finger = { UserInputType = enum.UserInputType.Touch, Position = touch(canvas, "vanguardFlag") }
+	canvas.InputBegan:Fire(finger)
+	assert(controller:isDrawing())
+	finger.Position = touch(canvas, "gate")
+	phone.input.InputChanged:Fire(finger)
+	return finger
+end
+
+phone.api.configure(true, "war")
+phone.api.build()
+assert(findText(phone.api.state().panel, "Practice siege")).Activated:Fire()
+local inline = project(portrait, 292, 304, false)
+phone.resize(landscape)
+local board = project(landscape, 256, 288, true)
+assert(inline.Destroyed)
+assert(board:FindFirstChild("gate"):FindFirstChild("AssignedTarget"))
+assert(board:FindFirstChild("vanguardFlag"):FindFirstChild("SelectedFlag"))
+local swipe = begin(board)
+swipe.Position = board.AbsolutePosition + board.AbsoluteSize * roblox.Vector2.new(0.30, 0.36)
+phone.input.InputChanged:Fire(swipe)
+swipe.Position = touch(board, "keep")
+phone.input.InputEnded:Fire(swipe)
+local complete = controller.routes.vanguard
+check("one landscape stroke reaches the gate, bends round the barricade and ends at the keep",
+	#complete == 4 and complete[2].y == Config.GATE.y and complete[3].x == 30 and complete[4].y == Config.KEEP.y)
+
+local previous = project(landscape, 256, 288, true)
+local interrupted = begin(previous)
+phone.resize(notch)
+local remounted = project(notch, 296, 280, true)
+phone.input.InputEnded:Fire(interrupted)
+previous.InputBegan:Fire(interrupted)
+check("rotation cancels the partial stroke and ignores the detached board", previous.Destroyed and not controller:isDrawing()
+	and controller.routes.vanguard == complete and controller.scroll.ScrollingEnabled and controller.canvas == remounted)
+assert(findText(phone.api.state().panel, "Archers")).Activated:Fire()
+phone.resize(portrait)
+local restored = project(portrait, 292, 304, false)
+check("return to portrait retains the selected squad, objective and completed draft without a remote",
+	restored:FindFirstChild("archersFlag"):FindFirstChild("SelectedFlag") ~= nil
+	and restored:FindFirstChild("westTower"):FindFirstChild("AssignedTarget") ~= nil
+	and controller.routes.vanguard == complete and #phone.sent == 0)
+
+-- At this width keep a usable flag, distinct towers and 44-pixel buttons.
+-- The notched phone has the same safe width as the small landscape phone.
+for _, small in {
+	{ width = 480, height = 320, top = 36, bottom = 12, left = 0, right = 0 },
+	{ width = 568, height = 320, top = 36, bottom = 12, left = 44, right = 44 },
+} do
+	phone.resize(small)
+	local compactBoard = project(small, 224, 232, true)
+	assert(compactBoard:FindFirstChild("archersFlag"):FindFirstChild("SelectedFlag"))
 end
 
 local transport = context(390)

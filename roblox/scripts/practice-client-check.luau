@@ -136,11 +136,11 @@ local function newController()
 	end, function() table.insert(refreshes, true) end)
 	return controller, sent, callbacks, refreshes
 end
-local function build(controller, width)
+local function build(controller, width, board)
 	local root = instance("ScrollingFrame")
 	root.Parent = instance("Frame")
 	root.AbsoluteSize = roblox.Vector2.new(width, 700)
-	controller:build(root, function() controller:hide() end)
+	controller:build(root, function() controller:hide() end, board)
 	return root
 end
 -- Slow regression sweep, run once per full offline verification. For each
@@ -152,7 +152,7 @@ if require("@lune/process").args[1] == "--touch" then
 		return seed % n
 	end
 	local samples = {}
-	for _, width in { 268, 292, 328, 432 } do
+	for _, width in { 268, 292, 328, 432, 224, 256, 296 } do
 		local controller = newController()
 		for case = 1, 60 do
 			local id = if case % 2 == 0 then "riders" else "archers"
@@ -184,8 +184,10 @@ if require("@lune/process").args[1] == "--touch" then
 				controller:reset()
 				local root = build(controller, width + 12)
 				find(root, squad.label).Activated:Fire()
-				root = build(controller, width + 12)
-				local canvas = find(root, "RouteCanvas")
+				local split = width == 224 or width == 256 or width == 296
+				local board = if split then instance("Frame") else nil
+				root = build(controller, width + 12, board)
+				local canvas = find(board or root, "RouteCanvas")
 				canvas.AbsoluteSize = roblox.Vector2.new(width, width)
 				canvas.AbsolutePosition = roblox.Vector2.new(x, y)
 				drainTasks()
@@ -263,6 +265,75 @@ for _, width in { 320, 390 } do
 end
 drainTasks()
 pass("320/390 planner callbacks build with all action targets at least 44px")
+
+do
+	local c, sent = newController()
+	local root = build(c, 320)
+	assert(text(root, "You attack") and text(root, "Only the open gate") and not text(root, "Guard the gate."))
+	assert(find(root, "AssignedTarget").Parent.Name == "gate")
+	for _, child in root:GetDescendants() do
+		if child.ClassName == "TextButton" and child.Text == "Archers" then child.Activated:Fire() end
+	end
+	root = build(c, 320)
+	assert(find(root, "AssignedTarget").Parent.Name == "westTower")
+	find(root, "ObjectiveButton").Activated:Fire()
+	root = build(c, 320)
+	assert(find(root, "AssignedTarget").Parent.Name == "eastTower")
+	local backup = fingerprint(c:_request())
+	local canvas = find(root, "RouteCanvas")
+	local touch = { UserInputType = enum.UserInputType.Touch, Position = roblox.Vector2.new(40, 273) }
+	canvas.InputBegan:Fire(touch)
+	assert(c:isDrawing())
+	touch.Position = roblox.Vector2.new(205, 183)
+	inputService.InputChanged:Fire(touch)
+	c:cancelDrawing()
+	assert(not c:isDrawing() and root.ScrollingEnabled and fingerprint(c:_request()) == backup)
+	local board = instance("Frame")
+	board.AbsoluteSize = roblox.Vector2.new(256, 256)
+	c:build(root, function() c:hide() end, board)
+	assert(find(board, "RouteCanvas").Parent == board and find(board, "AssignedTarget").Parent.Name == "eastTower")
+	inputService.InputEnded:Fire(touch)
+	assert(not c:isDrawing() and fingerprint(c:_request()) == backup and #sent == 0)
+	c:hide()
+	drainTasks()
+end
+pass("assigned target follows squad and objective, rotation cancels an unfinished drag without changing the plan")
+
+do
+	local c, sent = newController()
+	local root = build(c, 320)
+	local block = find(root, "barricade")
+	local caption = find(root, "BarricadeState")
+	assert(caption.Parent == block and caption.Text == "BLOCK" and caption.Size.X.Offset >= 52)
+	assert(caption.TextColor3.R > 0.9 and caption.BackgroundColor3.R < 0.25)
+	local bounds = Config.BARRICADE
+	for _, width in { 224, 256, 292, 328 } do
+		for _, axis in { "X", "Y" } do
+			local key = string.lower(axis)
+			local edge = if axis == "X" then bounds.minimum.x else 100 - bounds.maximum.y
+			local span = bounds.maximum[key] - bounds.minimum[key]
+			local pixels = block.Size[axis].Scale * width + block.Size[axis].Offset
+			local first = block.Position[axis].Scale * width + block.Position[axis].Offset - pixels * block.AnchorPoint[axis]
+			assert(math.abs(first - edge * width / 100) < 0.01, "wrong barricade edge")
+			assert(math.abs(pixels - span * width / 100) < 0.01, "incorrect obstacle size")
+		end
+	end
+	local initial = block.BackgroundColor3
+	c.result = { phaseEvents = {
+		{ feature = "barricade", code = "objectiveHeld" },
+		{ feature = "barricade", code = "objectiveWon" },
+	} }
+	for _, step in { 1, 2, 1, 0 } do
+		c.revealedEvents = step
+		c:_drawRoutes()
+		assert(caption.Text == (if step == 2 then "CLEAR" else "BLOCK"))
+		assert((block.BackgroundColor3 == initial) == (step ~= 2))
+	end
+	assert(#sent == 0)
+	c:hide()
+	drainTasks()
+end
+pass("the barricade uses the exact resolver bounds and clears and returns on replay")
 
 do
 	local controller = newController()
@@ -353,7 +424,7 @@ pass("touch events draw three legal integer routes through assigned objectives")
 
 -- At y=5 a flag's lower half extends past the clipped board on phones.
 -- Probe both inside edges of the usable touch rectangle with a panel inset.
-for _, width in { 268, 292, 328 } do
+for _, width in { 224, 256, 268, 292, 296, 328, 432 } do
 	for _, squad in Config.SQUADS do
 		local c, sent = newController()
 		c.selectedSquad = squad.id
