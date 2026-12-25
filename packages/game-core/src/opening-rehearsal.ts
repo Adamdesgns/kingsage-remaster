@@ -30,6 +30,7 @@ type Opening = {
   atMs: number;
   city: ReturnType<typeof proposedOpeningStarter>;
   receipts: Receipt[];
+  survey?: { version: number; startedAtMs: number; dueAtMs: number; readAtMs: number | null };
 };
 
 function checkClock(atMs: number) {
@@ -81,6 +82,8 @@ function quote(state: Opening, item: Action): Outcome {
 /** A read advances only previously accepted jobs. A retry returns the original
  * receipt, even if a job has since completed or storage now has more room. */
 export function rehearseOpening(previous: Opening, atMs: number, intent?: Intent) {
+  // A non-finite time serializes to null. Treating it as zero replays settled jobs.
+  checkClock(previous.atMs);
   checkClock(atMs);
   if (atMs < previous.atMs) throw new RangeError("Opening clock cannot go backwards");
   const state = structuredClone(previous);
@@ -130,4 +133,42 @@ export function openingBudgetBoard(state: Opening) {
       iron: productionPerHour(buildings.iron),
     },
   };
+}
+
+// OPEN-15, private offline exercise. The harness selects one founder's state
+// and supplies the clock. The only destination in v1 is a fixed teaching
+// landmark at home. No world lookup, scout, troop, reward or target ID.
+const SURVEY_MS = 90_000;
+export function rehearseSurvey(previous: Opening, atMs: number, action: "start" | "read" | "check" = "check") {
+  if (action !== "start" && action !== "read" && action !== "check") throw new RangeError("Unknown survey action");
+  if (previous.survey !== undefined) {
+    const mission = previous.survey;
+    if (!mission || mission.version !== 1) throw new RangeError("Unsupported survey receipt");
+    const { startedAtMs, dueAtMs, readAtMs } = mission;
+    checkClock(startedAtMs);
+    checkClock(dueAtMs);
+    if (readAtMs !== null) checkClock(readAtMs);
+    if (startedAtMs > previous.atMs || dueAtMs !== startedAtMs + SURVEY_MS ||
+        (readAtMs !== null && (readAtMs < dueAtMs || readAtMs > previous.atMs))) {
+      throw new RangeError("Inconsistent survey receipt");
+    }
+  }
+  // Advance both ordinary queues before moving the shared opening clock.
+  const { state } = rehearseOpening(previous, atMs);
+  if (action === "start" && !state.survey) {
+    const dueAtMs = atMs + SURVEY_MS;
+    checkClock(dueAtMs);
+    state.survey = { version: 1, startedAtMs: atMs, dueAtMs, readAtMs: null };
+  }
+  const mission = state.survey;
+  const remainingMs = mission ? Math.max(0, mission.dueAtMs - atMs) : 0;
+  if (mission && action === "read" && remainingMs === 0) mission.readAtMs ??= atMs;
+  const status = !mission ? "idle" : remainingMs > 0 ? "travelling" : mission.readAtMs === null ? "ready" : "read";
+  const view = {
+    title: "NPC survey · No combat", landmark: "Old Road milepost", status, remainingMs,
+    report: status === "read"
+      ? `The carved arrow points home. Toma’s party took ${SURVEY_MS / 1000} seconds. Check your orders in the Great Hall.`
+      : null,
+  };
+  return { state, view };
 }

@@ -1,10 +1,14 @@
-# Kingsmarch | The Empty Saddle
+# Kingsmarch | The Empty Saddle and the Old Road
 
-**December 25, 2026** · `feat/merlin-siege-codex` · Built on `cd1f7f3`
+**December 25, 2026** · `feat/merlin-siege-codex` · Built on `067d575`
 
 Walk to Merlin and open **The Empty Saddle**. Try **Keep pair → Rewind → Send pair → Far Sight → Compare**. The horses leave Rowan’s mill after 10 seconds and reach Elin’s fort at 50 seconds. The bell rings at 60. [Compare the two stables](docs/verification/empty-saddle.svg). The drawing stays at the bell while Merlin asks when Rowan can send two more messengers. From the first request, his level-one stable needs 2h 30m for one horse and 5h for a pair, even from empty.
 
 Only the offline rehearsal handles a sale. One writer reserves two fictional horses and six test tokens, settles on arrival and releases both reservations if the buyer’s stable is full or the delivery misses the bell. That refund is immediate. No return trip is modeled. The private story sends no order, grants no reward and changes no city. Prices, timing and the reserve policy are examples for discussion.
+
+**Old Road, offline only.** Run `node --experimental-strip-types --test packages/game-core/test/old-road-rehearsal.test.ts`. Toma’s party visits the milepost on the safe approach, even for a seventh newcomer after every Freehold is claimed. The proposed 90-second survey runs alongside training and construction. A lost reply, a read one millisecond early or a return tomorrow leaves the original deadline intact. The report stays ready until read and can be read again. The exercise uses separate in-memory founder states and JSON snapshots. There is no Roblox survey button, persistent mission, authenticated service, new settlement, reward or scout intel.
+
+A damaged opening clock serialized as null replayed the first militia order. The rehearsal now rejects the invalid clock before any training or building can complete. A second regression check lands the survey and Timber 2 together and compares both the prompt and next-day returns with a building-only control.
 
 Choose **War → Practice siege**. The attacker’s flag and assigned target share a gold rim. The old 328-pixel square was clipped by a 148-pixel scroll window on a simulated 568×320 screen. At that size the whole 256-pixel board now stays on the left with 288 pixels of controls on the right. Rotation cancels an incomplete gesture and keeps the earlier plan. The brown obstacle uses the resolver’s actual bounds. BLOCK becomes CLEAR on a confirmed success and changes back on rewind.
 
@@ -24,13 +28,13 @@ The nine-region atlas supplies the routes. The memory carries fixed, tested trav
 
 Also available in the same book are **Ring Fort** and **The Last Light**. Choosing a road in Saltmarsh still starts **The Thirteenth Chair**. Find Captain Elin at the gate for defense practice. Use **War → Practice siege** to draw freely. On foot, tap **Orders** or **Reports** for the Herald.
 
-Run `npm run verify:kingsmarch` with Node, Lune and Rojo. The last complete pass covered 183 core tests, 178 server tests including 78 Roblox checks, 83 Luau files, 35 connection checks and all three place builds. Both map and story callbacks ran at simulated sizes with no real players. Finish the [field test](docs/verification/2026-12-25-ring-fort.md) in Studio and on a phone before accepting the planner. G-01 still needs a captioned recording and five unfamiliar players. Main and published worlds remain untouched.
+Run `npm run verify:kingsmarch` with Node, Lune and Rojo. The last complete pass covered 189 core tests, 178 server tests including 78 Roblox checks, 83 Luau files, 35 connection checks and all three place builds. Both map and story callbacks ran at simulated sizes with no real players. Finish the [field test](docs/verification/2026-12-25-ring-fort.md) in Studio and on a phone before accepting the planner. G-01 still needs a captioned recording and five unfamiliar players. Main and published worlds remain untouched.
 
 At the bottom of the practice board the full 44-pixel flag target now stays on the canvas. A stationary press preserves the route. An explicit gate touch after a one-step wobble along the tower run used to leave the gate behind the wall in 33 of 240 simulated traces. The expanded sweep now matches gate entry and victor in all 420 cases at seven widths. Larger detours still count. See the [map study](docs/verification/winter-road.svg) for four projected Winter Road layouts.
 
 Offline only, two distinct fictional contributors can rebuild the crossing. In rain, the next trip takes 131 seconds instead of 311. A trip already accepted keeps its time. The plaque shows the year and only the names still opted in. Stock and receipts stay private. This single-writer simulation has no account or economy connection.
 
-Walking away from an open book or lesson now closes it even when the player was already moving. The existing quarter-second check uses the prompt’s own radius and current ownership. The War Table has no dependency on Merlin’s distance. Next, check the toughest small-screen layouts in Studio and run the no-coaching field test. For offline work, check the Old Road survey when every Freehold is occupied and the player disconnects before the report. Keep live transfer, rewards, ownership decisions, mobile sign-off and starter settings separate. Dated entries below are earlier checkpoints.
+Walking away from an open book or lesson now closes it even when the player was already moving. The existing quarter-second check uses the prompt’s own radius and current ownership. The War Table has no dependency on Merlin’s distance. Next, check the toughest small-screen layouts in Studio and run the no-coaching field test. For offline work, test a private Great Hall board that selects the correct founder on return and shows a useful next action alongside the report. Keep live transfer, rewards, ownership decisions, mobile sign-off and starter settings separate. Dated entries below are earlier checkpoints.
 
 ---
 
