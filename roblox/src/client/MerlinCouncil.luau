@@ -145,6 +145,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 	addChapter("LakeDebt", "The Lake’s Debt", "THE LAKE", "LakeMemory", "LakeScene")
 	addChapter("ColdSupper", "The King Who Waited", "THE HALL", "SupperMemory", "SupperScene")
 	addChapter("EmptySaddle", "The Empty Saddle", "STABLES", "SaddleMemory", "StableScene")
+	addChapter("BridgeGuest", "The Guest at the Bridge", "THE BRIDGE", "GuestMemory", "SupperScene")
 	local frame = box(gui, "MerlinCouncil", ink, 5)
 	frame.Active = true
 	frame.AnchorPoint = Vector2.new(0, 0)
@@ -187,6 +188,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		local lake = volume and volume.id == "LakeDebt"
 		local supper = volume and volume.id == "ColdSupper"
 		local saddle = volume and volume.id == "EmptySaddle"
+		local guest = volume and volume.id == "BridgeGuest"
 		local page: any = if tale then tale.page() elseif reading and chapter then chapter.page() else story.page()
 		local old = frame:FindFirstChild("Leaf")
 		if old then old:Destroy() end
@@ -264,6 +266,11 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			yard.LayoutOrder, yard.Size = 0, UDim2.new(1, -8, 0, 142)
 			local ok = pcall(volume.mount, yard, page.home, page.ally, page.travelling)
 			if not ok then yard:Destroy() end
+		elseif guest then
+			local hall = box(body, "GuestHall", ink, 6)
+			hall.LayoutOrder, hall.Size = 0, UDim2.new(1, -8, 0, 142)
+			local ok = pcall(volume.mount, hall, "guest", page.stage, nil)
+			if not ok then hall:Destroy() end
 		elseif supper then
 			local hall = box(body, "KingHall", ink, 6)
 			hall.LayoutOrder, hall.Size = 0, UDim2.new(1, -8, 0, 142)
@@ -376,6 +383,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			end
 		end
 		local hint = if carving then "A carving on the old road"
+			elseif guest then "A memory of the Round Table."
 			elseif saddle then "Practice only. No real trade."
 			elseif supper then "Practice only. No city orders saved."
 			elseif lake then "Practice only. No stone spent."

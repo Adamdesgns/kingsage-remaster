@@ -95,7 +95,7 @@ local function lookout(scene: Frame, dawn: boolean, night: boolean, held: boolea
 	shape(arch, "Sill", 0.5, 0, 72, 88, 8, if dawn then rgb(148, 141, 141) else rgb(116, 86, 80))
 end
 
-local function chair(scene: Frame)
+local function chair(scene: Frame, guest: boolean)
 	local back = shape(scene, "KingsChair", 0.5, 0, 49, 70, 73, oak, 12)
 	shape(back, "CarvedRail", 0.5, 0, 32, 62, 59, brass, 10)
 	local cushion = shape(back, "Velvet", 0.5, 0, 33, 54, 53, wine, 8)
@@ -110,6 +110,14 @@ local function chair(scene: Frame)
 		end
 	end
 	shape(back, "Seat", 0.5, 0, 60, 50, 8, rgb(176, 54, 54), 4)
+	if guest then
+		-- A pair of crossed oars identifies the ferryman's place.
+		for _, angle in { -35, 35 } do
+			shape(back, "Oar", 0.5, 0, 28, 4, 40, ivory, 2).Rotation = angle
+			shape(back, "Blade", 0.5, if angle < 0 then -10 else 10, 42, 9, 14, gold, 3).Rotation = angle
+		end
+		return
+	end
 	shape(back, "Crown", 0.5, 0, 13, 26, 7, gold, 2)
 	for i = -1, 1 do
 		shape(back, "Prong", 0.5, i * 10, 8, 5, if i == 0 then 17 else 11, gold).Rotation = i * 18
@@ -199,6 +207,65 @@ local function orders(scene: Frame, post: string?)
 	end
 end
 
+local function bridge(scene: Frame, traced: boolean)
+	wash(scene, rgb(51, 78, 95), rgb(246, 185, 108))
+	shape(scene, "Sun", 0.18, 0, 28, 28, 28, ivory, 14)
+	for i = 0, 7 do
+		local ridge = shape(scene, "Ridge", (i + 0.5) / 8, 0, 50 + i % 3 * 6, 0, 48, rgb(48, 76, 79), 18)
+		ridge.Size = UDim2.new(0.125, 0, 0, 48)
+	end
+	local water = shape(scene, "River", 0.5, 0, 110, 0, 64, blue)
+	water.Size = UDim2.new(1, 0, 0, 64)
+	wash(water, rgb(70, 140, 150), rgb(34, 74, 108))
+	for i = 1, 8 do
+		shape(scene, "Ripples", i / 9, 0, 122 + i % 3 * 6, 18, 2, rgb(146, 197, 184))
+	end
+	for _, side in { -1, 1 } do
+		local pier = shape(scene, "Pier", 0.5 + side * 0.31, 0, 96, 25, 41, shadow)
+		shape(pier, "Cap", 0.5, 0, 3, 31, 7, brass)
+		for i = 1, 3 do shape(pier, "Block", 0.5, 0, 6 + i * 9, 23, 8, rgb(112, 113, 109)) end
+	end
+	for i = 1, 8 do
+		local stone = shape(scene, "Stone", (i - 0.5) / 8, 0, 75, 0, 18, rgb(123, 118, 109))
+		stone.Size = UDim2.new(0.125, -1, 0, 18)
+		shape(stone, "Edge", 0.5, 0, 2, 0, 4, ivory).Size = UDim2.new(1, 0, 0, 4)
+	end
+	if not traced then return end
+	for index, name in { "Rhys", "Elin" } do
+		local x = if index == 1 then 0.375 else 0.625
+		local mark = shape(scene, "Mark", x, 0, 75, 24, 20, gold, 3)
+		if index == 1 then
+			shape(mark, "Oar", 0.5, 0, 10, 3, 17, oak).Rotation = 40
+			shape(mark, "Blade", 0.5, -4, 14, 6, 7, oak, 2).Rotation = 40
+		else
+			shape(mark, "Gate", 0.5, 0, 6, 14, 3, oak)
+			for _, dx in { -5, 5 } do shape(mark, "Post", 0.5, dx, 11, 3, 11, oak) end
+		end
+		local inscription = Instance.new("TextLabel")
+		inscription.Name, inscription.Text, inscription.TextSize = "Maker", name, 16
+		inscription.Font, inscription.TextColor3 = Enum.Font.GothamBold, ivory
+		inscription.BackgroundColor3, inscription.BorderSizePixel, inscription.ZIndex = shadow, 0, 7
+		inscription.AnchorPoint, inscription.Position = center, UDim2.new(x, 0, 0, 100)
+		inscription.Size, inscription.Parent = UDim2.fromOffset(55, 22), scene
+	end
+end
+
+local function guestCard(scene: Frame, stage: string?)
+	if stage ~= "private" and stage ~= "named" and stage ~= "hidden" then return end
+	local card = shape(scene, "GuestCard", 0.77, 0, 119, 54, 24, ivory, 3)
+	shape(card, "Fold", 0.5, 0, 21, 52, 3, brass)
+	if stage == "named" then
+		local name = Instance.new("TextLabel")
+		name.Name, name.Text, name.TextSize = "GuestName", "Rhys", 17
+		name.Font, name.TextColor3 = Enum.Font.Garamond, shadow
+		name.BackgroundTransparency, name.ZIndex = 1, 7
+		name.Size, name.Parent = UDim2.new(1, 0, 1, -4), card
+	elseif stage == "hidden" then
+		shape(card, "Closed", 0.5, 0, 10, 50, 18, rgb(214, 171, 117), 2)
+		shape(card, "WaxSeal", 0.5, 0, 10, 13, 13, wine, 7)
+	end
+end
+
 function SupperScene.mount(parent: Frame, stage: string, post: string?, held: boolean?)
 	local old = parent:FindFirstChild("SupperScene")
 	if old then old:Destroy() end
@@ -207,12 +274,18 @@ function SupperScene.mount(parent: Frame, stage: string, post: string?, held: bo
 	scene.Size, scene.ClipsDescendants = UDim2.fromScale(1, 1), true
 	scene.Parent = parent
 	local dawn, night = stage == "dawn", stage == "sealed"
+	local guest = stage == "guest"
+	if guest and (post == "bridge" or post == "choose" or post == "elin" or post == "merlin") then
+		bridge(scene, post ~= "bridge")
+		return
+	end
 	hall(scene, dawn, night)
 	lookout(scene, dawn, night, held)
-	chair(scene)
+	chair(scene, guest)
 	board(scene, dawn)
 	candle(scene, dawn, night)
-	supper(scene, stage == "supper")
+	supper(scene, stage == "supper" or (guest and post ~= "done"))
+	if guest then guestCard(scene, post) end
 	if dawn or night then orders(scene, post) end
 end
 

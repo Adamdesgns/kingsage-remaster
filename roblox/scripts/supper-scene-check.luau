@@ -14,7 +14,8 @@ end
 local function project(root, width)
 	local groups, count = {}, 0
 	local function visit(node, x, y, w, h)
-		assert(node:IsA("Frame") and node.ZIndex == 6, "the picture must not intercept a choice")
+		assert((node:IsA("Frame") and node.ZIndex == 6) or (node:IsA("TextLabel") and (node.Name == "GuestName" or node.Name == "Maker") and node.ZIndex == 7),
+			"the picture must not intercept a choice")
 		local p, s, a = node.Position, node.Size, node.AnchorPoint
 		local nw, nh = s.X.Scale * w + s.X.Offset, s.Y.Scale * h + s.Y.Offset
 		local left = x + p.X.Scale * w + p.X.Offset - a.X * nw
@@ -78,6 +79,31 @@ local function test(width: number)
 			assert(flag[1].l > arch.l and flag[1].r < arch.r and flag[1].t > arch.t and flag[1].b < g.Sill[1].t)
 		end
 		return g.Wax[1].t
+	end
+	for _, stage in { "bridge", "choose", "elin", "merlin" } do
+		scene.mount(frame, "guest", stage, nil)
+		local g = project(frame.SupperScene, width)
+		assert(#g.Stone == 8 and #g.Pier == 2 and g.River)
+		if stage == "bridge" then
+			assert(not g.Mark and not g.Maker)
+		else
+			assert(#g.Mark == 2 and #g.Maker == 2 and g.Oar and g.Gate)
+			for i = 1, 2 do
+				assert(g.Maker[i].t > g.Mark[i].b and g.Maker[i].x == g.Mark[i].x)
+			end
+			assert(math.abs(g.Maker[1].x - g.Maker[2].x) >= 55)
+		end
+	end
+	for _, stage in { "rhys", "private", "named", "hidden", "done" } do
+		scene.mount(frame, "guest", stage, nil)
+		local g = project(frame.SupperScene, width)
+		assert(not g.Crown and #g.Oar == 2 and #g.Blade == 2 and not g.Orders)
+		assert((g.GuestName ~= nil) == (stage == "named"))
+		assert((g.Closed ~= nil) == (stage == "hidden"))
+		assert((g.GuestCard ~= nil) == (stage == "private" or stage == "named" or stage == "hidden"))
+		if g.GuestCard then
+			assert(g.GuestCard[1].l > g.Plate[1].r and g.GuestCard[1].t > g.GobletFoot[1].b)
+		end
 	end
 	local first = draw("supper", nil, nil)
 	for _, post in { "guardGate", "holdKeep" } do

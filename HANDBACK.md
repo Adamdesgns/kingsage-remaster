@@ -1,6 +1,10 @@
-# Kingsmarch | Merlin’s Echo at Ring Fort
+# Kingsmarch | The Guest at the Bridge
 
-**December 25, 2026** · `feat/merlin-siege-codex` · Built on `0e986d8`
+**December 25, 2026** · `feat/merlin-siege-codex` · Built on `7b2d435`
+
+Walk to Merlin and choose **The Guest at the Bridge**. Cast **Trace**. The two stones show an oar and a gate. Try Elin and Merlin before inviting Rhys. Take the seat, sign the card and fold it again. End supper or leave the card blank from the start. The chair empties and the bridge stays. The story uses an illustrated hall and a fixed, private exercise. The actual book callbacks and projected art ran at simulated sizes.
+
+The offline council checks the completed repair by replaying both contributions. The invitation requires a contributor outside the fighting roster. Revocation cancels an outstanding invitation. A block prevents an invitation or clears the seat. Permission to list a name on the bridge does not authorize a place card. Run `node --experimental-strip-types --test packages/game-core/test/round-table-rehearsal.test.ts`. The session uses fictional roles and a trusted writer. No shared chat, permissions service, clan roster or live rewards.
 
 Choose **Play as Merlin → Ring Fort** and cast **Second Sight**. Cast **Echo** on **Gate**, **East**, then **Riders**. The gate opens on step 4. The east tower falls on step 6. The Riders still hit the stone on step 9. Choose **End**, then select GATE as the landing and cast **Waylight**. Echo now shows the same gate and tower events, but this time the Riders enter on step 9. **Turn back time** restores the first vision. Echo reads the accepted report without sending a second order. The button tests use the actual resolver at 320 and 390 pixels.
 
@@ -42,13 +46,13 @@ The nine-region atlas supplies the routes. The memory carries fixed, tested trav
 
 Also available in the same book are **Ring Fort** and **The Last Light**. Choosing a road in Saltmarsh still starts **The Thirteenth Chair**. Find Captain Elin at the gate for defense practice. Use **War → Practice siege** to draw freely. On foot, tap **Orders** or **Reports** for the Herald.
 
-Run `npm run verify:kingsmarch` with Node, Lune and Rojo. The last complete pass covered 200 core tests, 178 server tests including 78 Roblox checks, 83 Luau files, 35 connection checks and all three place builds. Both map and story callbacks ran at simulated sizes with no real players. Finish the [field test](docs/verification/2026-12-25-ring-fort.md) in Studio and on a phone before accepting the planner. G-01 still needs a captioned recording and five unfamiliar players. Main and published worlds remain untouched.
+Run `npm run verify:kingsmarch` with Node, Lune and Rojo. The last complete pass covered 205 core tests, 178 server tests including 78 Roblox checks, 84 Luau files, 35 connection checks and all three place builds. Both map and story callbacks ran at simulated sizes with no real players. Finish the [field test](docs/verification/2026-12-25-ring-fort.md) in Studio and on a phone before accepting the planner. G-01 still needs a captioned recording and five unfamiliar players. Main and published worlds remain untouched.
 
 At the bottom of the practice board the full 44-pixel flag target now stays on the canvas. A stationary press preserves the route. An explicit gate touch after a one-step wobble along the tower run used to leave the gate behind the wall in 33 of 240 simulated traces. The expanded sweep now matches gate entry and victor in all 420 cases at seven widths. Larger detours still count. See the [map study](docs/verification/winter-road.svg) for four projected Winter Road layouts.
 
 Offline only, two distinct fictional contributors can rebuild the crossing. In rain, the next trip takes 131 seconds instead of 311. A trip already accepted keeps its time. The plaque shows the year and only the names still opted in. Stock and receipts stay private. This single-writer simulation has no account or economy connection.
 
-Walking away from an open book or lesson now closes it even when the player was already moving. The existing quarter-second check uses the prompt’s own radius and current ownership. The War Table has no dependency on Merlin’s distance. Next, check the toughest small-screen layouts in Studio and run the no-coaching field test. For offline work, test the thirteenth chair against a completed repair, a revoked officer and a blocked guest. Keep live transfer, rewards, ownership decisions, mobile sign-off and starter settings separate. Dated entries below are earlier checkpoints.
+Walking away from an open book or lesson now closes it even when the player was already moving. The existing quarter-second check uses the prompt’s own radius and current ownership. The War Table has no dependency on Merlin’s distance. Next, check the toughest small-screen layouts in Studio and run the no-coaching field test. For offline work, rehearse a clan escort request that expires while the officer is away. Test the private garrison and return ledger after a missed heartbeat. Keep live transfer, rewards, ownership decisions, mobile sign-off and starter settings separate. Dated entries below are earlier checkpoints.
 
 ---
 

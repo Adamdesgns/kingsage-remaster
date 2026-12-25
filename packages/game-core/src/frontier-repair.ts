@@ -8,9 +8,9 @@ import { WINTER_MEMORY, quoteWinterRoad, type WinterDirection } from "./frontier
 const stones = quoteWinterRoad("center", 0).legs[1].crossing;
 if (stones?.kind !== "stepping-stones") throw new Error("The Ring Fort stepping stones are missing");
 const crossingId = stones.id;
-const labels = { ferryman: "Rhys", captain: "Elin", scout: "Toma", scholar: "Merlin" } as const;
-type Role = keyof typeof labels;
-const roles = Object.keys(labels) as Role[];
+export const repairNames = { ferryman: "Rhys", captain: "Elin", scout: "Toma", scholar: "Merlin" } as const;
+type Role = keyof typeof repairNames;
+const roles = Object.keys(repairNames) as Role[];
 type Offer = { role: Role; order: number; expiresMs: number };
 type Receipt = Offer & { crossingId: string; acceptedMs: number; bundles: 1 };
 type Listing = { visible: boolean; revision: number };
@@ -82,7 +82,7 @@ export function readFrontierRepair(ledger: FrontierRepair, viewer?: Role) {
   const { completedMs, receipts, listings } = ledger;
   const plaque = completedMs === null ? null : {
     year: new Date(completedMs).getUTCFullYear(),
-    names: roles.filter((role) => receipts[role] && listings[role]?.visible).map((role) => labels[role]),
+    names: roles.filter((role) => receipts[role] && listings[role]?.visible).map((role) => repairNames[role]),
   };
   const publicView = { crossingId: ledger.crossingId, structure: plaque ? "bridge" : "stepping-stones", plaque };
   if (!viewer || !roles.includes(viewer)) return publicView;

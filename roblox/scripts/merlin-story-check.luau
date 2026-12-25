@@ -42,6 +42,12 @@ local forecast = process.exec("node", { "--experimental-strip-types", "--input-t
 assert(forecast.ok, forecast.stderr)
 assert(serde.encode("json", Winter.ink) == serde.encode("json", serde.decode("json", forecast.stdout)),
 	"The printed roads have drifted from the generated atlas")
+local Guest = require("../src/client/GuestMemory")
+local guest = process.exec("node", { "--experimental-strip-types", "--input-type=module", "-e",
+	"import { GUEST_MEMORY } from './packages/game-core/src/round-table-rehearsal.ts'; console.log(JSON.stringify(GUEST_MEMORY))" })
+assert(guest.ok, guest.stderr)
+assert(serde.encode("json", Guest.ink) == serde.encode("json", serde.decode("json", guest.stdout)),
+	"The invitation must follow the repair and permission rehearsal")
 local Saddle = require("../src/client/SaddleMemory")
 local market = process.exec("node", { "--experimental-strip-types", "--input-type=module", "-e",
 	"import { EMPTY_SADDLE_MEMORY } from './packages/game-core/src/horse-market-rehearsal.ts'; console.log(JSON.stringify(EMPTY_SADDLE_MEMORY))" })
@@ -235,6 +241,7 @@ local env: any = {
 	game = { GetService = function(_, key) return assert(services[key], key) end },
 	workspace = world, script = { Parent = { WaitForChild = function(_, key) return key end, FindFirstChild = function(_, key) return key end } },
 	require = function(key)
+		if key == "GuestMemory" then return Guest end
 		if key == "SaddleMemory" then return Saddle end
 		if key == "StableScene" then
 			if stableFault then error("Missing stable scene") end
@@ -441,7 +448,7 @@ assert(not find("ColdSupper") and node("LakeDebt").Position.X.Scale == 0.5 and n
 press("CloseStory")
 supperFault = false
 speak()
-assert(not find("EmptySaddle") and node("ColdSupper").Size.X.Scale == 1 and node("ColdSupper").Position.Y.Offset == 54)
+assert(not find("EmptySaddle") and node("ColdSupper").Size.X.Scale == 0.5 and node("BridgeGuest").Position.Y.Offset == 54)
 press("CloseStory")
 stableFault = false
 speak()
@@ -453,7 +460,7 @@ local previous = node("Line").Text
 local function roadButton(id) return assert(node("Leaf"):FindFirstChild(id)) end
 local function mapButton(id) return assert(node("WinterMap"):FindFirstChild(id)) end
 for _, width in { 268, 292, 338, 432 } do
-	for row, ids in { { "WinterRoad", "LakeDebt" }, { "ColdSupper", "EmptySaddle" } } do
+	for row, ids in { { "WinterRoad", "LakeDebt" }, { "ColdSupper", "EmptySaddle" }, { "BridgeGuest" } } do
 		local right = -6
 		for _, id in ids do
 			local link = node(id)
@@ -466,6 +473,44 @@ for _, width in { 268, 292, 338, 432 } do
 		end
 		assert(math.abs(right - width) < 0.01)
 	end
+end
+do
+	press("BridgeGuest")
+	assert(node("Heading").Text == "The Guest at the Bridge")
+	assert(not find("GuestCard") and not find("rhys") and not find("Maker"))
+	press("trace")
+	assert(find("Maker") and find("Mark") and find("Gate") and find("Oar"))
+	for _, id in { "elin", "merlin", "rhys", "book" } do
+		local choice = node(id)
+		assert(choice.Size.X.Scale * 268 + choice.Size.X.Offset >= 44 and choice.Size.Y.Offset >= 44)
+	end
+	local stale = node("rhys")
+	press("elin")
+	stale.Activated:fire()
+	assert(not find("welcome") and not find("GuestCard"))
+	press("reconsider")
+	press("merlin")
+	assert(not find("welcome"))
+	press("reconsider")
+	press("rhys")
+	press("welcome")
+	assert(find("GuestCard") and not find("GuestName"))
+	press("sign")
+	assert(node("GuestName").Text == "Rhys")
+	local oldSign = node("hideName")
+	press("hideName")
+	oldSign.Activated:fire()
+	assert(not find("GuestName") and find("GuestCard"))
+	press("closeHall")
+	assert(not find("GuestCard") and not find("GuestName"))
+	press("again")
+	press("trace")
+	press("rhys")
+	press("welcome")
+	press("closeHall")
+	press("book")
+	assert(node("Line").Text == previous)
+	print("PASS  the bridge guest, two wrong invitations, optional signature, withdrawal and the empty chair")
 end
 do
 	local function countHorses(name)
