@@ -233,7 +233,7 @@ assert(string.find(ui.scoutPowerText({}), "not recorded", 1, true))
 assert(string.find(ui.scoutPowerText({ observedRealmOfPower = 0, observedRealmOfPowerMax = 5000 }), "0 / 5000", 1, true))
 pass("scout cards show observed hold/max and age; unknown data stays unknown and zero remains valid")
 
-local myVillage = load(between(client, "local function myVillage", "local function villageById") .. "\nreturn myVillage",
+local myVillage = load("local myVillage\n" .. between(client, "myVillage = function", "local function villageById") .. "\nreturn myVillage",
 	{ latest = latest, myKingdomId = env.myKingdomId, myCapital = function() return village end })
 assert(myVillage("holding-50") == village)
 village.kingdomId = "enemy"

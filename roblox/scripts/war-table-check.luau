@@ -12,7 +12,7 @@ local function section(first: string, after: string): string
 	return source:sub(start, stop - 1)
 end
 local scriptText = table.concat({
-	"local buildTablePanel, tablePanel; local inTableView, activeTab = true, 'war'",
+	"local buildTablePanel, tablePanel, myVillage; local inTableView, activeTab = true, 'war'",
 	section("local function myKingdomId(", "local gui = Instance.new"),
 	section("local function makeLabel(", "\nend") .. "\nend",
 	section("local attackPlan:", "local function openTableView("),

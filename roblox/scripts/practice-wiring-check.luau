@@ -185,6 +185,8 @@ local function context(width: number, screen: any?): any
 	local village = { id = "home", kingdomId = "mine", army = { scout = 5 } }
 	local latest = { status = "online", snapshot = { world = { villages = { village } } } }
 	local detail = instance("Model")
+	detail:SetAttribute("VillageId", "home")
+	local details = { home = detail }
 	local merlin = instance("Model")
 	merlin.Name = "Merlin"
 	merlin.Parent = detail
@@ -251,10 +253,18 @@ local function context(width: number, screen: any?): any
 		end },
 		resourceBar = { Visible = false }, HUD_GOLD = {}, panelRows = {},
 		refreshHudModeVisibility = function() end,
+		ownerDetailRoot = function(p)
+			local cursor = p
+			while cursor do
+				if cursor == detail then return detail end
+				cursor = cursor.Parent
+			end
+			return nil
+		end,
 		myVillage = function(id) assert(id == "home"); return if ownsVillage then village else nil end,
 		myKingdomId = function() return "mine" end,
 		Buildings = Buildings, attackPlan = Buildings.defaultAttackPlan(), rideWithNobles = false,
-		latest = latest, localDetails = { home = detail },
+		latest = latest, localDetails = details,
 		musterCount = function() return 0, 0 end,
 		buildMapTab = function(scroll) local label = instance("TextLabel"); label.Text = "Map content"; label.Parent = scroll end,
 		buildVillageTab = function(scroll) local label = instance("TextLabel"); label.Text = "Village content"; label.Parent = scroll end,
@@ -280,8 +290,22 @@ local function context(width: number, screen: any?): any
 		respond = function(response, fails) nextResponse = response; networkFailure = fails == true end,
 		onReply = function(callback) beforeReply = callback end,
 		loseVillage = function() ownsVillage = false end,
+		replaceDetail = function() details.home = instance("Model") end,
 		prompt = prompt,
 		setStatus = function(status) latest.status = status end,
+		setOutdated = function(value) latest.outdated = value end,
+		buildPrompt = function(name, villageId)
+			local building = instance("Model")
+			building:SetAttribute("VillageId", villageId or "home")
+			building:SetAttribute("Building", "barracks")
+			building.Parent = detail
+			local part = instance("Part")
+			part.Parent = building
+			local action = instance("ProximityPrompt")
+			action.Name, action.Parent = name, part
+			api.hookPrompt(action)
+			return action
+		end,
 		newPrompt = function()
 			local added = instance("ProximityPrompt")
 			added.Parent = detail
@@ -646,6 +670,34 @@ lost.api.heartbeat()
 lost.flush()
 check("lost village ownership closes the practice table", lost.api.state().panel == nil and not lost.api.state().practice and not lost.api.state().inTable and lost.planner.hides == hides + 1)
 
+for _, name in { "RecruitPrompt", "InteractPrompt" } do
+	local live = context(390)
+	local action = live.buildPrompt(name)
+	live.respond({ ok = true })
+	action.Triggered:Fire()
+	live.flush()
+	check(name .. " sends exactly one order while current", #live.sent == 1 and live.sent[1].villageId == "home"
+		and live.sent[1].kind == (if name == "RecruitPrompt" then "recruit" else "build"))
+	local mismatch = context(390)
+	mismatch.buildPrompt(name, "other").Triggered:Fire()
+	mismatch.flush()
+	check(name .. " rejects a mismatched building and village", #mismatch.sent == 0)
+	for _, change in { "capture", "offline", "outdated", "removed", "replacement", "table" } do
+		local test = context(390)
+		local pending = test.buildPrompt(name)
+		pending.Triggered:Fire()
+		if change == "capture" then test.loseVillage()
+		elseif change == "offline" then test.setStatus("offline")
+		elseif change == "outdated" then test.setOutdated(true)
+		elseif change == "removed" then pending.Parent = nil
+		elseif change == "replacement" then test.replaceDetail()
+		else test.api.configure(true, "war") end
+		test.flush()
+		pending.Triggered:Fire()
+		test.flush()
+		check(name .. " declines stale activations after " .. change, #test.sent == 0)
+	end
+end
 local prompts = context(390)
 local tableInfo = { centerX = 0, centerZ = 0, boundsHalf = 200, villageId = "home" }
 prompts.api.open(tableInfo)

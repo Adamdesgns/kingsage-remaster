@@ -157,6 +157,8 @@ local function refreshShell(villageId: string)
 	end
 end
 
+local myVillage: (string?) -> any
+
 local function ownerDetailRoot(instance: Instance): Model?
 	local cursor: Instance? = instance
 	while cursor do
@@ -171,14 +173,20 @@ local function ownerDetailRoot(instance: Instance): Model?
 end
 
 local function hookLocalPrompt(prompt: ProximityPrompt)
-	prompt.Enabled = latest.status == "online" and not inTableView
+	prompt.Enabled = latest.status == "online" and not latest.outdated and not inTableView
 	-- The same local story listener handles owner and streamed public prompts.
 	if prompt.Name == "MeetMerlin" or prompt.Name == "TrainDefense" then return end
-	prompt.Triggered:Connect(function()
+	local function currentOwner(): Model?
+		if not prompt.Enabled or latest.status ~= "online" or latest.outdated or inTableView then return nil end
 		local root = ownerDetailRoot(prompt)
-		if not root then
-			return
-		end
+		if not root then return nil end
+		local id = root:GetAttribute("VillageId")
+		if typeof(id) ~= "string" or localDetails[id] ~= root or not myVillage(id) then return nil end
+		return root
+	end
+	prompt.Triggered:Connect(function()
+		local root = currentOwner()
+		if not root then return end
 		if prompt.Name == "TablePrompt" then
 			local open = requestOpenLocalTable
 			if open then
@@ -199,7 +207,7 @@ local function hookLocalPrompt(prompt: ProximityPrompt)
 		end
 		local villageId = buildingModel:GetAttribute("VillageId")
 		local building = buildingModel:GetAttribute("Building")
-		if typeof(villageId) ~= "string" or typeof(building) ~= "string" then
+		if typeof(villageId) ~= "string" or villageId ~= root:GetAttribute("VillageId") or typeof(building) ~= "string" then
 			return
 		end
 		local request: any
@@ -216,6 +224,7 @@ local function hookLocalPrompt(prompt: ProximityPrompt)
 			return
 		end
 		task.spawn(function()
+			if currentOwner() ~= root then return end
 			local ok, result = pcall(function()
 				return queueCommand:InvokeServer(request)
 			end)
@@ -228,7 +237,7 @@ local function hookLocalPrompt(prompt: ProximityPrompt)
 end
 
 local function refreshLocalPromptAvailability()
-	local enabled = latest.status == "online" and not inTableView
+	local enabled = latest.status == "online" and not latest.outdated and not inTableView
 	for _, detail in localDetails do
 		for _, descendant in detail:GetDescendants() do
 			if descendant:IsA("ProximityPrompt") then
@@ -392,7 +401,7 @@ local function myCapital(): any
 	return fallback
 end
 
-local function myVillage(villageId: string?): any
+myVillage = function(villageId: string?): any
 	local snapshot = latest.snapshot
 	if villageId and snapshot and snapshot.world then
 		for _, village in snapshot.world.villages do

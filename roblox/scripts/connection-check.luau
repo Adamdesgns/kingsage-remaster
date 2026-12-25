@@ -241,12 +241,13 @@ local function heartbeatCheck(count: number)
 	end
 end
 do
-	local sync, _, _, _, visible = bannerClient(function() return 0 end)
+	local sync, _, _, prompts, visible = bannerClient(function() return 0 end)
 	local current = { kingdom = { id = "ours" }, marches = {}, watchReports = {} }
 	sync({ status = "online", snapshot = current })
 	assert(visible.town == current)
 	sync({ status = "online", outdated = true, snapshot = current })
 	check("an incompatible snapshot clears private animation", visible.herd == false and visible.town == false and visible.marches == false)
+	check("an incompatible snapshot disables owner prompts", not prompts[1].Enabled and not prompts[2].Enabled)
 end
 heartbeatCheck(1)
 heartbeatCheck(51)
