@@ -396,7 +396,7 @@ function Controller:_drawRoutes()
 		for _, objective in Config.OBJECTIVES do
 			local structure = canvas:FindFirstChild(objective.id)
 			if structure and structure:IsA("Frame") then
-				local caption = structure:FindFirstChild("BarricadeState")
+				local caption = structure:FindFirstChild("BarricadeState") or structure:FindFirstChild("GateState")
 				if caption and caption:IsA("TextLabel") then caption.Text = objective.short end
 				structure.BackgroundColor3 = if objective.id == "keep" then Color3.fromRGB(178, 151, 96)
 					elseif objective.id == "barricade" then Color3.fromRGB(105, 72, 45)
@@ -438,6 +438,17 @@ function Controller:_drawRoutes()
 	if typeof(events) == "table" then
 		for index = 1, math.min(self.revealedEvents, #events) do
 			local event = events[index]
+			if event.feature == "gate" then
+				local gate = canvas:FindFirstChild("gate")
+				local caption = gate and gate:FindFirstChild("GateState")
+				if caption and caption:IsA("TextLabel") then
+					if event.code == "objectiveWon" then
+						caption.Text = "OPEN"
+					elseif event.code == "objectiveHeld" or event.code == "objectiveSkipped" then
+						caption.Text = "SHUT"
+					end
+				end
+			end
 			if event.code == "objectiveWon" and typeof(event.feature) == "string" then
 				local structure = canvas:FindFirstChild(event.feature)
 				if structure and structure:IsA("Frame") then
@@ -849,7 +860,9 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 			local item = button(squadRow, squad.label, if squad.id == self.selectedSquad then colorFrom(squad.color) else Color3.fromRGB(48, 48, 58), function()
 				if self.uiRevision ~= revision or self.busy or self.drawing then return end
 				self.selectedSquad = squad.id
-				self.status = if self.tapMode then "Clear route to start over, then tap each turn." else "Draw " .. squad.label .. " through " .. tostring(Config.objective(self.objectives[squad.id]).label) .. "."
+				if not self.result then
+					self.status = if self.tapMode then "Clear route to start over, then tap each turn." else "Draw " .. squad.label .. " through " .. tostring(Config.objective(self.objectives[squad.id]).label) .. "."
+				end
 				self.refresh()
 			end)
 			item.LayoutOrder = index
@@ -872,8 +885,10 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 		local mode = button(root, if self.tapMode then "Tap turns   /   Switch to drawing" else "Drawing   /   Switch to tap turns", Color3.fromRGB(45, 70, 76), function()
 			if self.busy or self.drawing or self.uiRevision ~= revision then return end
 			self.tapMode = not self.tapMode
-			self.status = if self.tapMode then "Clear route to start over. Tap each turn. The keep is linked for you."
-				else "Draw through your target. Lift to join the keep."
+			if not self.result then
+				self.status = if self.tapMode then "Clear route to start over. Tap each turn. The keep is linked for you."
+					else "Draw through your target. Lift to join the keep."
+			end
 			self.refresh()
 		end)
 		mode.Name = "ToggleWaypoints"
@@ -949,6 +964,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 		text.TextColor3 = Color3.fromRGB(25, 24, 23)
 		text.TextSize = 12
 		text.Text = objective.short
+		if objective.id == "gate" then text.Name = "GateState" end
 		if objective.id == "barricade" then
 			text.Name = "BarricadeState"
 			text.AnchorPoint, text.Position = Vector2.new(0.5, 1), UDim2.new(0.5, 0, 0, -4)
@@ -1106,7 +1122,8 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 		local summary = card(root, Color3.fromRGB(27, 51, 53))
 		summary.Name = "PracticeComparison"
 		label(summary, review.title, 14, true)
-		label(summary, review.score, 14)
+		local reached = self.revealedEvents >= (review.step or #self.result.phaseEvents)
+		if reached then label(summary, review.score, 14) end
 		if review.jump then
 			local jump = button(summary, "First change   ·   Step " .. review.jump, Color3.fromRGB(47, 90, 83), function()
 				if self.uiRevision == revision and self.comparison == review then self:_seek(review.jump) end
@@ -1118,7 +1135,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 		if review.previous and self.revealedEvents == review.jump then
 			label(summary, "Diamond = before. Circle = now.", 14, true)
 		end
-		label(summary, review.reason, 14)
+		if reached then label(summary, review.reason, 14) end
 	end
 	local statusCard = card(root, Color3.fromRGB(29, 35, 43))
 	local status = label(statusCard, self.status, 14, true)
@@ -1173,23 +1190,25 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 	back.Size = UDim2.new(0.5, -3, 1, 0)
 
 	if self.result then
-		local win = if drill then self.result.outcome == "defenderWin" else self.result.outcome == "attackerWin"
-		local outcome = card(root, if win then Color3.fromRGB(42, 76, 49) else Color3.fromRGB(85, 47, 43))
-		local outcomeLabel = label(outcome, if self.result.outcome == "attackerWin" then "FORT TAKEN" else "FORT HELD", 17, true)
-		outcomeLabel.Name = "PracticeOutcome"
-		if drill then
-			label(outcome, if drill.post == "guardGate" then "Guard gate   /   You defend" else "Hold keep   /   You defend", 14)
-		end
-		local casualties = self.result.attackerCasualties
-		if typeof(casualties) == "table" then
-			label(outcome, string.format(
-				"Attackers lost   /   Vanguard %d · Archers %d · Riders %d",
-				math.floor(tonumber(casualties.vanguard) or 0),
-				math.floor(tonumber(casualties.archers) or 0),
-				math.floor(tonumber(casualties.riders) or 0)
-			), 14)
-		end
 		local events = self.result.phaseEvents
+		if self.revealedEvents >= #events then
+			local win = if drill then self.result.outcome == "defenderWin" else self.result.outcome == "attackerWin"
+			local outcome = card(root, if win then Color3.fromRGB(42, 76, 49) else Color3.fromRGB(85, 47, 43))
+			local outcomeLabel = label(outcome, if self.result.outcome == "attackerWin" then "FORT TAKEN" else "FORT HELD", 17, true)
+			outcomeLabel.Name = "PracticeOutcome"
+			if drill then
+				label(outcome, if drill.post == "guardGate" then "Guard gate   /   You defend" else "Hold keep   /   You defend", 14)
+			end
+			local casualties = self.result.attackerCasualties
+			if typeof(casualties) == "table" then
+				label(outcome, string.format(
+					"Attackers lost   /   Vanguard %d · Archers %d · Riders %d",
+					math.floor(tonumber(casualties.vanguard) or 0),
+					math.floor(tonumber(casualties.archers) or 0),
+					math.floor(tonumber(casualties.riders) or 0)
+				), 14)
+			end
+		end
 		if typeof(events) == "table" then
 			for index = 1, math.min(self.revealedEvents, #events) do
 				local event = events[index]

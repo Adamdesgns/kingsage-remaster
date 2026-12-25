@@ -1,6 +1,8 @@
-# Kingsmarch | The Empty Saddle and the Old Road
+# Kingsmarch | Reading the gate at Ring Fort
 
-**December 25, 2026** · `feat/merlin-siege-codex` · Built on `067d575`
+**December 25, 2026** · `feat/merlin-siege-codex` · Built on `cf67d11`
+
+**War → Practice siege.** Try the default routes. Pause at the first wall event. GATE changes to OPEN on a successful gate attack or SHUT if it holds or no team went there. Back restores the original label. Selecting another squad or switching between taps and drawing keeps the paused explanation. The final scorecard used to appear before the first event. Now it waits for the last step or Show all. On a second run, First change reveals the two outcomes and the first differing event together.
 
 Walk to Merlin and open **The Empty Saddle**. Try **Keep pair → Rewind → Send pair → Far Sight → Compare**. The horses leave Rowan’s mill after 10 seconds and reach Elin’s fort at 50 seconds. The bell rings at 60. [Compare the two stables](docs/verification/empty-saddle.svg). The drawing stays at the bell while Merlin asks when Rowan can send two more messengers. From the first request, his level-one stable needs 2h 30m for one horse and 5h for a pair, even from empty.
 

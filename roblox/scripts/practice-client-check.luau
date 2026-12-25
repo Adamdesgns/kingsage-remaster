@@ -664,7 +664,10 @@ do
 		last = controller.revealedEvents
 		root = build(controller, 390)
 		if last > 0 then assert(text(root, "FIRST tower fire"), "server reason not rendered") end
-		if last < 4 then assert(not text(root, "FOURTH keep doors fell"), "future reason shown early") end
+		if last < 4 then
+			assert(not text(root, "FOURTH keep doors fell"), "future reason shown early")
+			assert(not text(root, "FORT TAKEN") and not text(root, "Attackers lost"), "the replay leaked its result")
+		end
 		if #scheduled == 0 then break end
 	end
 	assert(last == 4 and text(root, "FOURTH keep doors fell"), "replay never completed")
@@ -720,6 +723,42 @@ do
 	c:hide()
 end
 pass("pause, step, reverse tower state and show all replay the original response without resubmission")
+
+for _, code in { "objectiveWon", "objectiveHeld", "objectiveSkipped" } do
+	local c, sent, replies = newController()
+	local root = build(c, 320)
+	find(root, "SubmitPracticeSiege").Activated:Fire()
+	local reply = accepted(c)
+	local gate = reply.practiceSiege.phaseEvents[2]
+	gate.feature, gate.code = "gate", code
+	replies[1](reply)
+	c:_seek(1)
+	root = build(c, 320)
+	drainTasks()
+	assert(find(root, "GateState").Text == "GATE")
+	find(root, "Archers").Activated:Fire()
+	root = build(c, 320)
+	assert(find(root, "PracticeStatus").Text == reply.practiceSiege.phaseEvents[1].text)
+	find(root, "ToggleWaypoints").Activated:Fire()
+	root = build(c, 320)
+	assert(find(root, "PracticeStatus").Text == reply.practiceSiege.phaseEvents[1].text)
+	find(root, "Pause").Activated:Fire()
+	root = build(c, 320)
+	drainTasks()
+	assert(find(root, "GateState").Text == (if code == "objectiveWon" then "OPEN" else "SHUT"))
+	find(root, "ShowAll").Activated:Fire()
+	root = build(c, 320)
+	assert(text(root, "FORT TAKEN"))
+	find(root, "Previous").Activated:Fire()
+	root = build(c, 320)
+	assert(not text(root, "FORT TAKEN"))
+	c:_seek(1)
+	root = build(c, 320)
+	drainTasks()
+	assert(find(root, "GateState").Text == "GATE" and #sent == 1)
+	c:hide()
+end
+pass("the gate follows its own event and the paused report survives selection and input changes")
 
 local function tap(canvas, x, y)
 	local touch = { UserInputType = enum.UserInputType.Touch,
@@ -866,6 +905,24 @@ for _, width in { 320, 390 } do
 		for _, node in earlier:GetDescendants() do assert(node.Name ~= "EarlierEvent") end
 		assert(change.score:find("Held, 23 lost") and change.score:find("Taken, 15 lost"))
 		assert(first.phaseEvents[change.jump].code == "blockedAtWall" and second.phaseEvents[change.jump].code == "enteredFort")
+		local gateStep = 0
+		for i, event in second.phaseEvents do
+			if event.feature == "gate" and event.code == "objectiveWon" then gateStep = i end
+		end
+		assert(gateStep > 1 and gateStep < change.jump)
+		c:_seek(gateStep - 1)
+		local beforeGate = build(c, width)
+		drainTasks()
+		assert(find(beforeGate, "GateState").Text == "GATE")
+		c:_seek(gateStep)
+		local afterGate = build(c, width)
+		drainTasks()
+		assert(find(afterGate, "GateState").Text == "OPEN")
+		assert(not text(afterGate, "Taken, 15 lost") and not text(afterGate, "FORT TAKEN"))
+		press("FirstChange")
+		local changed = build(c, width)
+		drainTasks()
+		assert(find(changed, "GateState").Text == "OPEN" and text(changed, "Taken, 15 lost"))
 	end
 	press("SubmitPracticeSiege")
 	replies[4]({ok = true, practiceSiege = second})
