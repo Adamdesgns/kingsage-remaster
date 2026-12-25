@@ -125,7 +125,10 @@ local env: any = {
 	workspace = world, script = { Parent = { WaitForChild = function(_, key) return key end } },
 	require = function(key)
 		if key == "BeaconMemory" then return BeaconMemory end
-		if key == "BeaconScene" then return { mount = function(parent, lit) parent.lit = lit end } end
+		if key == "BeaconScene" then return { mount = function(parent, lit)
+			parent.lit = lit
+			return {oak = rb.Vector2.new(-80, 69), ash = rb.Vector2.new(80, 69)}
+		end } end
 		assert(key == "MerlinStory") return Story
 	end,
 	Instance = { new = create }, Color3 = rb.Color3, Vector2 = rb.Vector2, Enum = rb.Enum,
@@ -248,18 +251,30 @@ press("woods")
 local previous = node("Line").Text
 press("LastLight")
 assert(node("Line").Text:find("Oak calls 7") and node("Prompt").Text:find("13s to 18s"))
-local staleAsh = node("ash")
-press("ash")
+local staleAsh, oldTarget = node("ash"), node("Cast_ash")
+local oakTarget = node("Cast_oak")
+assert(oakTarget.Position.X.Offset < oldTarget.Position.X.Offset)
+assert(oakTarget.Size.X.Offset >= 44 and oldTarget.Size.X.Offset >= 44)
+local function race()
+	local track = node("Ash"):FindFirstChild("Track", true)
+	return track:FindFirstChild("Elapsed").Size.X.Scale - track:FindFirstChild("Deadline").Position.X.Scale
+end
+assert(race() > 0 and node("BeatBell").Text:find("13s"))
+press("Cast_ash")
+assert(not find("Cast_ash") and not find("Cast_oak"), "Casting twice would overwrite the result")
 assert(node("Line").Text:find("2s before") and node("Pendragon").lit == "ash")
 press("earlier")
 staleAsh.Activated:fire()
+oldTarget.Activated:fire()
+assert(race() == 0 and node("BeatBell").Text:find("14s"))
 assert(node("Pendragon").lit == nil and node("Bell").Text:find("1s earlier"))
 press("ash")
 assert(node("Line").Text:find("might be too late"))
 press("retry")
-press("oak")
+press("Cast_oak")
 assert(node("Line").Text:find("4s to spare") and node("Pendragon").lit == "oak")
 press("earlier")
+assert(race() < 0 and node("BeatBell").Text:find("15s"))
 press("oak")
 assert(node("Line").Text:find("smaller party"))
 press("retry")
@@ -271,8 +286,10 @@ assert(node("Line").Text:find("7 home with 2s"))
 press("book")
 assert(node("Line").Text == previous, "beacon erased a Saltmarsh choice")
 press("LastLight")
+local interrupted = node("Cast_oak")
 latest.snapshot.watchReports = {{ status = "approaching" }}
 refresh()
+interrupted.Activated:fire()
 closed()
 latest.snapshot.watchReports = nil
 refresh()

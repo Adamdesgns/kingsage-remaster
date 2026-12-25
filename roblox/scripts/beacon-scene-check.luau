@@ -31,7 +31,7 @@ local function check(width: number)
 	for _, trial in { "unlit", "oak", "ash", "unknown", "unlit" } do
 		table.clear(tweens)
 		local lit = if trial == "unlit" then nil else trial
-		scene.mount(parent, lit)
+		local points = scene.mount(parent, lit)
 		assert(#parent:GetChildren() == 2 and border.Parent == parent, "Remount changed unrelated UI or leaked a view")
 		local sky = parent.PendragonBeacon
 		local view = sky.TheMarches
@@ -80,6 +80,12 @@ local function check(width: number)
 		local center = project(view.Crown.CFrame.Position)
 		assert(oak < center - 50 and ash > center + 50 and math.abs(center - width / 2) < 0.5)
 		assert(math.abs(oy - ay) < 0.5 and oy > 45 and oy < 90)
+		for _, name in { "oak", "ash" } do
+			local u, w = project(view[name .. "Rim"].CFrame.Position)
+			local aim = points[name]
+			assert(math.abs(aim.X + width / 2 - u) < 0.1 and math.abs(aim.Y - w) < 0.1)
+			assert(u >= 32 and u + 32 < width and w >= 32 and w + 62 <= 136, "Tap zone clipped")
+		end
 		local active = trial == "oak" or trial == "ash"
 		assert(#tweens == (if active then 4 else 0) and flames == (if active then 4 else 0))
 		for _, name in { "oak", "ash" } do

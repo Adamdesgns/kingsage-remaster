@@ -1,3 +1,25 @@
+# Kingsmarch | Cast from the beacon towers
+
+**December 25, 2026** · `feat/merlin-siege-codex` · Built on `abf2b08`
+
+**Merlin → The Last Light.** Tap a tower in the scene to light it. The labeled buttons still work. A shared chart compares the trip home against the earliest raid. Wind the bell back once and the Ash riders tie the warning. Once more saves all twelve. A delayed touch from an earlier page cannot cast on the new one. All of this happens inside a memory.
+
+**War → Practice siege.** The first changed event and the paused replay are described below. Captain Elin offers the defense exercise at the gate. **Orders** or **Reports** opens the private Herald while walking.
+
+## Verification
+
+Run `npm run verify:kingsmarch` with Node, Lune and Rojo. The development, demo and spike builds matched their sources. The pass covered 151 core tests, 178 server tests including 78 Roblox checks, 68 Luau syntax checks and 15 simulated planner scenarios. Local practice left SQLite rows and files unchanged. The two tap zones were checked against projected bowl locations at three viewport widths. See the [field test](docs/verification/2026-12-25-ring-fort.md) for the missing Studio, phone, recording and five-player evidence.
+
+For a 1,024-march simulated scene, the client now builds camera-facing transforms for only the nearest two visible columns. The full-sort reference agrees across camera movement, ties, recalls, expiry and range edges. The table can still display the next six arrivals. The test measures selection and calls, not physical frame rates. Active paths are still checked each frame. Large snapshots still need a real network budget.
+
+The offline convoy rehearsal sends one test load through Ring Fort to Pendragon Beacon. Empty endpoints and a day-late read yield the recorded delivery once. The sender and recipient can read the receipt. A spectator sees only a destination and a completed delivery. One trusted writer and an unchanged recipient are assumed. No live region transition, trade, refund, troop or inventory action is enabled.
+
+## Continue
+
+Prioritize remaining practice failures that can be proven locally. For the frontier, the next offline experiment is a weather forecast that affects new estimates, preserves accepted trips and always leaves a usable alternative. Keep the [opening decisions](docs/plans/2026-09-07-player-first-decisions.md) provisional. Keep G-01 open until the required play evidence exists. Earlier entries below are history and their suggested next steps may already be complete.
+
+---
+
 # Kingsmarch | See the turn that changed the siege
 
 **December 25, 2026** · `feat/merlin-siege-codex` · Built on `e61222a`

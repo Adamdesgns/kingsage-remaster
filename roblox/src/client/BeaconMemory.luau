@@ -68,7 +68,8 @@ function Beacon.begin(memory: any, time: (number) -> string)
 			table.insert(actions, { id = "resetBell", text = "Start over" })
 		end
 		if lit then table.insert(actions, { id = "book", text = "Back to book" }) end
-		return { heading = "The Last Light", line = line, prompt = prompt, actions = actions, moment = moment, lit = lit }
+		return { heading = "The Last Light", line = line, prompt = prompt, actions = actions, moment = moment, lit = lit,
+			clock = m, span = math.max(memory.moments[3].latestMs, memory.moments[1].ash.returnMs) }
 	end
 
 	local function choose(id: string): boolean

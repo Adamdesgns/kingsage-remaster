@@ -51,12 +51,12 @@ local heartbeat = { Connect = function(_, callback)
 	frame = callback
 	return { Disconnect = function() frame = nil end }
 end }
-local moved, lead = 0, roblox.Vector3.zero
+local moved, lead, leadFolder = 0, roblox.Vector3.zero, nil
 local scene: any = {
 	CurrentCamera = { CFrame = roblox.CFrame.new(880, 6, 1100) },
 	BulkMoveTo = function(_, parts, poses)
 		assert(#parts == #poses)
-		moved, lead = #parts, poses[1].Position
+		moved, lead, leadFolder = #parts, poses[1].Position, parts[1].Parent
 		for _, part in parts do
 			assert(part.Anchored and not part.CanCollide and not part.CanQuery and not part.CanTouch)
 		end
@@ -87,6 +87,22 @@ local modules: any = {
 	BattleConfig = load("shared/BattleConfig"), TimeUtil = { isoToEpoch = tonumber },
 }
 env.require = function(key) return modules[key] end
+-- Count work at the renderer boundary, not elapsed time on this host.
+local samples, orientations, largestSort = 0, 0, 0
+modules.MarchPath = table.clone(Path)
+modules.MarchPath.sample = function(path, t)
+	samples += 1
+	return Path.sample(path, t)
+end
+env.CFrame = setmetatable({ lookAt = function(...)
+	orientations += 1
+	return roblox.CFrame.lookAt(...)
+end }, { __index = roblox.CFrame })
+env.table = table.clone(table)
+env.table.sort = function(list, comparator)
+	largestSort = math.max(largestSort, #list)
+	return table.sort(list, comparator)
+end
 local columns = load("client/MarchColumns")
 local now = 101
 local function clock() return now end
@@ -153,3 +169,114 @@ print("PASS  fallen home switches the path and clock under the same march ID")
 columns.update(nil, clock)
 assert(not frame and folderCount == 0 and #columns.activeLegs() == 0)
 print("PASS  private mobile cap, animation, turn-back, survivor return, culling and cleanup")
+
+-- Two distant roads, with enough simultaneous armies on either road to
+-- overwhelm the 3D cap. The map and orders must still see every own leg.
+table.insert(villages, { id = "F", x = 20, y = 14 })
+snapshot.marches = {}
+local perRoad = 512
+for i = perRoad, 1, -1 do
+	for _, remote in { false, true } do
+		local row = attack(string.format("%s-%04d", if remote then "south" else "north", i))
+		if remote then row.fromVillageId, row.targetVillageId = "D", "F" end
+		row.departedAt, row.arrivesAt = "200", tostring(300 + (i % 19))
+		if i % 5 == 0 then row.status, row.kind = "returning", "return"
+		elseif i % 7 == 0 or i == 38 then row.status, row.returnFromFraction = "returning", 0.45 end
+		table.insert(snapshot.marches, row)
+	end
+end
+local foreign = attack("foreign")
+foreign.kingdomId, foreign.departedAt, foreign.arrivesAt = "rival", "200", "400"
+table.insert(snapshot.marches, foreign)
+now = 199
+columns.update(snapshot, clock)
+assert(frame and folderCount == 0 and #columns.activeLegs() == 2 * perRoad)
+local function verify(at: number, camera: any, maxSamples: number)
+	now = at
+	scene.CurrentCamera = if camera then { CFrame = camera } else nil
+	samples, orientations, largestSort = 0, 0, 0
+	leadFolder = nil
+	frame()
+	local expected = {}
+	for _, leg in columns.activeLegs() do
+		assert(leg.march.kingdomId == "me" and leg.count == 1200)
+		local fraction = Path.fraction(now, leg.started, leg.ends, leg.returning, leg.turn)
+		if not fraction or not camera then continue end
+		local px, py, pz = Path.sample(leg.path, fraction)
+		local distance = (camera.Position - roblox.Vector3.new(px, py, pz)).Magnitude
+		if distance <= Path.VISIBLE_RANGE then table.insert(expected, { leg = leg, distance = distance }) end
+	end
+	-- Independent full sort is the reference for range, ties and draw order.
+	table.sort(expected, function(a, b)
+		return a.distance < b.distance or (a.distance == b.distance and a.leg.march.id < b.leg.march.id)
+	end)
+	local count = math.min(#expected, Path.MAX_COLUMNS)
+	assert(#columns.activeLegs() == 2 * perRoad and folderCount == count)
+	for i = 1, count do
+		local formation = assert(expected[i].leg.formation, "wrong nearest army")
+		if i == 1 then assert(leadFolder == formation.folder, "incorrect lead army") end
+	end
+	assert(orientations == count, "built " .. orientations .. " root frames for " .. count .. " visible columns")
+	assert(samples <= maxSamples, "sampled a route outside the camera's reach")
+	assert(largestSort <= Path.MAX_COLUMNS, "sorted a full army list during a frame")
+end
+local north = roblox.CFrame.new(4 * tile, 0, 4 * tile + config.WALL_HALF + 16)
+verify(200, north, perRoad)
+verify(200, north + roblox.Vector3.new(0, Path.VISIBLE_RANGE, 0), perRoad)
+verify(200, north + roblox.Vector3.new(0, Path.VISIBLE_RANGE + 1, 0), perRoad)
+verify(247.125, roblox.CFrame.new(12 * tile, 20, 4 * tile + 238), perRoad)
+verify(247.125, roblox.CFrame.new(16 * tile, 20, 14 * tile + 238), perRoad)
+verify(248, nil, 0)
+
+-- The real table still follows the first six arrivals with no 3D camera.
+-- Tie-breaking by ID puts north-0019, -0038 (recall), -0057, -0076,
+-- -0095 (survivors) and -0114 first, all due at t=300.
+do
+	local step, close
+	local markers = {}
+	local shared = { WaitForChild = function(_, name) return name end }
+	local map = luau.load(fs.readFile("roblox/src/client/MarchMap.luau"), { environment = {
+		game = { GetService = function(_, key)
+			if key == "RunService" then
+				return { Heartbeat = { Connect = function(_, callback)
+					step = callback
+					return { Disconnect = function() step = nil end }
+				end } }
+			end
+			return { WaitForChild = function() return shared end }
+		end },
+		script = { Parent = shared },
+		require = function(name) return if name == "MarchColumns" then columns else modules[name] end,
+		Vector2 = roblox.Vector2, UDim2 = roblox.UDim2, Color3 = roblox.Color3, Enum = roblox.Enum,
+		Instance = { new = function(kind)
+			local item = { Destroy = function(self) self.gone = true end }
+			if kind == "TextLabel" then table.insert(markers, item) end
+			return item
+		end },
+	} })()
+	local holder = {
+		Size = roblox.UDim2.fromOffset(300, 300),
+		Destroying = { Connect = function(_, callback) close = callback end },
+	}
+	local mapNow = now
+	map.draw(holder, snapshot, function() return mapNow end)
+	assert(#markers == 6 and step and close)
+	assert(markers[1].Text == "›" and markers[2].Text == "»" and markers[5].Text == "»")
+	local outbound, recall = markers[1].Position.X.Offset, markers[2].Position.X.Offset
+	assert(recall < outbound, "the recalled army displayed an unvisited part of the road")
+	mapNow = 280
+	step(0.1)
+	assert(markers[1].Position.X.Offset > outbound and markers[2].Position.X.Offset < recall)
+	mapNow = 300
+	step(0.1)
+	for _, marker in markers do assert(marker.gone) end
+	assert(not step and frame, "the map and the 3D renderer must have separate lifetimes")
+	close()
+end
+print("PASS  the map keeps six imminent arrivals, partial recall and survivor return without a 3D camera")
+verify(249, roblox.CFrame.new(0, 0, -2000), 0)
+verify(303, roblox.CFrame.new(20 * tile, 8, 4 * tile + 238), perRoad)
+verify(318, north, 0)
+assert(not frame and folderCount == 0)
+columns.update(nil, clock)
+print("PASS  1,024 private marches match reference selection, timing and camera jumps within bounded rendering work")

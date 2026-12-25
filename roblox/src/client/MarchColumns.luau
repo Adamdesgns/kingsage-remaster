@@ -14,8 +14,13 @@ type Formation = { folder: Folder, bodies: { SoldierBuild.Body }, pole: BasePart
 export type Leg = {
 	march: any, path: MarchPath.Path, started: number, ends: number, turn: number, returning: boolean,
 	count: number, color: Color3, distance: number, root: CFrame, formation: Formation?,
+	minX: number, maxX: number, minZ: number, maxZ: number,
+	position: Vector3, dx: number, dz: number,
 }
 local legs: { Leg } = {}
+-- Reuse these short lists. Camera selection never reorders the map's legs.
+local shown: { Leg } = {}
+local nearest: { Leg } = {}
 local parts: { BasePart } = {}
 local frames: { CFrame } = {}
 local connection: RBXScriptConnection? = nil
@@ -57,7 +62,9 @@ end
 local function draw(leg: Leg, now: number)
 	local formation = leg.formation or build(leg)
 	leg.formation = formation
-	local root = leg.root
+	local dir = if leg.returning then -1 else 1
+	local root = CFrame.lookAt(leg.position, leg.position + Vector3.new(leg.dx * dir, 0, leg.dz * dir))
+	leg.root = root
 	-- Let a single standard bearer lead, then ranks three abreast.
 	for i, body in formation.bodies do
 		local rank = math.ceil((i - 1) / 3)
@@ -86,37 +93,46 @@ end
 local function stop()
 	if connection then connection:Disconnect() end
 	connection = nil
+	table.clear(shown)
+	table.clear(nearest)
 	table.clear(parts)
 	table.clear(frames)
 end
 
 local function tick(now: number)
 	local camera = workspace.CurrentCamera
+	local eye = if camera then camera.CFrame.Position else nil
 	local pending = false
+	table.clear(nearest)
 	for _, leg in legs do
+		if now >= leg.ends then continue end
+		pending = true
+		if not eye or eye.X < leg.minX or eye.X > leg.maxX or eye.Z < leg.minZ or eye.Z > leg.maxZ then continue end
 		local t = MarchPath.fraction(now, leg.started, leg.ends, leg.returning, leg.turn)
-		if now < leg.ends then pending = true end
-		leg.distance = math.huge
-		if t and camera then
-			local x, y, z, dx, dz = MarchPath.sample(leg.path, t)
-			local at = Vector3.new(x, y, z)
-			leg.distance = (camera.CFrame.Position - at).Magnitude
-			if leg.distance <= MarchPath.VISIBLE_RANGE then
-				local dir = if leg.returning then -1 else 1
-				leg.root = CFrame.lookAt(at, at + Vector3.new(dx * dir, 0, dz * dir))
-			end
-		end
+		if not t then continue end
+		local x, y, z, dx, dz = MarchPath.sample(leg.path, t)
+		local position = Vector3.new(x, y, z)
+		leg.distance = (eye - position).Magnitude
+		if leg.distance > MarchPath.VISIBLE_RANGE then continue end
+
+		-- Only the closest MAX_COLUMNS need a pose. Compare with the
+		-- worst candidate first, retaining the old distance / ID ordering.
+		local slot = #nearest + 1
+		while slot > 1 and nearer(leg, nearest[slot - 1]) do slot -= 1 end
+		if slot > MarchPath.MAX_COLUMNS then continue end
+		if #nearest == MarchPath.MAX_COLUMNS then table.remove(nearest) end
+		table.insert(nearest, slot, leg)
+		leg.position, leg.dx, leg.dz = position, dx, dz
 	end
-	table.sort(legs, nearer)
+
+	-- Retire displaced formations before spending their part budget.
+	for _, leg in shown do
+		if not table.find(nearest, leg) then clear(leg) end
+	end
+	shown, nearest = nearest, shown
 	table.clear(parts)
 	table.clear(frames)
-	for i, leg in legs do
-		if i > MarchPath.MAX_COLUMNS or leg.distance > MarchPath.VISIBLE_RANGE then clear(leg) end
-	end
-	for i = 1, math.min(MarchPath.MAX_COLUMNS, #legs) do
-		local leg = legs[i]
-		if leg.distance <= MarchPath.VISIBLE_RANGE then draw(leg, now) end
-	end
+	for _, leg in shown do draw(leg, now) end
 	if #parts > 0 then workspace:BulkMoveTo(parts, frames, Enum.BulkMoveMode.FireCFrameChanged) end
 	if not pending then stop() end
 end
@@ -145,7 +161,17 @@ local function readLeg(march: any, snapshot: any, prior: Leg?): Leg?
 	if count <= 0 then return nil end
 	local path = if prior and samePath then prior.path else MarchPath.build(snapshot.world.villages, march, Config)
 	if not path then return nil end
+	-- Every sample lies between waypoints. Include the entire detour,
+	-- plus a small rounding margin for Roblox Vector3 coordinates.
+	local minX, maxX, minZ, maxZ = math.huge, -math.huge, math.huge, -math.huge
+	for _, point in path.points do
+		minX, maxX = math.min(minX, point.x), math.max(maxX, point.x)
+		minZ, maxZ = math.min(minZ, point.z), math.max(maxZ, point.z)
+	end
+	local reach = MarchPath.VISIBLE_RANGE + 1
 	return {
+		minX = minX - reach, maxX = maxX + reach, minZ = minZ - reach, maxZ = maxZ + reach,
+		position = Vector3.zero, dx = 0, dz = 0,
 		march = march, path = path, started = started, ends = ends,
 		returning = returning, turn = march.returnFromFraction or 1,
 		count = count, color = Color3.fromHex(snapshot.kingdom.color),
@@ -175,8 +201,8 @@ function MarchColumns.update(snapshot: any, serverNow: () -> number)
 	end
 end
 
--- Read-only view for the war table. The renderer owns and reorders this
--- array, so the map should retain only the individual legs it displays.
+-- All private legs remain available to the war table, including culled
+-- formations. This array is rebuilt in place when a snapshot arrives.
 function MarchColumns.activeLegs(): { Leg }
 	return legs
 end

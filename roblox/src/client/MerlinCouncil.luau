@@ -80,7 +80,7 @@ local function bar(parent: Instance, name: string, ms: number, limit: number, sc
 	local track = box(line, "Track", Color3.fromRGB(57, 67, 87), 6)
 	track.Size = UDim2.new(1, -136, 0, 7)
 	track.Position = UDim2.fromOffset(60, 10)
-	local fill = box(track, "Elapsed", if name == "Road" then gold else sage, 7)
+	local fill = box(track, "Elapsed", if name == "Road" or name == "Ash" then gold else sage, 7)
 	fill.Size = UDim2.fromScale(ms / scale, 1)
 	local tick = box(track, "Deadline", cream, 8)
 	tick.Position = UDim2.new(limit / scale, -1, 0, -5)
@@ -222,7 +222,33 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			local hill = box(body, "Pendragon", ink, 6)
 			hill.LayoutOrder = 0
 			hill.Size = UDim2.new(1, -8, 0, 136)
-			BeaconScene.mount(hill, page.lit)
+			local points = BeaconScene.mount(hill, page.lit)
+			-- Both the brazier and its matching footer control cast the same
+			-- local spell. Ignore a second touch on the old page after rewind.
+			if not page.lit then
+				for _, id in { "oak", "ash" } do
+					local point = points[id]
+					local cast = button(hill, "Cast_" .. id, "", false, function()
+						if revision == current and reading and chapter and chapter.choose(id) then draw() end
+					end)
+					cast.Size = UDim2.fromOffset(64, 94)
+					cast.Position = UDim2.new(0.5, math.round(point.X) - 32, 0, math.round(point.Y) - 32)
+					cast.BackgroundTransparency = 1
+					cast.Selectable = false -- the footer remains reachable with a gamepad
+					local caption = label(cast, "TowerName", string.upper(id), 12, cream)
+					caption.Size = UDim2.new(1, 0, 0, 20)
+					caption.Position = UDim2.new(0, 0, 1, -20)
+					caption.TextXAlignment = Enum.TextXAlignment.Center
+					caption.BackgroundTransparency, caption.BackgroundColor3 = 0.1, ink
+					round(caption, 5)
+				end
+			end
+			local clock = page.clock
+			paragraph(4, "BeatBell", "Beat the white line   ·   " .. Story.time(clock.remainingMs), 14, sage)
+			local chart = box(body, "RaceHome", ink, 6)
+			chart.LayoutOrder, chart.Size = 5, UDim2.new(1, -8, 0, 55)
+			bar(chart, "Oak", clock.oak.returnMs, clock.remainingMs, page.span, 0)
+			bar(chart, "Ash", clock.ash.returnMs, clock.remainingMs, page.span, 28)
 		elseif not carving and (train or chapter) then
 			-- Put the optional spells within reach before the chart. Neither
 			-- chapter depends on the road choice or consumes a permanent turn.
@@ -249,7 +275,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 				if split then light.Position = UDim2.new(0.5, 3, 0, 0) end
 			end
 		end
-		local foot = label(leaf, "Foot", if carving then "A carving on the old road" else "Practice only. No troops spent.", 13, muted)
+		local foot = label(leaf, "Foot", if carving then "A carving on the old road" elseif reading and not page.lit then "Practice only. Tap a tower to cast." else "Practice only. No troops spent.", 13, muted)
 		foot.Size = UDim2.new(1, 0, 0, 24)
 		foot.Position = UDim2.new(0, 0, 1, -78)
 		local first: TextButton? = nil

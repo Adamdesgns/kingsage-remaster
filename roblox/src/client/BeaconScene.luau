@@ -128,6 +128,11 @@ function Scene.mount(parent: Frame, lit: string?)
 		piece("Step", v(1.9 + i * 0.43, 0.16, 1.44), at(0, -0.22 - i * 0.06, 1.18 + i * 1.48), slate)
 	end
 
+	-- Positions are relative to the horizontal center of the glass. With
+	-- vertical FOV fixed, changing its width alone cannot shift a target.
+	local targets: { [string]: Vector2 } = {}
+	local height = parent.Size.Y.Offset
+	local focus = 0.5 * height / math.tan(math.rad(camera.FieldOfView / 2))
 	local function beacon(name: string, side: number)
 		local x, z = side * 8.45, 1.68
 		local hot = name == lit
@@ -141,7 +146,10 @@ function Scene.mount(parent: Frame, lit: string?)
 		drum(name .. "Cap", x, 2.79, z, 4.31, 0.49, stone)
 		drum(name .. "Stem", x, 3.45, z, 0.78, 1.01, iron)
 		drum(name .. "Bowl", x, 4.03, z, 2.4, 0.63, iron)
-		drum(name .. "Rim", x, 4.38, z, 2.68, 0.2, if hot then rgb(255, 166, 37) else brass, if hot then neon else nil)
+		local rim = v(x, 4.38, z)
+		local point = camera.CFrame:PointToObjectSpace(rim)
+		targets[name] = Vector2.new(-point.X * focus / point.Z, 0.5 * height + point.Y * focus / point.Z)
+		drum(name .. "Rim", rim.X, rim.Y, rim.Z, 2.68, 0.2, if hot then rgb(255, 166, 37) else brass, if hot then neon else nil)
 		piece(name .. "Banner", v(1.15, 1.96, 0.14), at(x, 1.48, z + 1.94), if side < 0 then rgb(50, 137, 132) else red)
 		if not hot then return end
 
@@ -169,6 +177,7 @@ function Scene.mount(parent: Frame, lit: string?)
 	beacon("oak", -1)
 	beacon("ash", 1)
 	sky.Parent = parent
+	return targets
 end
 
 return Scene
