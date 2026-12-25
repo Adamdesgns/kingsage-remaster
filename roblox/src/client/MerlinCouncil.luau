@@ -144,6 +144,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 	addChapter("WinterRoad", "The Winter Road", "WINTER", "WinterMemory", "WinterMap")
 	addChapter("LakeDebt", "The Lake’s Debt", "THE LAKE", "LakeMemory", "LakeScene")
 	addChapter("ColdSupper", "The King Who Waited", "THE HALL", "SupperMemory", "SupperScene")
+	addChapter("EmptySaddle", "The Empty Saddle", "STABLES", "SaddleMemory", "StableScene")
 	local frame = box(gui, "MerlinCouncil", ink, 5)
 	frame.Active = true
 	frame.AnchorPoint = Vector2.new(0, 0)
@@ -159,7 +160,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		local a, b = GuiService:GetGuiInset()
 		local size = camera.ViewportSize - a - b
 		local width = math.clamp(math.floor(size.X) - 20, 1, 464)
-		local height = math.clamp(math.floor(size.Y) - 20, 1, if carving then 298 elseif reading or tale then 524 else 428)
+		local height = math.clamp(math.floor(size.Y) - 20, 1, if carving then 298 elseif reading or tale or #library > 2 then 524 else 428)
 		frame.Size = UDim2.fromOffset(width, height)
 		frame.Position = UDim2.fromOffset(a.X + math.floor((size.X - width) / 2), a.Y + size.Y - height - 10)
 	end
@@ -185,6 +186,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		local winter = volume and volume.id == "WinterRoad"
 		local lake = volume and volume.id == "LakeDebt"
 		local supper = volume and volume.id == "ColdSupper"
+		local saddle = volume and volume.id == "EmptySaddle"
 		local page: any = if tale then tale.page() elseif reading and chapter then chapter.page() else story.page()
 		local old = frame:FindFirstChild("Leaf")
 		if old then old:Destroy() end
@@ -200,7 +202,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		local speaker = label(leaf, "Speaker", if volume then "MERLIN    /    " .. volume.title elseif reading then "MERLIN    /    BEACON" elseif carving then "SALTMARSH" else "MERLIN    /    SALTMARSH", 12, gold)
 		speaker.Size = UDim2.new(1, -70, 0, 24)
 		if tale then
-			local note = label(leaf, if supper then "Watch" elseif lake then "Riders" else "FirstRide", page.note, 13, sage)
+			local note = label(leaf, if saddle then "StableCount" elseif supper then "Watch" elseif lake then "Riders" else "FirstRide", page.note, 13, sage)
 			note.Position, note.Size = UDim2.fromOffset(0, 24), UDim2.new(1, -70, 0, 21)
 		elseif reading then
 			local moment = label(leaf, "Bell", "Bell held   ·   " .. tostring(page.moment - 1) .. "s earlier", 13, sage)
@@ -257,7 +259,12 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 				draw()
 			end
 		end
-		if supper then
+		if saddle then
+			local yard = box(body, "StableYard", ink, 6)
+			yard.LayoutOrder, yard.Size = 0, UDim2.new(1, -8, 0, 142)
+			local ok = pcall(volume.mount, yard, page.home, page.ally, page.travelling)
+			if not ok then yard:Destroy() end
+		elseif supper then
 			local hall = box(body, "KingHall", ink, 6)
 			hall.LayoutOrder, hall.Size = 0, UDim2.new(1, -8, 0, 142)
 			local ok = pcall(volume.mount, hall, page.stage, page.post, page.held)
@@ -343,16 +350,19 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			if #library > 0 then
 				local tales = box(body, "RoadTales", ink, 6)
 				tales.LayoutOrder = 0
-				tales.Size = UDim2.new(1, -8, 0, if #library == 3 then 60 else 48)
+				local rows = math.ceil(#library / 2)
+				tales.Size = UDim2.new(1, -8, 0, 54 * rows - 6)
 				for i, entry in library do
 					local link = button(tales, entry.id, entry.name, false, function()
 						if current ~= revision then return end
 						tale, volume = entry.begin(), entry
 						draw()
 					end)
-					local offset = (i - 1) / #library
-					link.Position = UDim2.new(offset, 6 * offset, 0, 0)
-					link.Size = UDim2.new(1 / #library, 6 / #library - 6, 1, 0)
+					local row = (i - 1) // 2
+					local across = math.min(2, #library - row * 2)
+					local offset = ((i - 1) % 2) / across
+					link.Position = UDim2.new(offset, 6 * offset, 0, 54 * row)
+					link.Size = UDim2.new(1 / across, 6 / across - 6, 0, 48)
 				end
 			end
 			if chapter then
@@ -366,6 +376,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			end
 		end
 		local hint = if carving then "A carving on the old road"
+			elseif saddle then "Practice only. No real trade."
 			elseif supper then "Practice only. No city orders saved."
 			elseif lake then "Practice only. No stone spent."
 			elseif winter then "Practice   ·   Minutes and seconds"

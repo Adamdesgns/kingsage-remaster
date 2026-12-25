@@ -42,6 +42,24 @@ local forecast = process.exec("node", { "--experimental-strip-types", "--input-t
 assert(forecast.ok, forecast.stderr)
 assert(serde.encode("json", Winter.ink) == serde.encode("json", serde.decode("json", forecast.stdout)),
 	"The printed roads have drifted from the generated atlas")
+local Saddle = require("../src/client/SaddleMemory")
+local market = process.exec("node", { "--experimental-strip-types", "--input-type=module", "-e",
+	"import { EMPTY_SADDLE_MEMORY } from './packages/game-core/src/horse-market-rehearsal.ts'; console.log(JSON.stringify(EMPTY_SADDLE_MEMORY))" })
+assert(market.ok, market.stderr)
+assert(serde.encode("json", Saddle.ink) == serde.encode("json", serde.decode("json", market.stdout)),
+	"Stable clocks and choices must match the isolated horse offer")
+do
+	local s = Saddle.begin()
+	assert(not s.choose("farSight") and not s.choose("weigh") and not s.choose("fullPair"))
+	assert(s.choose("sendPair") and not s.choose("reserve") and not s.choose("weigh"))
+	assert(s.page().travelling and s.page().home == 0 and s.page().ally == 0)
+	assert(s.choose("farSight") and not s.choose("farSight"))
+	assert(s.page().ally == 2 and not s.choose("weigh") and not s.choose("resetSaddle"))
+	assert(s.choose("rewindSaddle") and s.choose("reserve") and s.page().home == 2)
+	assert(s.choose("weigh") and not s.choose("rewindSaddle") and s.choose("fullPair"))
+	assert(s.choose("resetSaddle") and s.choose("reserve") and not s.choose("weigh"))
+end
+print("PASS  both stables agree with the simulated delivery and lost controls cannot duplicate the pair")
 local Supper = require("../src/client/SupperMemory")
 local restored = process.exec("node", { "--experimental-strip-types", "scripts/check-standing-practice.mjs", "--json" })
 assert(restored.ok, restored.stderr)
@@ -204,24 +222,24 @@ local latest: any = { status = "online", snapshot = { merlinMemory = memory } }
 local info = {}
 local trials, drills = 0, 0
 local mapFault = false
-local supperFault = false
-local actualSupper = luau.load(fs.readFile("roblox/src/client/SupperScene.luau"), { environment = {
-	Instance = { new = create }, Color3 = rb.Color3, ColorSequence = rb.ColorSequence,
-	Vector2 = rb.Vector2, Enum = rb.Enum, UDim = rb.UDim, UDim2 = rb.UDim2,
-} })()
-local lakeFault = false
-local actualLake = luau.load(fs.readFile("roblox/src/client/LakeScene.luau"), { environment = {
-	Instance = { new = create }, Color3 = rb.Color3, ColorSequence = rb.ColorSequence,
-	Vector2 = rb.Vector2, Enum = rb.Enum, UDim = rb.UDim, UDim2 = rb.UDim2,
-} })()
-local actualMap = luau.load(fs.readFile("roblox/src/client/WinterMap.luau"), { environment = {
-	Instance = { new = create }, Color3 = rb.Color3, ColorSequence = rb.ColorSequence,
-	Vector2 = rb.Vector2, Enum = rb.Enum, UDim = rb.UDim, UDim2 = rb.UDim2,
-} })()
+local supperFault, lakeFault, stableFault = false, false, true
+local function loadArt(name)
+	return luau.load(fs.readFile("roblox/src/client/" .. name .. ".luau"), { environment = {
+		Instance = { new = create }, Color3 = rb.Color3, ColorSequence = rb.ColorSequence,
+		Vector2 = rb.Vector2, Enum = rb.Enum, UDim = rb.UDim, UDim2 = rb.UDim2,
+	} })()
+end
+local actualSupper, actualStable = loadArt("SupperScene"), loadArt("StableScene")
+local actualLake, actualMap = loadArt("LakeScene"), loadArt("WinterMap")
 local env: any = {
 	game = { GetService = function(_, key) return assert(services[key], key) end },
 	workspace = world, script = { Parent = { WaitForChild = function(_, key) return key end, FindFirstChild = function(_, key) return key end } },
 	require = function(key)
+		if key == "SaddleMemory" then return Saddle end
+		if key == "StableScene" then
+			if stableFault then error("Missing stable scene") end
+			return actualStable
+		end
 		if key == "SupperMemory" then return Supper end
 		if key == "SupperScene" then
 			if supperFault then error("Missing illustration") end
@@ -423,6 +441,10 @@ assert(not find("ColdSupper") and node("LakeDebt").Position.X.Scale == 0.5 and n
 press("CloseStory")
 supperFault = false
 speak()
+assert(not find("EmptySaddle") and node("ColdSupper").Size.X.Scale == 1 and node("ColdSupper").Position.Y.Offset == 54)
+press("CloseStory")
+stableFault = false
+speak()
 local spells = node("PlayAsMerlin")
 assert(spells.LayoutOrder < node("Heading").LayoutOrder and spells.Size.Y.Offset >= 44)
 assert(node("LastLight").Position.X.Scale == 0.5 and node("MagicLesson").Size.X.Scale == 0.5)
@@ -431,15 +453,66 @@ local previous = node("Line").Text
 local function roadButton(id) return assert(node("Leaf"):FindFirstChild(id)) end
 local function mapButton(id) return assert(node("WinterMap"):FindFirstChild(id)) end
 for _, width in { 268, 292, 338, 432 } do
-	local right = -6
-	for _, id in { "WinterRoad", "LakeDebt", "ColdSupper" } do
-		local link = node(id)
-		local x = link.Position.X.Scale * width + link.Position.X.Offset
-		local w = link.Size.X.Scale * width + link.Size.X.Offset
-		assert(x >= right + 5.9 and w >= 85 and link.Parent.Size.Y.Offset >= 58)
-		right = x + w
+	for row, ids in { { "WinterRoad", "LakeDebt" }, { "ColdSupper", "EmptySaddle" } } do
+		local right = -6
+		for _, id in ids do
+			local link = node(id)
+			local x = link.Position.X.Scale * width + link.Position.X.Offset
+			local w = link.Size.X.Scale * width + link.Size.X.Offset
+			local y, h = link.Position.Y.Offset, link.Size.Y.Offset
+			assert(x >= right + 5.9 and w >= 130 and h >= 44)
+			assert(y == (row - 1) * 54 and y + h <= link.Parent.Size.Y.Offset)
+			right = x + w
+		end
+		assert(math.abs(right - width) < 0.01)
 	end
-	assert(math.abs(right - width) < 0.01)
+end
+do
+	local function countHorses(name)
+		local group = node("StableScene"):FindFirstChild(name)
+		if not group then return 0 end
+		local n = 0
+		for _, child in group:GetDescendants() do
+			if child.Name == "Horse" then n += 1 end
+		end
+		return n
+	end
+	local function herd(rowan, road, elin)
+		assert(countHorses("Rowan") == rowan and countHorses("RoadPair") == road and countHorses("Elin") == elin,
+			"the picture and the two stable receipts disagree")
+	end
+	press("EmptySaddle")
+	herd(2, 0, 0)
+	assert(node("Heading").Text == "The Empty Saddle" and node("Foot").Text:find("No real trade"))
+	assert(node("StableYard"):FindFirstChild("StableScene"))
+	local stalePair = node("sendPair")
+	press("reserve")
+	herd(2, 0, 0)
+	assert(node("Line").Text:find("No payment") and not find("weigh"))
+	press("rewindSaddle")
+	stalePair.Activated:fire()
+	press("sendPair")
+	herd(0, 2, 0)
+	assert(node("Line").Text:find("10s") and node("Line").Text:find("40s"))
+	assert(node("StableCount").Text == "Two on the road" and not find("reserve"))
+	local staleRoad = node("farSight")
+	press("farSight")
+	herd(0, 0, 2)
+	assert(node("StableCount").Text:find("Rowan 0") and node("StableCount").Text:find("Elin 2"))
+	assert(node("Line").Text:find("10s left"))
+	press("weigh")
+	staleRoad.Activated:fire()
+	assert(node("firstHorse").Text == "2h 30m" and node("fullPair").Text == "5h")
+	press("firstHorse")
+	assert(node("Line").Text:find("One horse") and not find("resetSaddle"))
+	press("weigh")
+	press("fullPair")
+	assert(node("Line").Text:find("5h") and node("StableCount").Text:find("At bell"))
+	press("resetSaddle")
+	herd(2, 0, 0)
+	press("book")
+	assert(node("Line").Text == previous)
+	print("PASS  Empty Saddle, both futures, the delivery clock, rewind, herd recovery and return")
 end
 do
 	press("ColdSupper")
