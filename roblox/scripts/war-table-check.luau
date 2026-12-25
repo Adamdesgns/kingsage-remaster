@@ -80,6 +80,8 @@ local function hasText(text: string): boolean
 	return false
 end
 local timers: { () -> () } = {}
+local queued: (() -> ())? = nil
+local suspend = false
 local function noop() end
 local banner: any = { Activated = {} }
 function banner.Activated:Connect(callback) banner.click = callback end
@@ -97,7 +99,9 @@ local environment = {
 	UDim = rb.UDim, UDim2 = rb.UDim2, addCorner = noop, addStroke = noop, toast = function(line) table.insert(messages, line) end,
 	os = { clock = function() return now end },
 	task = {
-		spawn = function(callback) callback() end,
+		spawn = function(callback)
+			if suspend then queued = callback else callback() end
+		end,
 		defer = function(callback) callback() end,
 		delay = function(_, callback) table.insert(timers, callback) end,
 	},
@@ -190,6 +194,42 @@ assert(button("Review") and #requests == 0, "Review did not expire safely")
 print("PASS  changing route, conquest, plan or tab and waiting invalidate review")
 
 press("Review")
+local early = assert(button("Send now")).click
+environment.latest.status = "offline"
+early()
+assert(#requests == 0, "an offline confirmation launched an attack")
+environment.latest.status = "online"
+refresh()
+assert(button("Review"), "review survived a lost connection")
+local staleReview = assert(button("Review")).click
+refresh()
+staleReview()
+assert(not button("Send now"), "a replaced review button armed the order")
+press("Review")
+local staleSend = assert(button("Send now")).click
+refresh()
+staleSend()
+assert(#requests == 0 and button("Send now"), "an old panel launched the attack")
+suspend = true
+press("Send now")
+assert(queued and #requests == 0)
+environment.latest.outdated = true
+assert(queued)()
+assert(#requests == 0, "a queued confirmation survived an incompatible client")
+environment.latest.outdated = false
+refresh()
+press("Review")
+press("Send now")
+environment.latest.status = "offline"
+paintWatch()
+environment.latest.status = "online"
+paintWatch()
+assert(queued)()
+assert(#requests == 0, "a queued confirmation survived a disconnect and rejoin")
+suspend = false
+refresh()
+assert(button("Review"))
+press("Review")
 local send = assert(button("Send now")).click
 send()
 send()
@@ -201,7 +241,7 @@ assert(order.expectedGuard == 12 and order.expectedOwner == "theirs" and order.e
 assert(order.expectedTravelSeconds == 30, "the reviewed woods ETA was missing")
 local army = order.expectedArmy
 assert(army.spear == 7 and army.archer == 2 and army.scout == 0 and army.ram == 0 and army.noble == 0)
-print("PASS  one confirmed launch carries the reviewed army and destination")
+print("PASS  only a current review launches, including after a panel replacement or connection change")
 
 -- Defending players only get a recall suggestion while the column can
 -- still turn in time. Check timing again at the tap, between heartbeats.

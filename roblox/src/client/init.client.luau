@@ -1021,8 +1021,16 @@ local function exitTableView()
 	refreshHudModeVisibility()
 end
 
+-- An order waiting for a scheduler turn cannot outlive a disconnect,
+-- even when the realm recovers before that turn starts.
+local connectionRevision = 0
 local function invokeQueue(request: { [string]: any })
+	local revision = connectionRevision
 	task.spawn(function()
+		if revision ~= connectionRevision or latest.status ~= "online" or latest.outdated then
+			toast("Connection changed. Review the order again.", false)
+			return
+		end
 		local ok, result = pcall(function()
 			return queueCommand:InvokeServer(request)
 		end)
@@ -1763,7 +1771,12 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 				local label = if conquering then string.format("Conquer · %d Count%s", counts, if counts == 1 then "" else "s") else "Raid · Spies stay"
 				local send = actionRow(scroll, nextOrder(), label, if armed then "Send now" else "Review",
 					if armed then Color3.fromRGB(165, 58, 42) else Color3.fromRGB(112, 80, 47), function()
-						if not inTableView or orders.target ~= targetId then return end
+						if not inTableView or activeTab ~= "war" or practiceOpen or scroll.Parent ~= tablePanel
+							or orders.target ~= targetId then return end
+						if latest.status ~= "online" or latest.outdated or not myVillage(villageId) then
+							disarmAttack()
+							return
+						end
 						if armed and (orders.army ~= reviewedArmy or os.clock() - orders.armedAt >= 8) then return end
 						if not armed then
 							orders.army, orders.armedAt = army, os.clock()
@@ -2644,6 +2657,8 @@ local watchRecallConfirming = false
 local function refreshBattleCall()
 	watchRecallId, watchRecallContext, watchRecallConfirming = nil, nil, false
 	if inBattleView or latest.status ~= "online" or latest.outdated then
+		if latest.status ~= "online" or latest.outdated then connectionRevision += 1 end
+		disarmAttack()
 		armedRecallId, armedRecallContext = nil, nil
 		battleCall.Visible = false
 		return

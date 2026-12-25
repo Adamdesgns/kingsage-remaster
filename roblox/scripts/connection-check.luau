@@ -108,7 +108,7 @@ local function bannerClient(now: () -> number)
 		stateSync = { OnClientEvent = { Connect = function(_, callback) listener = callback end } },
 		latest = latest, banner = banner, battleCall = battleCall,
 		outdatedModal = {}, holding = {}, holdingLabel = {},
-		interruptStory = ignore, announceNewReports = ignore, MerlinCouncil = { holds = ignore },
+		connectionRevision = 0, interruptStory = ignore, disarmAttack = ignore, announceNewReports = ignore, MerlinCouncil = { holds = ignore },
 		localDetails = { { GetDescendants = function() return prompts end } },
 		refreshSmithy = ignore, MarchColumns = { update = capture("marches") },
 		Paddock = { update = capture("herd") }, Villagers = { update = capture("town") },
