@@ -1008,6 +1008,19 @@ for _, width in { 320, 390 } do
 			assert(find(echo, "GateState").Text == "OPEN")
 			assert(find(echo, "eastTowerRange").Visible == (key == "gate"))
 			assert(not text(echo, "FORT TAKEN") and not text(echo, "FORT HELD"))
+			assert(not text(echo, "gate bolt") and not text(echo, "different landing"), "Echo revealed the final dialogue")
+			assert(not text(echo, "Defend the fort with Elin"), "Echo revealed the victory shortcut")
+			assert(not text(echo, "moving to the next stage"), "Echo must stay paused")
+			assert(text(echo, "Choose End"), "Echo needs a clear way back to the whole vision")
+			if key == "riders" and result ~= memory and result ~= results.eastTower then
+				local earlier = find(echo, "EarlierEvent")
+				assert(math.abs(earlier.Position.X.Scale - 0.72) < 0.001)
+				assert(math.abs(earlier.Position.Y.Scale - 0.66) < 0.001)
+				assert(text(echo, "Diamond = before. Circle = now."))
+				assert(text(echo, memory.phaseEvents[9].text))
+			else
+				assert(not text(echo, "Diamond = before. Circle = now."))
+			end
 			local marker = find(echo, "ServerEvent")
 			local point = result.phaseEvents[step].position
 			assert(math.abs(marker.Position.X.Scale - point.x / 100) < 0.001)
@@ -1022,6 +1035,13 @@ for _, width in { 320, 390 } do
 		drainTasks()
 		assert(text(ending, if expected == "enteredFort" then "FORT TAKEN" else "FORT HELD"))
 		assert(text(ending, result.phaseEvents[#result.phaseEvents].text))
+		assert(not text(ending, "Choose End"))
+		if result ~= memory then
+			assert(text(ending, "Held, 23 lost"), "End did not restore the first vision's score")
+			assert(text(ending, if expected == "enteredFort" then "Taken, 15 lost" else "Held"))
+		end
+		assert((text(ending, "Defend the fort with Elin") ~= nil) == (expected == "enteredFort"))
+		assert((text(ending, "gate bolt") ~= nil) == (expected == "enteredFort"))
 		assert(math.abs(find(ending, "ServerEvent").Position.Y.Scale - 0.12) < 0.001)
 		assert(#sent == count and fingerprint(c:_request()) == route)
 	end
@@ -1049,6 +1069,7 @@ for _, width in { 320, 390 } do
 				assert(c.revealedEvents == 4)
 			else
 				assert(text(screen(), "different landing"))
+				checkEcho(c.result, "blockedAtWall")
 			end
 		end
 		press("Rewind")

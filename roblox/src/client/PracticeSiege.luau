@@ -305,7 +305,7 @@ function Controller:_defend(wave: number)
 	if self.busy or self.drawing or not self.trial then return end
 	self.trial.drill = Drill.new()
 	self.trial.drill.wave = wave
-	self.trial.anchor = nil
+	self.trial.anchor, self.trial.review, self.trial.account = nil, nil, nil
 	self.routes, self.objectives = Drill.orders(wave, Config, Trial)
 	self.result = nil
 	self.status = "You defend. Choose a post to test. No city settings change."
@@ -357,6 +357,7 @@ function Controller:_aim(id: string)
 	local trial = self.trial
 	if not trial or trial.drill or not trial.first or self.busy or not self.visible then return end
 	trial.anchor, trial.last, trial.echo = id, nil, nil
+	trial.review, trial.account = nil, nil
 	self.routes, self.objectives = Trial.plan(id)
 	self.result = nil
 	self.replayToken += 1
@@ -372,10 +373,12 @@ function Controller:_rewind()
 	self.replayToken += 1
 	self.busy = false
 	trial.anchor, trial.last, trial.echo = nil, nil, nil
+	trial.review = nil
 	self.routes, self.objectives = Trial.plan(nil)
 	self.result, self.revealedEvents = trial.first, #trial.first.phaseEvents
 	local event = Trial.wall(trial.first)
 	self.status = "Time unwinds. " .. (if event then event.text else "The first vision returns.")
+	trial.account = self.status
 	self.refresh()
 end
 
@@ -468,7 +471,7 @@ function Controller:_drawRoutes()
 		current = Trial.wall(self.result) or current
 	end
 	if current and typeof(current.position) == "table" then
-		local review = self.comparison
+		local review = if self.trial then self.trial.review else self.comparison
 		if review and review.jump == self.revealedEvents and review.previous then
 			local before = feature(layer, "EarlierEvent", review.previous, Color3.fromRGB(163, 220, 242), 28, 28)
 			before.BackgroundTransparency, before.Rotation, before.ZIndex = 1, 45, 6
@@ -697,6 +700,8 @@ function Controller:_acceptResult(result: any)
 			self.status = Drill.describe(drill, self.result, Review)
 		else
 			self.status = Trial.read(self.trial, self.result)
+			self.trial.account = self.status
+			self.trial.review = if self.trial.last then Review.compare(self.trial.first, self.result, Config.SQUADS) else nil
 		end
 		self.revealedEvents = #self.result.phaseEvents
 		self.refresh()
@@ -829,6 +834,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 	local chosen = assert(Config.objective(self.objectives[self.selectedSquad]))
 	local trial = self.trial
 	local drill = trial and trial.drill
+	local echoPaused = trial and not drill and self.result and self.revealedEvents < #self.result.phaseEvents
 	if drill then
 		label(root, "CAPTAIN ELIN    /    WAVE " .. tostring(drill.wave) .. " OF 2", 16, true)
 		label(root, Drill.brief(drill.wave), 14)
@@ -842,7 +848,8 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 		portrait.BackgroundColor3 = Color3.fromRGB(36, 45, 71)
 		portrait.Parent = scene
 		Effigy.mount(portrait, trial.source, self.busy)
-		local prompt = label(scene, Trial.prompt(trial), 14, true)
+		local guidance = if echoPaused then "Echo holds this moment. Choose End to see the whole vision." else Trial.prompt(trial)
+		local prompt = label(scene, guidance, 14, true)
 		prompt.LayoutOrder = 2
 		prompt.Size = UDim2.new(1, -84, 1, 0)
 		prompt.TextYAlignment = Enum.TextYAlignment.Center
@@ -1074,7 +1081,8 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 						if self.uiRevision ~= revision or self.result ~= result or self.busy or self.drawing then return end
 						trial.echo = key
 						self.revealedEvents = step
-						self.status = string.format("Echo   /   %d of %d\n%s", step, #result.phaseEvents, result.phaseEvents[step].text)
+						self.status = if key == "end" then trial.account
+							else string.format("Echo   /   %d of %d\n%s", step, #result.phaseEvents, result.phaseEvents[step].text)
 						self.refresh()
 					end)
 					cast.Name, cast.LayoutOrder = "Echo_" .. key, index
@@ -1142,6 +1150,12 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 			label(root, string.format("%d / %d   ·   %s", here, count, string.upper(cue.phase)), 14, true)
 		end
 	end
+	if echoPaused and trial.review and trial.review.jump == self.revealedEvents then
+		local review = trial.review
+		local comparison = card(root, Color3.fromRGB(27, 51, 53))
+		if review.previous then label(comparison, "Diamond = before. Circle = now.", 14, true) end
+		label(comparison, review.reason, 14)
+	end
 	if self.result and not trial and self.comparison then
 		local review = self.comparison
 		local summary = card(root, Color3.fromRGB(27, 51, 53))
@@ -1177,7 +1191,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 		submit.AutoButtonColor = not self.busy
 	end
 	if trial and not drill and trial.first then
-		if trial.last and trial.last.outcome == "attackerWin" then
+		if not echoPaused and trial.last and trial.last.outcome == "attackerWin" then
 			local defend = button(root, "Defend the fort with Elin", Color3.fromRGB(43, 94, 83), function()
 				if self.uiRevision ~= revision or self.busy then return end
 				self:_defend(1)
@@ -1243,7 +1257,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 				label(eventCard, phase .. (if loss > 0 then "  ·  " .. loss .. " lost" else ""), 12, true)
 				label(eventCard, tostring(event.text or "The realm returned no reason for this stage."), 14)
 			end
-			if self.revealedEvents < #events then
+			if self.revealedEvents < #events and not echoPaused then
 				label(root, if self.manual then "Paused. Choose Next to continue." else "The assault is moving to the next stage…", 13)
 			end
 		end
