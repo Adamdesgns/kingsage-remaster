@@ -1009,6 +1009,7 @@ for _, width in { 320, 390 } do
 			assert(find(echo, "eastTowerRange").Visible == (key == "gate"))
 			assert(not text(echo, "FORT TAKEN") and not text(echo, "FORT HELD"))
 			assert(not text(echo, "gate bolt") and not text(echo, "different landing"), "Echo revealed the final dialogue")
+			assert(not text(echo, "You foresaw"), "Echo revealed the prediction result too early")
 			assert(not text(echo, "Defend the fort with Elin"), "Echo revealed the victory shortcut")
 			assert(not text(echo, "moving to the next stage"), "Echo must stay paused")
 			assert(text(echo, "Choose End"), "Echo needs a clear way back to the whole vision")
@@ -1038,6 +1039,7 @@ for _, width in { 320, 390 } do
 		assert(not text(ending, "Choose End"))
 		if result ~= memory then
 			assert(text(ending, "Held, 23 lost"), "End did not restore the first vision's score")
+			assert(text(ending, "You foresaw"), "End lost the original prediction")
 			assert(text(ending, if expected == "enteredFort" then "Taken, 15 lost" else "Held"))
 		end
 		assert((text(ending, "Defend the fort with Elin") ~= nil) == (expected == "enteredFort"))
@@ -1053,6 +1055,16 @@ for _, width in { 320, 390 } do
 		else press("Land_" .. id) end
 		assert(c.trial.anchor == id and #sent == before and not c.result)
 		local nextView = screen()
+		local plan = fingerprint(c:_request())
+		local guess = if width == 320 then "enteredFort" else "blockedAtWall"
+		local chosen = find(nextView, "Predict_" .. guess)
+		assert(dimension(chosen, "Y", 700) >= 44 and not c.trial.prediction)
+		chosen.Activated:Fire()
+		nextView = screen()
+		chosen.Activated:Fire()
+		assert(c.trial.prediction == guess and #sent == before, "a stale prediction toggled the choice")
+		assert(fingerprint(c:_request()) == plan and c:_request().prediction == nil)
+		assert(find(nextView, "Predict_" .. guess).Text:find("✓"))
 		assert(text(nextView, "Cast Waylight"))
 		find(nextView, "SubmitPracticeSiege").Activated:Fire()
 		assert(#sent == before + 1)
@@ -1060,7 +1072,10 @@ for _, width in { 320, 390 } do
 		answer(#sent, id)
 		assert(c.trial.last and c.trial.first == memory)
 		if results then
-			assert(c.status:find(trialModule.wall(results[id]).text, 1, true))
+			local observed = trialModule.wall(results[id])
+			assert(c.status:find(observed.text, 1, true))
+			assert(c.status:find(if guess == observed.code then "You saw it coming" else "Look again at the wall"))
+			assert(not text(screen(), "Will the Riders get inside?"))
 			if id == "gate" then
 				assert(c.status:find("Held, 23 lost") and c.status:find("Taken, 15 lost"))
 				assert(text(screen(), "gate bolt"))
@@ -1074,12 +1089,20 @@ for _, width in { 320, 390 } do
 		end
 		press("Rewind")
 		assert(c.result == memory and not c.trial.last and not c.trial.anchor and #sent == before + 1)
+		assert(not c.trial.prediction and not text(screen(), "You foresaw"))
 		assert(c.revealedEvents == #memory.phaseEvents)
 		if results then assert(text(screen(), "FORT HELD")) end
 	end
 	old.Activated:Fire()
 	assert(not c.trial.anchor)
 	press("Land_gate")
+	press("Predict_enteredFort")
+	press("Land_westTower")
+	assert(not c.trial.prediction, "changing the landing kept the old guess")
+	press("Land_gate")
+	press("Predict_blockedAtWall")
+	press("Predict_blockedAtWall")
+	assert(not c.trial.prediction, "a prediction could not be cleared")
 	press("SubmitPracticeSiege")
 	local pending = #sent
 	press("Rewind")

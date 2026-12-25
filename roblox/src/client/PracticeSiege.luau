@@ -306,6 +306,7 @@ function Controller:_defend(wave: number)
 	self.trial.drill = Drill.new()
 	self.trial.drill.wave = wave
 	self.trial.anchor, self.trial.review, self.trial.account = nil, nil, nil
+	self.trial.prediction = nil
 	self.routes, self.objectives = Drill.orders(wave, Config, Trial)
 	self.result = nil
 	self.status = "You defend. Choose a post to test. No city settings change."
@@ -357,6 +358,7 @@ function Controller:_aim(id: string)
 	local trial = self.trial
 	if not trial or trial.drill or not trial.first or self.busy or not self.visible then return end
 	trial.anchor, trial.last, trial.echo = id, nil, nil
+	trial.prediction = nil
 	trial.review, trial.account = nil, nil
 	self.routes, self.objectives = Trial.plan(id)
 	self.result = nil
@@ -373,6 +375,7 @@ function Controller:_rewind()
 	self.replayToken += 1
 	self.busy = false
 	trial.anchor, trial.last, trial.echo = nil, nil, nil
+	trial.prediction = nil
 	trial.review = nil
 	self.routes, self.objectives = Trial.plan(nil)
 	self.result, self.revealedEvents = trial.first, #trial.first.phaseEvents
@@ -1117,6 +1120,22 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 				end)
 				cast.Name, cast.LayoutOrder = "Land_" .. id, index
 				cast.Size = UDim2.new(1 / 3, -4, 1, 0)
+			end
+		end
+		if trial.anchor and not trial.last and not self.busy then
+			label(root, "Will the Riders get inside?", 14, true)
+			local predictions = row(root, 44)
+			for index, choice in { { "enteredFort", "Through the gate" }, { "blockedAtWall", "Stopped at wall" } } do
+				local key = choice[1]
+				local selected = trial.prediction == key
+				local shade = if selected then Color3.fromRGB(104, 77, 142) else Color3.fromRGB(44, 62, 91)
+				local prediction = button(predictions, (if selected then "✓  " else "") .. choice[2], shade, function()
+					if self.uiRevision ~= revision or self.busy or self.drawing or trial.last then return end
+					trial.prediction = if trial.prediction == key then nil else key
+					self.refresh()
+				end)
+				prediction.Name, prediction.LayoutOrder = "Predict_" .. key, index
+				prediction.Size = UDim2.new(0.5, -3, 1, 0)
 			end
 		end
 	else

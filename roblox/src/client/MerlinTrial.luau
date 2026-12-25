@@ -75,8 +75,16 @@ function Trial.read(state: any, result: any): string
 		return string.format("First vision   /   %s, %d lost\n%s", lastWord(result), loss(result), account)
 	end
 	state.last = result
-	return string.format("%s, %d lost   →   %s, %d lost\n%s",
+	local summary = string.format("%s, %d lost   →   %s, %d lost\n%s",
 		lastWord(state.first), loss(state.first), lastWord(result), loss(result), account)
+	-- The prediction belongs to the wizard. Only an observed wall event
+	-- can answer it, even if the final victory went the other way.
+	if state.prediction and event then
+		local guess = if state.prediction == "enteredFort" then "You foresaw the Riders entering." else "You foresaw the Riders stopping."
+		local verdict = if state.prediction == event.code then "You saw it coming." else "Look again at the wall."
+		return summary .. "\n" .. guess .. " " .. verdict
+	end
+	return summary
 end
 
 function Trial.prompt(state: any): string
