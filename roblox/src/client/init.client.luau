@@ -2589,7 +2589,7 @@ game:GetService("ProximityPromptService").PromptTriggered:Connect(function(promp
 			openMerlinTrial(id)
 		end
 	end
-	if not MerlinCouncil.open(gui, prompt, latest.snapshot.merlinMemory, train) then
+	if not MerlinCouncil.open(gui, prompt, latest.snapshot.merlinMemory, train, latest.snapshot.merlinBeacon) then
 		toast("Merlin’s pages are missing. Try again after the realm updates.", false)
 	end
 end)

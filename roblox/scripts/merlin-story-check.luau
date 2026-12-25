@@ -13,6 +13,30 @@ local result = process.exec("node", { "--experimental-strip-types", "--input-typ
 	"import { MERLIN_MEMORY } from './packages/game-core/src/merlin.ts'; console.log(JSON.stringify(MERLIN_MEMORY))" })
 assert(result.ok, result.stderr)
 local memory = serde.decode("json", result.stdout)
+local signalData = process.exec("node", { "--experimental-strip-types", "--input-type=module", "-e",
+	"import { MERLIN_BEACON } from './packages/game-core/src/merlin.ts'; console.log(JSON.stringify(MERLIN_BEACON))" })
+assert(signalData.ok, signalData.stderr)
+local beacon = serde.decode("json", signalData.stdout)
+local Briefing = require("../src/shared/MarchBriefing")
+-- Build fictional outbound columns only. The actual relief selector must
+-- recommend the same party as the book on each side of the exact tie.
+for i, moment in beacon.moments do
+	local at = 13 - i
+	local pending = { kingdom = { id = "arthur" }, marches = {} }
+	for _, id in { "oak", "ash" } do
+		table.insert(pending.marches, {
+			id = id, kingdomId = "arthur", kind = "attack", status = "outbound",
+			fromVillageId = "beacon", targetVillageId = id, army = { axe = moment[id].count },
+			departedAt = if id == "oak" then "1" else "-3", arrivesAt = "60",
+		})
+	end
+	local report = { status = "approaching", targetVillageId = "beacon", earliestArrival = "25", latestArrival = "30" }
+	local best = assert(Briefing.relief(pending, report, at, tonumber))
+	assert(best.id == moment.best and best.seconds * 1000 == moment[best.id].returnMs)
+	assert(moment.remainingMs == (25 - at) * 1000 and moment.latestMs == (30 - at) * 1000)
+end
+print("PASS  beacon and real watch relief agree before, on and after the boundary")
+local BeaconMemory = require("../src/client/BeaconMemory")
 local Story = require("../src/client/MerlinStory")
 for _, broken in { {}, { version = 99 }, false, "stale" } do
 	assert(not Story.begin(broken, false))
@@ -99,7 +123,11 @@ local trials = 0
 local env: any = {
 	game = { GetService = function(_, key) return assert(services[key], key) end },
 	workspace = world, script = { Parent = { WaitForChild = function(_, key) return key end } },
-	require = function(key) assert(key == "MerlinStory") return Story end,
+	require = function(key)
+		if key == "BeaconMemory" then return BeaconMemory end
+		if key == "BeaconScene" then return { mount = function(parent, lit) parent.lit = lit end } end
+		assert(key == "MerlinStory") return Story
+	end,
 	Instance = { new = create }, Color3 = rb.Color3, Vector2 = rb.Vector2, Enum = rb.Enum,
 	UDim = rb.UDim, UDim2 = rb.UDim2, latest = latest, player = avatar, gui = gui, localDetails = { root },
 	battleCall = battleCall, toast = function(line) table.insert(info, line) end,
@@ -185,6 +213,48 @@ closed()
 assert(trials == 1, "transferred keep opened magic training")
 root.OwnerUserId = avatar.UserId
 print("PASS  the owned wizard alone can open training, a real warning interrupts, stale and transferred prompts cannot reopen")
+speak()
+assert(not find("LastLight"), "old snapshot should keep the original story only")
+press("CloseStory")
+latest.snapshot.merlinBeacon = {version = 1, moments = {false,false,false}}
+speak()
+assert(not find("LastLight"), "malformed beacon must never replace Arthur's story")
+press("CloseStory")
+latest.snapshot.merlinBeacon = beacon
+speak()
+press("woods")
+local previous = node("Line").Text
+press("LastLight")
+assert(node("Line").Text:find("Oak calls 7") and node("Prompt").Text:find("13s to 18s"))
+local staleAsh = node("ash")
+press("ash")
+assert(node("Line").Text:find("2s before") and node("Pendragon").lit == "ash")
+press("earlier")
+staleAsh.Activated:fire()
+assert(node("Pendragon").lit == nil and node("Bell").Text:find("1s earlier"))
+press("ash")
+assert(node("Line").Text:find("might be too late"))
+press("retry")
+press("oak")
+assert(node("Line").Text:find("4s to spare") and node("Pendragon").lit == "oak")
+press("earlier")
+press("oak")
+assert(node("Line").Text:find("smaller party"))
+press("retry")
+press("ash")
+assert(node("Line").Text:find("All 12 home with 2s") and not find("earlier"))
+press("resetBell")
+press("oak")
+assert(node("Line").Text:find("7 home with 2s"))
+press("book")
+assert(node("Line").Text == previous, "beacon erased a Saltmarsh choice")
+press("LastLight")
+latest.snapshot.watchReports = {{ status = "approaching" }}
+refresh()
+closed()
+latest.snapshot.watchReports = nil
+refresh()
+print("PASS  two beacons, one-bell tie, rewind, alternate landings, reset, real watch and preserved story")
 speak()
 local opening = node("Line").Text
 local initial = node("woods")

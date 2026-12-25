@@ -43,6 +43,9 @@ test("Merlin shares only historical timings across two kingdoms without moving t
       road: { arrivalMs: 25_000, spottedMs: 6_250 },
       woods: { arrivalMs: 34_000, spottedMs: 22_000 },
     });
+    assert.deepEqual(snapshot.merlinBeacon, states[81].merlinBeacon);
+    assert.deepEqual(snapshot.merlinBeacon.moments.map(m => m.best), ["oak", "oak", "ash"]);
+    assert.deepEqual(Object.keys(snapshot.merlinBeacon.moments[0]).sort(), ["ash", "best", "latestMs", "oak", "remainingMs"]);
     const garrison = snapshot.world.villages.find((v) => v.kingdomId === player.kingdomId)?.army;
     assert.deepEqual(garrison, id === 81 ? army : emptyArmy());
     assert.deepEqual(snapshot.marches, []);

@@ -1,5 +1,5 @@
 import { emptyArmy, type AttackRoute } from "./contracts.ts";
-import { attackSchedule, distanceBetween } from "./warfare.ts";
+import { attackSchedule, distanceBetween, recallSchedule, watchWindow } from "./warfare.ts";
 
 // Arthur's march from the old gate to Saltmarsh. Keep the historical map
 // fixed even if the current capital moves or the Freehold changes hands.
@@ -20,4 +20,28 @@ export const MERLIN_MEMORY = Object.freeze({
   chainMs: 15_000,
   road: remember("road"),
   woods: remember("woods"),
+});
+
+// The Last Light. The bell strikes twelve seconds into a historical raid.
+// Merlin can walk this memory back two seconds, one bell at a time. Dates are
+// relative to this fixed scene. Never project a real watch or a player ID.
+const approach = watchWindow(MERLIN_MEMORY.road.arrivalMs);
+function beaconMoment(nowMs: number) {
+  const remainingMs = approach.earliestMs - nowMs;
+  function column(count: number, departedMs: number) {
+    const { elapsedMs, homeMs } = recallSchedule(departedMs, nowMs);
+    return Object.freeze({ count, returnMs: elapsedMs, marginMs: approach.earliestMs - homeMs });
+  }
+  const oak = column(7, 1_000);
+  const ash = column(12, -3_000);
+  const safest = [oak, ash].filter((column) => column.marginMs > 0).sort((a, b) => b.count - a.count)[0];
+  return Object.freeze({
+    remainingMs, latestMs: approach.latestMs - nowMs, oak, ash,
+    best: safest === ash ? "ash" : safest === oak ? "oak" : "none",
+  });
+}
+
+export const MERLIN_BEACON = Object.freeze({
+  version: 1,
+  moments: Object.freeze([12_000, 11_000, 10_000].map(beaconMoment)),
 });

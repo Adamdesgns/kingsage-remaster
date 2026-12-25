@@ -451,3 +451,15 @@ export function retreatSurvivors(army: Army, atMs: number, acceptedOrders: numbe
 export function distanceBetween(a: { x: number; y: number }, b: { x: number; y: number }): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
+
+// Watch reports deliberately expose a five-second window, never the exact
+// arrival. Use integer timestamps in both the live projection and lessons.
+export function watchWindow(arrivalMs: number) {
+  const earliestMs = Math.floor(arrivalMs / 5_000) * 5_000;
+  return { earliestMs, latestMs: earliestMs + 5_000 };
+}
+
+export function recallSchedule(departedMs: number, turnedMs: number) {
+  const elapsedMs = Math.max(0, turnedMs - departedMs);
+  return { elapsedMs, homeMs: turnedMs + elapsedMs };
+}

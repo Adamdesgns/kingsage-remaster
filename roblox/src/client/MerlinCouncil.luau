@@ -5,6 +5,8 @@ local GuiService = game:GetService("GuiService")
 local Input = game:GetService("UserInputService")
 local Story = require(script.Parent:WaitForChild("MerlinStory"))
 
+local Beacon = require(script.Parent:WaitForChild("BeaconMemory"))
+local BeaconScene = require(script.Parent:WaitForChild("BeaconScene"))
 local Council = {}
 local ink = Color3.fromRGB(22, 28, 43)
 local cream = Color3.fromRGB(252, 240, 211)
@@ -109,13 +111,15 @@ function Council.close()
 	if prompt and prompt.Parent then prompt.Enabled = true end
 end
 
-function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, train: (() -> ())?): boolean
+function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, train: (() -> ())?, lantern: any?): boolean
 	local carving = prompt.Name == "ReadOar"
 	if not carving and prompt.Name ~= "MeetMerlin" then return false end
 	local scene = Story.begin(memory, carving)
 	local camera = workspace.CurrentCamera
 	if not scene or not camera or container then return false end
 	local story = scene :: Story.State
+	local chapter = if carving then nil else Beacon.begin(lantern, Story.time)
+	local reading = false
 	local frame = box(gui, "MerlinCouncil", ink, 5)
 	frame.Active = true
 	frame.AnchorPoint = Vector2.new(0, 0)
@@ -131,7 +135,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		local a, b = GuiService:GetGuiInset()
 		local size = camera.ViewportSize - a - b
 		local width = math.clamp(math.floor(size.X) - 20, 1, 464)
-		local height = math.clamp(math.floor(size.Y) - 20, 1, if carving then 298 else 390)
+		local height = math.clamp(math.floor(size.Y) - 20, 1, if carving then 298 elseif reading then 524 else 428)
 		frame.Size = UDim2.fromOffset(width, height)
 		frame.Position = UDim2.fromOffset(a.X + math.floor((size.X - width) / 2), a.Y + size.Y - height - 10)
 	end
@@ -153,7 +157,8 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 	local function draw()
 		revision += 1
 		local current = revision
-		local page = story.page()
+		resize()
+		local page: any = if reading and chapter then chapter.page() else story.page()
 		local old = frame:FindFirstChild("Leaf")
 		if old then old:Destroy() end
 		local leaf = box(frame, "Leaf", ink, 6)
@@ -165,9 +170,12 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		end)
 		close.Size = UDim2.fromOffset(66, 44)
 		close.Position = UDim2.new(1, -66, 0, 0)
-		local speaker = label(leaf, "Speaker", if carving then "SALTMARSH" else "MERLIN    /    SALTMARSH", 12, gold)
+		local speaker = label(leaf, "Speaker", if reading then "MERLIN    /    BEACON" elseif carving then "SALTMARSH" else "MERLIN    /    SALTMARSH", 12, gold)
 		speaker.Size = UDim2.new(1, -70, 0, 24)
-		if not carving then
+		if reading then
+			local moment = label(leaf, "Bell", "Bell held   ·   " .. tostring(page.moment - 1) .. "s earlier", 13, sage)
+			moment.Position, moment.Size = UDim2.fromOffset(0, 24), UDim2.new(1, -70, 0, 21)
+		elseif not carving then
 			for i = 1, 13 do
 				local place = box(leaf, "Place" .. i, if i < 13 then muted else gold, 7)
 				place.Size = UDim2.fromOffset(6, 6)
@@ -210,7 +218,20 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			bar(chart, "Road", page.road, page.limit, page.scale, 0)
 			bar(chart, "Woods", page.woods, page.limit, page.scale, 28)
 		end
-		if not carving and train then
+		if reading then
+			local hill = box(body, "Pendragon", ink, 6)
+			hill.LayoutOrder = 0
+			hill.Size = UDim2.new(1, -8, 0, 136)
+			BeaconScene.mount(hill, page.lit)
+		elseif chapter then
+			local light = button(body, "LastLight", "Play as Merlin   /   The Last Light", false, function()
+				if current ~= revision then return end
+				reading = true
+				draw()
+			end)
+			light.LayoutOrder, light.Size = 6, UDim2.new(1, -8, 0, 44)
+		end
+		if not reading and not carving and train then
 			local lesson = button(body, "MagicLesson", "Play as Merlin   /   The Gate That Stood", false, function()
 				if current ~= revision then return end
 				Council.close()
@@ -227,7 +248,15 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		for i, action in page.actions do
 			local item = button(leaf, action.id, action.text, i == 1 and action.id ~= "road", function()
 				if current ~= revision then return end
-				if action.id == "leave" then
+				if reading and chapter then
+					if action.id == "book" then
+						reading = false
+						chapter = Beacon.begin(lantern, Story.time)
+						draw()
+					elseif chapter.choose(action.id) then
+						draw()
+					end
+				elseif action.id == "leave" then
 					Council.close()
 				elseif story.choose(action.id) then
 					draw()

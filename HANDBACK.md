@@ -1,3 +1,32 @@
+# Kingsmarch | The Last Light
+
+**December 25, 2026** · `feat/merlin-siege-codex` · Previous checkpoint `26456a8`
+
+Walk to Merlin and scroll his book. **The Gate That Stood** takes you to siege training. **The Last Light** lets you cast a warning across Pendragon Beacon. The scene is private. It does not change a real order or use the player's army. The street figures and place still use the ordinary avatar.
+
+### Play the beacon
+
+- Light Ash first. Twelve riders may arrive two seconds too late. Oak can bring seven home safely.
+- Rewind one second. Ash ties the first possible raid bell. The watch cannot promise safety in a tie.
+- Rewind one more second. Ash brings all twelve back with two seconds to spare. One second earlier means one more second before danger and one less second riding home.
+- Try the other flame, reset the memory or return to the book. The prior Saltmarsh page survives. An actual warning closes the memory.
+
+The lantern choices come from the world service using the live recall duration and five-second arrival window on a fixed historical march. The Luau test compares the recommended party to the actual War Table relief selector. The private scene uses at most 87 parts, with camera projection and reset tests at three panel widths. Unfamiliar players, Studio and real touch are still needed for G-01.
+
+### Run one cycle
+
+Run `npm run verify:kingsmarch` with Node, TypeScript, Lune and Rojo on the path. It builds three places in a temporary directory, inspects the two game places for required modules, runs type and architecture checks, core, server, Luau, Roblox checks, the SQLite persistence probe and atlas verification. It never starts live hosting. For a playable file, build the development place separately as described below.
+
+### Rehearsals and economy
+
+The opening-v1 experiments in `founding-rehearsal.ts` and `opening-rehearsal.ts` are offline and deliberately absent from the runtime barrel. Their proposed guard, starter crate, shield marker, placement and 32-human budget remain choices to review. Existing holdings stay intact. A region can run out of usable land before it runs out of slots. No automatic expansion, persistent gift or change to live admission. The rehearsal models serialized joins, not database contention.
+
+Ten-second, minute and offline polling now agree through a Timber upgrade. Old save fractions are rounded down by less than one resource tick when necessary. The development choice for returned loot is to keep the quantity already awarded, pause passive production at or above capacity, and resume once spent below the cap. Unrelated production must never delete delivered loot. No new schema in this increment.
+
+Next useful work includes reversible training comparisons of a gate guard versus a keep reserve with identical routes, without setting a real city's defense. Keep G-01 and G-02 open. No external deployment, release or public player data.
+
+---
+
 # Kingsmarch | The Gate That Stood
 
 **December 25, 2026** · `feat/merlin-siege-codex` · Built on integrated checkpoint `8a78ad2`

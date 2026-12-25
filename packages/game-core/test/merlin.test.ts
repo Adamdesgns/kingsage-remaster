@@ -27,3 +27,26 @@ test("only the road beats the ferry and only the woods beat the watch raising th
   assert.deepEqual(routes.filter((r) => r.arrivalMs < ferryMs), [road]);
   assert.deepEqual(routes.filter((r) => r.arrivalMs - r.spottedMs < chainMs), [woods]);
 });
+
+test("the beacon uses the real watch and recall rules, including a tie at the first possible arrival", async () => {
+  const { MERLIN_BEACON } = await import("../src/merlin.ts");
+  const { watchWindow, recallSchedule } = await import("../src/warfare.ts");
+  assert.deepEqual(watchWindow(24_999), { earliestMs: 20_000, latestMs: 25_000 });
+  assert.deepEqual(watchWindow(25_000), { earliestMs: 25_000, latestMs: 30_000 });
+  assert.deepEqual(watchWindow(25_001), watchWindow(25_000));
+  assert.deepEqual(recallSchedule(9_001, 17_002), { elapsedMs: 8_001, homeMs: 25_003 });
+  const { moments } = MERLIN_BEACON;
+  assert.deepEqual(moments.map(m => m.best), ["oak", "oak", "ash"]);
+  assert.deepEqual(moments.map(m => m.ash.marginMs), [-2_000, 0, 2_000]);
+  assert.deepEqual(moments.map(m => m.oak.marginMs), [2_000, 4_000, 6_000]);
+  for (const [index, m] of moments.entries()) {
+    const nowMs = 12_000 - 1_000 * index;
+    assert.ok(nowMs >= MERLIN_MEMORY.road.spottedMs, "a warning must already be visible");
+    assert.ok(m.ash.returnMs < MERLIN_MEMORY.road.arrivalMs && m.oak.returnMs < MERLIN_MEMORY.road.arrivalMs);
+    assert.equal(m.remainingMs + nowMs, watchWindow(MERLIN_MEMORY.road.arrivalMs).earliestMs);
+    assert.equal(m.latestMs - m.remainingMs, 5_000);
+    assert.equal(m.ash.returnMs, recallSchedule(-3_000, nowMs).elapsedMs);
+    assert.equal(m.oak.returnMs, recallSchedule(1_000, nowMs).elapsedMs);
+    assert.ok(Object.isFrozen(m) && Object.isFrozen(m.oak) && Object.isFrozen(m.ash));
+  }
+});

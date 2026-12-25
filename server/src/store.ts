@@ -36,6 +36,8 @@ import {
   marchDurationSeconds,
   ATTACK_TRAVEL,
   attackSchedule,
+  recallSchedule,
+  watchWindow,
   approachDirection,
   resolveBattle,
   retreatSurvivors,
@@ -73,7 +75,7 @@ import {
   type VillageState,
   type WorldState,
 } from "../../packages/game-core/src/index.ts";
-import { MERLIN_MEMORY } from "../../packages/game-core/src/merlin.ts";
+import { MERLIN_MEMORY, MERLIN_BEACON } from "../../packages/game-core/src/merlin.ts";
 
 type DbRow = Record<string, unknown>;
 
@@ -186,6 +188,7 @@ export type SharedWorldSnapshot = {
   marches: MarchState[];
   attackTravel: typeof ATTACK_TRAVEL;
   merlinMemory: typeof MERLIN_MEMORY;
+  merlinBeacon: typeof MERLIN_BEACON;
   watchReports: WatchReport[];
   scoutReports: ScoutReportState[];
   battleSessions: BattleSessionState[];
@@ -1054,6 +1057,7 @@ export class SharedWorldStore {
       marches: this.readMarches(player.kingdomId),
       attackTravel: ATTACK_TRAVEL,
       merlinMemory: MERLIN_MEMORY,
+      merlinBeacon: MERLIN_BEACON,
       watchReports: this.readWatchReports(player.kingdomId, serverTime),
       scoutReports: this.readScoutReports(player.kingdomId),
       battleSessions: this.readBattleSessions(player.kingdomId),
@@ -1603,11 +1607,11 @@ export class SharedWorldStore {
       // exactly what the walk out has cost so far. The march is still
       // outbound inside this transaction, so elapsed < the full duration.
       const cancelledAt = this.now();
-      const elapsedMs = Math.max(0, cancelledAt.getTime() - new Date(String(row.departed_at)).getTime());
+      const { elapsedMs, homeMs } = recallSchedule(Date.parse(String(row.departed_at)), cancelledAt.getTime());
       const journeyMs = Date.parse(String(row.arrives_at)) - Date.parse(String(row.departed_at));
       const fraction = row.route && journeyMs > 0 ? Math.min(1, elapsedMs / journeyMs) : null;
       this.db.prepare("UPDATE local_marches SET status = 'returning', departed_at = ?, arrives_at = ?, return_from_fraction = ? WHERE id = ?")
-        .run(cancelledAt.toISOString(), new Date(cancelledAt.getTime() + elapsedMs).toISOString(), fraction, String(row.id));
+        .run(cancelledAt.toISOString(), new Date(homeMs).toISOString(), fraction, String(row.id));
       const march = this.readMarch(String(row.id))!;
       const worldVersion = this.incrementWorldVersion(envelope.worldId);
       published.push(this.insertEvent(envelope.worldId, worldVersion, "march.changed", { march, village: this.readVillage(String(row.from_village_id)) }));
@@ -2655,8 +2659,11 @@ export class SharedWorldStore {
     `).get(villageId) as DbRow | undefined;
     if (!row) return;
     const last = new Date(String(row.last_materialized_at));
-    const elapsedHours = Math.max(0, target.getTime() - last.getTime()) / 3_600_000;
-    if (elapsedHours <= 0) return;
+    const elapsedMs = target.getTime() - last.getTime();
+    if (elapsedMs <= 0) return;
+    // Hourly rates and elapsed milliseconds are integers. Keep the sum in
+    // those units until storage so the number of polls cannot move a payout.
+    const ticksPerUnit = 3_600_000;
     const resources = parseJson<ResourceStock>(row.resources_json);
     const buildings = parseJson<BuildingLevels>(row.buildings_json);
     const carry = parseJson<ResourceStock>(row.resource_carry_json);
@@ -2669,15 +2676,21 @@ export class SharedWorldStore {
     let changed = false;
     for (const kind of RESOURCE_KINDS) {
       if (resources[kind] >= cap) {
-        resources[kind] = cap;
+        // The warehouse caps passive production. Never erase loot already
+        // credited by a returning army when another resource earns a unit.
         carry[kind] = 0;
         continue;
       }
-      const generated = carry[kind] + production[kind] * elapsedHours;
-      const whole = Math.floor(generated);
+      // Old saves use fractions. Recover an exact tick we previously wrote,
+      // but round an off-grid legacy remainder down, never granting a unit
+      // early. Its one-time adjustment is less than 1/3,600,000 of a resource.
+      let ticks = Math.round(carry[kind] * ticksPerUnit);
+      if (ticks / ticksPerUnit > carry[kind]) ticks--;
+      ticks += production[kind] * elapsedMs;
+      const whole = Math.floor(ticks / ticksPerUnit);
       const accepted = Math.min(whole, cap - resources[kind]);
       resources[kind] += accepted;
-      carry[kind] = resources[kind] >= cap ? 0 : generated - whole;
+      carry[kind] = resources[kind] >= cap ? 0 : (ticks % ticksPerUnit) / ticksPerUnit;
       changed ||= accepted > 0;
     }
     if (changed) {
@@ -2750,12 +2763,12 @@ export class SharedWorldStore {
       ORDER BY m.arrives_at, m.id LIMIT 30
     `).all(kingdomId, kingdomId, now) as DbRow[];
     return rows.map((row) => {
-      const floor = Math.floor(Date.parse(String(row.arrives_at)) / 5_000) * 5_000;
+      const { earliestMs, latestMs } = watchWindow(Date.parse(String(row.arrives_at)));
       return {
         targetVillageId: String(row.target_village_id),
         direction: approachDirection({ x: Number(row.ox), y: Number(row.oy) }, { x: Number(row.x), y: Number(row.y) }),
-        earliestArrival: new Date(floor).toISOString(),
-        latestArrival: new Date(floor + 5_000).toISOString(),
+        earliestArrival: new Date(earliestMs).toISOString(),
+        latestArrival: new Date(latestMs).toISOString(),
         status: row.status === "awaiting_battle" ? "at_walls" : "approaching",
       };
     });
