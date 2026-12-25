@@ -48,6 +48,12 @@ local tilt = process.exec("node", { "--experimental-strip-types", "--input-type=
 assert(tilt.ok, tilt.stderr)
 assert(serde.encode("json", Pennant.ink) == serde.encode("json", serde.decode("json", tilt.stdout)),
 	"The three marks must produce the offline referee's scores")
+local Baker = require("../src/client/BakerMemory")
+local bread = process.exec("node", { "--experimental-strip-types", "--input-type=module", "-e",
+	"import { BAKER_MEMORY } from './packages/game-core/src/frontier-convoy.ts'; console.log(JSON.stringify(BAKER_MEMORY))" })
+assert(bread.ok, bread.stderr)
+assert(serde.encode("json", Baker.ink) == serde.encode("json", serde.decode("json", bread.stdout)),
+	"The baker must see the convoy's stock at the bell and at delivery")
 local Seal = require("../src/client/SealMemory")
 local claim = process.exec("node", { "--experimental-strip-types", "--input-type=module", "-e",
 	"import { MERLIN_SEAL } from './packages/game-core/src/merlin.ts'; console.log(JSON.stringify(MERLIN_SEAL))" })
@@ -247,6 +253,7 @@ local function loadArt(name)
 		Vector2 = rb.Vector2, Enum = rb.Enum, UDim = rb.UDim, UDim2 = rb.UDim2,
 	} })()
 end
+local actualBaker = loadArt("BakerScene")
 local actualPennant, actualSeal = loadArt("PennantScene"), loadArt("SealScene")
 local actualSupper, actualStable = loadArt("SupperScene"), loadArt("StableScene")
 local actualLake, actualMap = loadArt("LakeScene"), loadArt("WinterMap")
@@ -254,6 +261,8 @@ local env: any = {
 	game = { GetService = function(_, key) return assert(services[key], key) end },
 	workspace = world, script = { Parent = { WaitForChild = function(_, key) return key end, FindFirstChild = function(_, key) return key end } },
 	require = function(key)
+		if key == "BakerMemory" then return Baker end
+		if key == "BakerScene" then return actualBaker end
 		if key == "SealMemory" then return Seal end
 		if key == "SealScene" then return actualSeal end
 		if key == "PennantMemory" then return Pennant end
@@ -477,7 +486,7 @@ local previous = node("Line").Text
 local function roadButton(id) return assert(node("Leaf"):FindFirstChild(id)) end
 local function mapButton(id) return assert(node("WinterMap"):FindFirstChild(id)) end
 for _, width in { 268, 292, 338, 432 } do
-	for row, ids in { { "WinterRoad", "LakeDebt" }, { "ColdSupper", "EmptySaddle" }, { "BridgeGuest", "SilverPennant" } } do
+	for row, ids in { { "WinterRoad", "LakeDebt" }, { "ColdSupper", "EmptySaddle" }, { "BridgeGuest", "SilverPennant" }, { "CountSeal", "BakerBell" } } do
 		local right = -6
 		for _, id in ids do
 			local link = node(id)
@@ -492,8 +501,55 @@ for _, width in { 268, 292, 338, 432 } do
 	end
 end
 do
+	local function store(amount)
+		local n = 0
+		for _, child in node("Mill"):GetDescendants() do
+			if child.Name == "Sack" then n += 1 end
+		end
+		assert(n == amount and (find("Wagon") ~= nil) == (amount == 1))
+		local width = 268
+		local mill = node("Mill")
+		local left = width * mill.Position.X.Scale - mill.Size.X.Offset / 2
+		if find("Wagon") then
+			local cart = node("Wagon")
+			local right = width * cart.Position.X.Scale + cart.Size.X.Offset / 2
+			assert(right < left and right - cart.Size.X.Offset > 0, "cart obscures the mill or leaves the scene")
+		end
+		assert(left + mill.Size.X.Offset <= width)
+		assert(node("Time").Position.Y.Offset + 13 <= node("FlourRoad").Size.Y.Offset)
+	end
+	press("BakerBell")
+	assert(node("Heading").Text == "The Baker’s Bell" and not find("sendNow"))
+	store(1)
+	assert(not find("Plank") and not find("Arrival"))
+	local mark = node("Bell").Position.X.Scale
+	press("farSight")
+	local old = node("waitBridge")
+	for _, choice in { "sendNow", "waitBridge" } do
+		local early = choice == "sendNow"
+		press(choice)
+		store(1)
+		assert(find("Plank") and node("Prompt").Text:find(if early then "5:11" else "4:11"))
+		assert(node("Bell").Position.X.Scale == mark)
+		assert((node("Arrival").Position.X.Scale > mark) == early)
+		press("ringBell")
+		store(if early then 1 else 2)
+		assert(node("Prompt").Text:find(if early then "After the bell" else "Before the bell"))
+		press("openStores")
+		store(2)
+		assert(node("Prompt").Text:find(if early then "At the bell 1" else "At the bell 2"))
+		press("rewindBell")
+		old.Activated:fire()
+		store(1)
+		assert(find("sendNow") and not find("Plank"))
+	end
+	press("book")
+	assert(node("Line").Text == previous and not find("FlourRoad"))
+	print("PASS  Far Sight, two promised deliveries, bell stock, one credit and rewind")
+end
+do
 	local link = node("CountSeal")
-	assert(link.Size.X.Scale == 1 and link.Size.Y.Offset == 48 and link.Position.Y.Offset == 162)
+	assert(link.Size.X.Scale == 0.5 and link.Size.Y.Offset == 48 and link.Position.Y.Offset == 162)
 	assert(link.Position.Y.Offset + link.Size.Y.Offset == link.Parent.Size.Y.Offset)
 	local function holder(name, amount)
 		assert(node("Holder").Text == string.format("%s   ·   %d / %d", name, amount, Seal.ink.maximum))

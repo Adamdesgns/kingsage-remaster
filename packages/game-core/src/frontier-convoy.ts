@@ -4,8 +4,8 @@
  * exchange value. The escort sets the pace only. No live march or inventory.
  */
 import { sampleFrontierTravel, type FrontierJourney } from "./frontier-travel.ts";
-import { quoteRepairRoad, type FrontierRepair } from "./frontier-repair.ts";
-import { quoteWinterRoad } from "./frontier-winter.ts";
+import { contributeToRepair, createFrontierRepair, quoteRepairRoad, type FrontierRepair } from "./frontier-repair.ts";
+import { quoteWinterRoad, WINTER_MEMORY } from "./frontier-winter.ts";
 
 type Depot = { keeper: string; regionId: string; supplies: number };
 type Dispatch = { order: number; sender: string; recipient: string; reviewedMs?: number };
@@ -122,3 +122,33 @@ export function readFrontierConvoy(ledger: FrontierConvoy, viewer: string) {
   }
   return { publicReport };
 }
+
+// The Baker's Bell. Two possible dispatches of the same single load. The
+// bell is a story deadline, not an expiry for the receiving depot.
+function rememberBaker() {
+  const bellMs = WINTER_MEMORY.deadlineMs;
+  const repairMs = 120_000;
+  const opening = createFrontierRepair(0);
+  const first = contributeToRepair(opening, { role: "ferryman", order: 1, expiresMs: bellMs }, 0).ledger;
+  const bridge = contributeToRepair(first, { role: "captain", order: 1, expiresMs: bellMs }, repairMs).ledger;
+  const depot = createFrontierConvoy();
+  function send(at: number, road: FrontierRepair) {
+    const sender = depot.source.keeper;
+    const recipient = depot.destination.keeper;
+    const quote = previewFrontierConvoy(depot, sender, at, road)!;
+    const { ledger, receipt } = dispatchFrontierConvoy(depot, { order: 1, sender, recipient, reviewedMs: quote.durationMs }, at, road);
+    if (!receipt) throw new Error("The story load must leave the depot");
+    const bell = advanceFrontierConvoy(ledger, bellMs);
+    const final = advanceFrontierConvoy(bell, Math.max(bellMs, receipt.arrivesMs));
+    return Object.freeze({
+      departedMs: receipt.departedMs, arrivesMs: receipt.arrivesMs,
+      atBell: bell.destination.supplies, delivered: final.destination.supplies,
+    });
+  }
+  return Object.freeze({
+    version: 1, bellMs, repairMs, stock: depot.destination.supplies,
+    early: send(0, first), late: send(repairMs, bridge),
+  });
+}
+
+export const BAKER_MEMORY = rememberBaker();

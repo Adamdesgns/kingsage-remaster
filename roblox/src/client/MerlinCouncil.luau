@@ -148,6 +148,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 	addChapter("BridgeGuest", "The Guest at the Bridge", "THE BRIDGE", "GuestMemory", "SupperScene")
 	addChapter("SilverPennant", "The Silver Pennant", "TOURNEY", "PennantMemory", "PennantScene")
 	addChapter("CountSeal", "The Count’s Seal", "RAVEN KEEP", "SealMemory", "SealScene")
+	addChapter("BakerBell", "The Baker’s Bell", "BEACON", "BakerMemory", "BakerScene")
 	local frame = box(gui, "MerlinCouncil", ink, 5)
 	frame.Active = true
 	frame.AnchorPoint = Vector2.new(0, 0)
@@ -193,6 +194,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		local guest = volume and volume.id == "BridgeGuest"
 		local pennant = volume and volume.id == "SilverPennant"
 		local seal = volume and volume.id == "CountSeal"
+		local baker = volume and volume.id == "BakerBell"
 		local page: any = if tale then tale.page() elseif reading and chapter then chapter.page() else story.page()
 		local old = frame:FindFirstChild("Leaf")
 		if old then old:Destroy() end
@@ -265,7 +267,12 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 				draw()
 			end
 		end
-		if seal then
+		if baker then
+			local valley = box(body, "FlourRoad", ink, 6)
+			valley.LayoutOrder, valley.Size = 0, UDim2.new(1, -8, 0, 132)
+			local ok = pcall(volume.mount, valley, page)
+			if not ok then valley:Destroy() end
+		elseif seal then
 			local keep = box(body, "SealKeep", ink, 6)
 			keep.LayoutOrder, keep.Size = 0, UDim2.new(1, -8, 0, 136)
 			local ok = pcall(volume.mount, keep, page.owner, page.hold, page.maximum)
@@ -397,6 +404,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			end
 		end
 		local hint = if carving then "A carving on the old road"
+			elseif baker then "Practice only. No supplies spent."
 			elseif seal then "Practice only. No land changes hands."
 			elseif pennant then "Practice only. Borrowed mounts."
 			elseif guest then "A memory of the Round Table."

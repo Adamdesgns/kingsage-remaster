@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  advanceFrontierConvoy as advance, createFrontierConvoy, dispatchFrontierConvoy as dispatch,
+  BAKER_MEMORY, advanceFrontierConvoy as advance, createFrontierConvoy, dispatchFrontierConvoy as dispatch,
   readFrontierConvoy as read, previewFrontierConvoy as preview, type FrontierConvoy,
 } from "../src/frontier-convoy.ts";
 
@@ -221,4 +221,14 @@ test("the final flooded departure cannot be confirmed at the first dry milliseco
   assert.equal(accepted.receipt!.arrivesMs, lastWet + 1 + updated.durationMs);
   assert.equal(accepted.ledger.shipment!.journey.legs.find(leg => leg.crossing)!.startsMs, departedMs + 280_000);
   assert.deepEqual(inventory(advance(accepted.ledger, accepted.receipt!.arrivesMs)), [1, 0, 2]);
+});
+
+test("the baker sees one delivery in each future, with a different stock at the bell", () => {
+  const lesson = BAKER_MEMORY;
+  assert.equal(lesson.stock, 1);
+  assert.equal(lesson.bellMs, 280_000);
+  assert.equal(lesson.repairMs, 120_000);
+  assert.deepEqual(lesson.early, { departedMs: 0, arrivesMs: 311_000, atBell: 1, delivered: 2 });
+  assert.deepEqual(lesson.late, { departedMs: 120_000, arrivesMs: 251_000, atBell: 2, delivered: 2 });
+  assert.ok(Object.isFrozen(lesson.early) && Object.isFrozen(lesson.late));
 });
