@@ -1,6 +1,8 @@
 # Kingsmarch | A working smithy and The Guest at the Bridge
 
-**December 25, 2026** · `feat/merlin-siege-codex` · Built on `b8b0225`
+**December 25, 2026** · `feat/merlin-siege-codex` · Built on `c364a19`
+
+**March map.** A full group of six arrivals used to leave the map empty until the next snapshot, even with other columns underway. Expiring trails and markers now yield to the next arrivals on the same clock. A revised survivor count or troop mix refreshes the formation while reusing its route. Run `lune run roblox/scripts/march-path-check.luau` for 1,024 private marches, including six simultaneous deadlines and a skipped interval. The map shows up to six routes and the landscape draws up to two nearby formations.
 
 **Smithy.** At a development settlement with a built smithy, choose **Village → Smithy research**. Start an affordable study and walk to the forge. The bellows pump and the hearth warms on the owner's local model. Work uses the accepted research window and the shared clock. The props reset at the projected deadline, upon loss of ownership or on disconnect. Only the report confirms completion.
 
@@ -56,7 +58,7 @@ At the bottom of the practice board the full 44-pixel flag target now stays on t
 
 Offline only, two distinct fictional contributors can rebuild the crossing. In rain, the next trip takes 131 seconds instead of 311. A trip already accepted keeps its time. The plaque shows the year and only the names still opted in. Stock and receipts stay private. This single-writer simulation has no account or economy connection.
 
-Walking away from an open book or lesson now closes it even when the player was already moving. The existing quarter-second check uses the prompt’s own radius and current ownership. The War Table has no dependency on Merlin’s distance. Next, check the toughest small-screen layouts in Studio and run the no-coaching field test. For offline work, rehearse a clan escort request that expires while the officer is away. Test the private garrison and return ledger after a missed heartbeat. Keep live transfer, rewards, ownership decisions, mobile sign-off and starter settings separate. Dated entries below are earlier checkpoints.
+Walking away from an open book or lesson now closes it even when the player was already moving. The existing quarter-second check uses the prompt’s own radius and current ownership. The War Table has no dependency on Merlin’s distance. Next, check the toughest small-screen layouts in Studio and run the no-coaching field test. For offline work, rehearse a clan escort request that expires while the officer is away and a single tourney with safe recovery. Keep live transfer, rewards, ownership decisions, mobile sign-off and starter settings separate. Dated entries below are earlier checkpoints.
 
 ---
 

@@ -146,6 +146,31 @@ scene.CurrentCamera.CFrame = roblox.CFrame.new(20 * tile, 6, 4 * tile + 216)
 snapshot.marches = { home }
 columns.update(snapshot, clock)
 assert(moved == 9 and math.abs(lead.X - 20 * tile) < 0.01 and folderCount == 1)
+-- An updated survivor count can share all route and time fields. Only
+-- the geometry may be reused. The formation has to match the new roster.
+local replacement = table.clone(home)
+replacement.army = { archer = 2 }
+local oldPath = columns.activeLegs()[1].path
+snapshot.marches = { replacement }
+columns.update(snapshot, clock)
+frame()
+assert(columns.activeLegs()[1].path == oldPath and moved == 15 and folderCount == 1, "stale survivor count")
+snapshot.marches = { home }
+columns.update(snapshot, clock)
+frame()
+assert(moved == 9 and folderCount == 1)
+local different = table.clone(home)
+different.army = { spear = 1 }
+local before = columns.activeLegs()[1]
+snapshot.marches = { different }
+columns.update(snapshot, clock)
+frame()
+assert(columns.activeLegs()[1] ~= before and columns.activeLegs()[1].path == oldPath)
+assert(moved == 9 and folderCount == 1 and columns.activeLegs()[1].march.army.spear == 1)
+snapshot.marches = { home }
+columns.update(snapshot, clock)
+frame()
+print("PASS  a revised survivor count replaces the formation without rebuilding its route")
 -- The original home falls. The server keeps the same march ID and
 -- returning status but starts a fresh leg from A to its new home D.
 local previous = columns.activeLegs()[1]
@@ -233,7 +258,7 @@ verify(248, nil, 0)
 -- -0095 (survivors) and -0114 first, all due at t=300.
 do
 	local step, close
-	local markers = {}
+	local markers, trails = {}, {}
 	local shared = { WaitForChild = function(_, name) return name end }
 	local map = luau.load(fs.readFile("roblox/src/client/MarchMap.luau"), { environment = {
 		game = { GetService = function(_, key)
@@ -250,7 +275,8 @@ do
 		Vector2 = roblox.Vector2, UDim2 = roblox.UDim2, Color3 = roblox.Color3, Enum = roblox.Enum,
 		Instance = { new = function(kind)
 			local item = { Destroy = function(self) self.gone = true end }
-			if kind == "TextLabel" then table.insert(markers, item) end
+			if kind == "TextLabel" then table.insert(markers, item)
+			elseif kind == "Frame" then table.insert(trails, item) end
 			return item
 		end },
 	} })()
@@ -269,11 +295,44 @@ do
 	assert(markers[1].Position.X.Offset > outbound and markers[2].Position.X.Offset < recall)
 	mapNow = 300
 	step(0.1)
-	for _, marker in markers do assert(marker.gone) end
+	for index = 1, 6 do assert(markers[index].gone) end
+	assert(step and #markers == 12, "the next six columns disappeared when the first group reached the walls")
+	local function verifyMap(at)
+		local live, expected = {}, {}
+		for _, arrow in markers do
+			if not arrow.gone then table.insert(live, arrow) end
+		end
+		for _, leg in columns.activeLegs() do
+			if leg.started <= at and leg.ends > at then table.insert(expected, leg) end
+		end
+		table.sort(expected, function(a, b)
+			return a.ends < b.ends or (a.ends == b.ends and a.march.id < b.march.id)
+		end)
+		assert(#live == math.min(6, #expected))
+		local liveTrails = 0
+		for _, route in trails do
+			if route.Name == "MarchTrail" and not route.gone then liveTrails += 1 end
+		end
+		assert(liveTrails == #live)
+		for i, arrow in live do
+			local leg = expected[i]
+			local t = assert(Path.fraction(at, leg.started, leg.ends, leg.returning, leg.turn))
+			local x, _, z = Path.sample(leg.path, t)
+			assert(math.abs(arrow.Position.X.Offset - x * 6 / tile) <= 1)
+			assert(math.abs(arrow.Position.Y.Offset - z * 6 / tile) <= 1)
+			assert(arrow.Text == (if leg.returning then "»" else "›"))
+		end
+	end
+	verifyMap(300)
+	for _, later in { 301, 302.3, 315, 317.5, 318 } do
+		mapNow = later
+		step(0.1)
+		verifyMap(later)
+	end
 	assert(not step and frame, "the map and the 3D renderer must have separate lifetimes")
 	close()
 end
-print("PASS  the map keeps six imminent arrivals, partial recall and survivor return without a 3D camera")
+print("PASS  the map replaces expired arrows and trails with the next six private marches without a 3D camera")
 verify(249, roblox.CFrame.new(0, 0, -2000), 0)
 verify(303, roblox.CFrame.new(20 * tile, 8, 4 * tile + 238), perRoad)
 verify(318, north, 0)

@@ -137,6 +137,16 @@ local function tick(now: number)
 	if not pending then stop() end
 end
 
+local function sameArmy(a: any, b: any): boolean
+	if not a or not b then return false end
+	for _, squad in BattleConfig.SQUADS do
+		for _, troop in squad.troops do
+			if (a[troop] or 0) ~= (b[troop] or 0) then return false end
+		end
+	end
+	return true
+end
+
 local function readLeg(march: any, snapshot: any, prior: Leg?): Leg?
 	if type(march.id) ~= "string" or march.kingdomId ~= snapshot.kingdom.id then return nil end
 	if march.route ~= "road" and march.route ~= "woods" then return nil end
@@ -151,7 +161,8 @@ local function readLeg(march: any, snapshot: any, prior: Leg?): Leg?
 		and previous.targetVillageId == march.targetVillageId and previous.route == march.route
 	if prior and samePath and previous.status == march.status and previous.kind == march.kind
 		and previous.departedAt == march.departedAt and previous.arrivesAt == march.arrivesAt
-		and previous.returnFromFraction == march.returnFromFraction then
+		and previous.returnFromFraction == march.returnFromFraction
+		and sameArmy(previous.army, march.army) then
 		return prior
 	end
 	local started, ends = TimeUtil.isoToEpoch(march.departedAt), TimeUtil.isoToEpoch(march.arrivesAt)

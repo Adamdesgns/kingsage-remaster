@@ -56,8 +56,8 @@ function MarchMap.draw(holder: Frame, snapshot: any, serverNow: () -> number)
 		holder.Size.Y.Offset / ((snapshot.world.height or 50) * Config.TILE_STUDS)
 	)
 	local now = serverNow()
-	-- The 3D list changes order as the camera moves. Use the next arrivals
-	-- on the map, without mutating that list or rebuilding any paths.
+	-- Take a private, deadline-ordered view once per map build. Camera
+	-- culling only affects formations. A new snapshot rebuilds the panel.
 	local ordered: { MarchColumns.Leg } = {}
 	for _, leg in MarchColumns.activeLegs() do
 		if leg.march.kingdomId == snapshot.kingdom.id and now >= leg.started and now < leg.ends then
@@ -70,8 +70,8 @@ function MarchMap.draw(holder: Frame, snapshot: any, serverNow: () -> number)
 	end)
 
 	local routes: { { leg: MarchColumns.Leg, marker: TextLabel, trail: Frame } } = {}
-	for i = 1, math.min(MAX_ROUTES, #ordered) do
-		local leg = ordered[i]
+	local nextLeg = 1
+	local function addRoute(leg: MarchColumns.Leg)
 		local color = if leg.returning then RETURNING else OUTBOUND
 		local marker = Instance.new("TextLabel")
 		marker.Name = "MarchArrow"
@@ -94,19 +94,28 @@ function MarchMap.draw(holder: Frame, snapshot: any, serverNow: () -> number)
 		connection = nil
 	end
 	local function update(at: number)
+		-- Retire first so the marker and trail budgets never overlap.
 		for i = #routes, 1, -1 do
 			local route = routes[i]
-			local leg = route.leg
-			local t = MarchPath.fraction(at, leg.started, leg.ends, leg.returning, leg.turn)
-			if t then
-				local x, _, z, dx, dz = MarchPath.sample(leg.path, t)
-				route.marker.Position = UDim2.fromOffset(x * scale.X, z * scale.Y)
-				route.marker.Rotation = math.deg(math.atan2(dz * scale.Y, dx * scale.X)) + (if leg.returning then 180 else 0)
-			else
+			if at >= route.leg.ends or at < route.leg.started then
 				route.marker:Destroy()
 				route.trail:Destroy()
 				table.remove(routes, i)
 			end
+		end
+		-- Skip old deadlines after a long pause without building their trails.
+		while #routes < MAX_ROUTES and nextLeg <= #ordered do
+			local leg = ordered[nextLeg]
+			nextLeg += 1
+			if leg.started <= at and at < leg.ends then addRoute(leg) end
+		end
+		for _, route in routes do
+			local leg = route.leg
+			local t = MarchPath.fraction(at, leg.started, leg.ends, leg.returning, leg.turn)
+			if not t then continue end
+			local x, _, z, dx, dz = MarchPath.sample(leg.path, t)
+			route.marker.Position = UDim2.fromOffset(x * scale.X, z * scale.Y)
+			route.marker.Rotation = math.deg(math.atan2(dz * scale.Y, dx * scale.X)) + (if leg.returning then 180 else 0)
 		end
 		if #routes == 0 then stop() end
 	end
