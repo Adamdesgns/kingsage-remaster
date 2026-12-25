@@ -485,6 +485,39 @@ function totalDefenderCounts(counts: Omit<PracticeDefenderCounts, "total">): Pra
   };
 }
 
+/** Check a stored result against the fixed forces without replaying the
+ * assault. Historical wording belongs to the receipt, not today's resolver. */
+export function consistentPracticeLosses(result: PracticeSiegeResult): boolean {
+  const { fixedForces, attackerCasualties, attackerSurvivors, defenderCasualties, phaseEvents } = result;
+  if (!fixedForces?.attacker || !fixedForces.defender || !attackerCasualties || !attackerSurvivors || !defenderCasualties) {
+    return false;
+  }
+  for (const squad of PRACTICE_SQUADS) {
+    const sent = ATTACKER_FORCE[squad];
+    const lost = attackerCasualties[squad];
+    if (fixedForces.attacker[squad] !== sent || !Number.isSafeInteger(lost) || lost < 0 || lost > sent
+        || attackerSurvivors[squad] !== sent - lost) return false;
+  }
+  const defense = DEFENSE_PLANS[result.validated.defensePlan];
+  for (const post of PRACTICE_OBJECTIVES) {
+    const lost = defenderCasualties[post];
+    if (fixedForces.defender[post] !== defense[post] || !Number.isSafeInteger(lost) || lost < 0 || lost > defense[post]) {
+      return false;
+    }
+  }
+  if (attackerCasualties.total !== totalAttackerCounts(attackerCasualties).total
+      || attackerSurvivors.total !== totalAttackerCounts(attackerSurvivors).total
+      || defenderCasualties.total !== totalDefenderCounts(defenderCasualties).total) return false;
+  let total = 0;
+  for (const event of phaseEvents) {
+    if (!Number.isSafeInteger(event.casualties) || event.casualties < 0) return false;
+    const p = event.position;
+    if (p !== null && (!p || ![p.x, p.y].every(n => Number.isFinite(n) && n >= 0 && n <= LAYOUT.size))) return false;
+    total += event.casualties;
+  }
+  return total === attackerCasualties.total;
+}
+
 function event(
   phase: PracticeSiegePhase,
   code: PracticeSiegeEventCode,

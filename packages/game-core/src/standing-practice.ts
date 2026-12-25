@@ -4,7 +4,7 @@
  * Inputs are trusted rehearsal snapshots, never commands from a player.
  */
 import { isDeepStrictEqual } from "node:util";
-import { resolvePracticeSiege, type PracticeSiegeRequest, type PracticeSiegeResult } from "./practice-siege.ts";
+import { consistentPracticeLosses, resolvePracticeSiege, type PracticeSiegeRequest, type PracticeSiegeResult } from "./practice-siege.ts";
 
 type Wave = 1 | 2;
 type Post = "guardGate" | "holdKeep";
@@ -80,6 +80,7 @@ function checkSnapshot(saved: StandingPractice) {
       || !Array.isArray(result.phaseEvents) || !result.phaseEvents.length
       || result.phaseEvents.some((entry) => typeof entry?.text !== "string" || typeof entry.code !== "string")
       || !isDeepStrictEqual(result.reasons, result.phaseEvents.map((entry) => entry.text))
+      || !consistentPracticeLosses(result)
       || (result.outcome !== "attackerWin" && result.outcome !== "defenderWin")
       || result.phaseEvents.at(-1)?.code !== (result.outcome === "attackerWin" ? "siegeWon" : "siegeLost")) {
     throw new RangeError("Invalid standing replay");

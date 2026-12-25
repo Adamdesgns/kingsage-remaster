@@ -125,6 +125,14 @@ test("an inconsistent save is refused, including a missing replay after dawn", (
   reject(s => { s.replay!.result.validated.defensePlan = "holdKeep"; });
   reject(s => { s.replay!.result.phaseEvents.pop(); });
   reject(s => { s.replay!.result.phaseEvents.pop(); s.replay!.result.reasons.pop(); });
+  reject(s => { s.replay!.result.attackerCasualties.total++; });
+  reject(s => { s.replay!.result.attackerSurvivors.riders++; });
+  reject(s => { s.replay!.result.fixedForces.attacker.riders++; });
+  reject(s => { s.replay!.result.fixedForces.defender.gate++; });
+  reject(s => { s.replay!.result.defenderCasualties.gate++; });
+  reject(s => { s.replay!.result.phaseEvents[0].casualties++; });
+  reject(s => { s.replay!.result.phaseEvents[0].casualties = -1; });
+  reject(s => { s.replay!.result.phaseEvents[0].position = { x: 101, y: 34 }; });
 });
 
 test("the story clock is integral and ordered even across a restart", () => {
