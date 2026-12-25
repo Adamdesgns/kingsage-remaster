@@ -480,6 +480,22 @@ function Controller:_recordPoint(point: Point)
 	if not stroke then
 		return
 	end
+	-- Only an explicit GATE touch may correct a one-step rise on the
+	-- horizontal tower-to-gate run. Otherwise monotonic clamping pushes
+	-- the gate behind the wall. A larger detour stays exactly as drawn.
+	local gate = Config.GATE
+	if point.x == gate.x and point.y == gate.y and stroke[#stroke].y == gate.y + Config.GRID_STEP then
+		local tower = if stroke[#stroke].x < gate.x then Config.WEST_TOWER else Config.EAST_TOWER
+		local left, right = math.min(tower.x, gate.x), math.max(tower.x, gate.x)
+		for i = #stroke, 1, -1 do
+			local sample = stroke[i]
+			if sample.y < gate.y or sample.x < left or sample.x > right then break end
+			if sample.x == tower.x and sample.y == tower.y then
+				for j = #stroke, i + 1, -1 do stroke[j] = nil end
+				break
+			end
+		end
+	end
 	local previous = stroke[#stroke]
 	point.y = math.clamp(math.max(point.y, previous.y), previous.y, Config.KEEP.y)
 	if point.x == previous.x and point.y == previous.y then
@@ -555,8 +571,13 @@ function Controller:_beginDrawing(input: InputObject)
 		-- On a phone, swiping the rest of the board scrolls the sheet.
 		-- Only the selected 44px deployment handle captures a drawing.
 		local start = routePointToPixels(self.canvas, squad.start)
+		local size = self.canvas.AbsoluteSize
+		-- The painted flag is at 95% of the board height. Move its hit
+		-- rectangle inside the edge without moving the actual deployment.
+		local left = math.clamp(start.X - 22, 0, math.max(0, size.X - 44))
+		local top = math.clamp(start.Y - 22, 0, math.max(0, size.Y - 44))
 		local at = Vector2.new(input.Position.X, input.Position.Y) - self.canvas.AbsolutePosition
-		if math.abs(at.X - start.X) > 22 or math.abs(at.Y - start.Y) > 22 then return end
+		if at.X < left or at.X > left + 44 or at.Y < top or at.Y > top + 44 then return end
 	end
 	self:_disconnectDrawing()
 	self.drawing, self.activeInput = true, input
@@ -581,7 +602,7 @@ function Controller:_beginDrawing(input: InputObject)
 		self.result = nil
 		self.replayToken += 1
 		if self.scroll then self.scroll.ScrollingEnabled = false end
-		if first.y > Config.DEPLOYMENT_MAX_Y then self:_recordPoint(first) end
+		if not touch and first.y > Config.DEPLOYMENT_MAX_Y then self:_recordPoint(first) end
 	end
 	self.moveConnection = UserInputService.InputChanged:Connect(function(changed)
 		if self.activeInput ~= input then return end
@@ -592,7 +613,7 @@ function Controller:_beginDrawing(input: InputObject)
 		end
 		if changed.UserInputState == Enum.UserInputState.Cancel then abort(); return end
 		track(changed)
-		if tap then return end
+		if tap or (touch and not moved) then return end
 		local point = self:_pointFromInput(changed)
 		if point and point.y > Config.DEPLOYMENT_MAX_Y then self:_recordPoint(point) end
 	end)
@@ -612,6 +633,7 @@ function Controller:_beginDrawing(input: InputObject)
 			end
 			return
 		end
+		if not moved then abort(); return end
 		local point = self:_pointFromInput(ended)
 		if point and point.y > Config.DEPLOYMENT_MAX_Y then self:_recordPoint(point) end
 		if #self.routes[squad.id] == 1 then abort(); return end

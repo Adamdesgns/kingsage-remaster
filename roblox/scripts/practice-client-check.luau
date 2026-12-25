@@ -143,6 +143,101 @@ local function build(controller, width)
 	controller:build(root, function() controller:hide() end)
 	return root
 end
+-- Slow regression sweep, run once per full offline verification. For each
+-- tap plan, also draw with sparse input, dense input and a shaky finger.
+if require("@lune/process").args[1] == "--touch" then
+	local seed = 7051
+	local function randomBelow(n: number): number
+		seed = seed * 16807 % 2147483647
+		return seed % n
+	end
+	local samples = {}
+	for _, width in { 268, 292, 328, 432 } do
+		local controller = newController()
+		for case = 1, 60 do
+			local id = if case % 2 == 0 then "riders" else "archers"
+			local squad = assert(Config.squad(id))
+			local tower = assert(Config.objective(squad.defaultObjective)).position
+			local path = { squad.start, tower, Config.GATE, { x = tower.x, y = 48 + 2 * randomBelow(10) }, Config.KEEP }
+			local x, y = randomBelow(240) + 12, randomBelow(610) - 45
+			local function pixel(u, v)
+				return roblox.Vector2.new(math.round(x + u * width / 100), math.round(y + (1 - v / 100) * width))
+			end
+			local sparse, dense, shaky = {}, {}, {}
+			local jitter = case % 5
+			for i, p in path do
+				local raw = pixel(p.x, p.y)
+				table.insert(sparse, raw)
+				if i > 1 then
+					local q = path[i - 1]
+					for j = 1, 11 do
+						local value = pixel(q.x + (p.x - q.x) * j / 12, q.y + (p.y - q.y) * j / 12)
+						table.insert(dense, value)
+						local dy = if i == 3 then randomBelow(jitter * 2 + 1) - jitter else 0
+						table.insert(shaky, value + roblox.Vector2.new(0, dy))
+					end
+				end
+				table.insert(dense, raw)
+				table.insert(shaky, raw)
+			end
+			local function trace(points, taps, other)
+				controller:reset()
+				local root = build(controller, width + 12)
+				find(root, squad.label).Activated:Fire()
+				root = build(controller, width + 12)
+				local canvas = find(root, "RouteCanvas")
+				canvas.AbsoluteSize = roblox.Vector2.new(width, width)
+				canvas.AbsolutePosition = roblox.Vector2.new(x, y)
+				drainTasks()
+				if taps then
+					find(root, "ToggleWaypoints").Activated:Fire()
+					find(root, "ClearRoute").Activated:Fire()
+				end
+				local finger = { UserInputType = enum.UserInputType.Touch }
+				local noise = { UserInputType = enum.UserInputType.Touch, Position = canvas.AbsolutePosition + roblox.Vector2.new(10, 10) }
+				for index, point in points do
+					finger.Position = point
+					if taps then
+						if index ~= 1 and index ~= #points then
+							canvas.InputBegan:Fire(finger)
+							inputService.InputEnded:Fire(finger)
+						end
+					elseif index == 1 then
+						canvas.InputBegan:Fire(finger)
+						assert(controller:isDrawing())
+					else
+						inputService.InputChanged:Fire(finger)
+						if other and index == 2 then
+							canvas.InputBegan:Fire(noise)
+							inputService.InputChanged:Fire(noise)
+							find(root, "ClearRoute").Activated:Fire()
+							find(root, "Vanguard").Activated:Fire()
+							inputService.InputEnded:Fire(noise)
+							assert(controller:isDrawing())
+						end
+					end
+				end
+				if not taps then inputService.InputEnded:Fire(finger) end
+				assert(not controller:isDrawing() and root.ScrollingEnabled and controller.selectedSquad == id)
+				for _, event in inputService do table.clear(event.listeners) end
+				local request = controller:_request()
+				request.kind = nil
+				return request
+			end
+			local reference = trace(sparse, true, false)
+			local simple = trace(sparse, false, true)
+			local full = trace(dense, false, false)
+			local noisy = trace(shaky, false, false)
+			assert(fingerprint(trace(shaky, false, true)) == fingerprint(noisy), "Second finger edited the stroke")
+			table.insert(samples, {width = width, squad = id, jitter = jitter, reference = reference,
+				sparse = simple, dense = full, noisy = noisy})
+		end
+		controller:hide()
+	end
+	print(serde.encode("json", samples))
+	return
+end
+
 local function dimension(object, axis, fallback)
 	if not object.Size then return fallback end
 	local part = object.Size[axis]
@@ -255,6 +350,85 @@ do
 end
 drainTasks()
 pass("touch events draw three legal integer routes through assigned objectives")
+
+-- At y=5 a flag's lower half extends past the clipped board on phones.
+-- Probe both inside edges of the usable touch rectangle with a panel inset.
+for _, width in { 268, 292, 328 } do
+	for _, squad in Config.SQUADS do
+		local c, sent = newController()
+		c.selectedSquad = squad.id
+		local draft = fingerprint(c:_request())
+		local function grab(x, y)
+			local root = build(c, width + 28)
+			local canvas = find(root, "RouteCanvas")
+			local origin = roblox.Vector2.new(16, 91)
+			canvas.AbsolutePosition = origin
+			canvas.AbsoluteSize = roblox.Vector2.new(width, width)
+			local finger = { UserInputType = enum.UserInputType.Touch, Position = origin + roblox.Vector2.new(x, y) }
+			canvas.InputBegan:Fire(finger)
+			return root, finger, origin
+		end
+		local middle = width * squad.start.x / 100
+		for _, x in {middle - 21.99, middle + 21.99} do
+			for _, y in {width - 43.99, width - 0.01} do
+				local root, finger = grab(x, y)
+				assert(c:isDrawing() and not root.ScrollingEnabled, squad.id .. " handle is cropped at " .. width)
+				inputService.InputEnded:Fire(finger)
+				assert(not c:isDrawing() and root.ScrollingEnabled and draft == fingerprint(c:_request()), "a still tap erased the plan")
+			end
+		end
+		local outside = grab(middle, width - 45)
+		assert(not c:isDrawing() and outside.ScrollingEnabled, "drawing swallowed scrolling outside the handle")
+		local root, finger, origin = grab(middle, width - 43)
+		finger.Position = origin + roblox.Vector2.new(0.5 * width, 0.66 * width)
+		inputService.InputChanged:Fire(finger)
+		inputService.InputEnded:Fire(finger)
+		assert(#c.routes[squad.id] == 3 and c.routes[squad.id][2].x == 50, "handle invented an extra turn")
+		assert(#sent == 0 and root.ScrollingEnabled)
+		c:hide()
+		drainTasks()
+	end
+end
+pass("the entire 44px handle works inside the phone board and stationary taps preserve the plan")
+
+-- A three-pixel rise while sliding along the wall once left the next
+-- explicit gate touch two units inside the fort and blocked the squad.
+for _, variant in { "left", "right", "large", "noGate", "click" } do
+	local c, sent = newController()
+	local mirrored = variant == "right"
+	c.selectedSquad = if mirrored then "riders" else "archers"
+	local root = build(c, 356)
+	local canvas = find(root, "RouteCanvas")
+	canvas.AbsoluteSize = roblox.Vector2.new(328, 328)
+	canvas.AbsolutePosition = roblox.Vector2.new(16, 112)
+	local input = { UserInputType = enum.UserInputType.Touch }
+	local function at(x, y)
+		input.Position = roblox.Vector2.new(if mirrored then 360 - x else x, y)
+		return input
+	end
+	if variant == "click" then
+		local saved = fingerprint(c:_request())
+		input.UserInputType = enum.UserInputType.MouseButton1
+		canvas.InputBegan:Fire(at(180, 274))
+		inputService.InputEnded:Fire(input)
+		assert(saved == fingerprint(c:_request()), "plain mouse click erased a squad's order")
+	else
+		canvas.InputBegan:Fire(at(49, 424))
+		inputService.InputChanged:Fire(at(108, 328))
+		inputService.InputChanged:Fire(at(141, if variant == "large" then 318 else 325))
+		if variant ~= "noGate" then inputService.InputChanged:Fire(at(180, 328)) end
+		inputService.InputChanged:Fire(at(108, 283))
+		inputService.InputEnded:Fire(at(180, 151))
+		local route = c.routes[c.selectedSquad]
+		local gate = false
+		for _, turn in route do if turn.x == Config.GATE.x and turn.y == Config.GATE.y then gate = true end end
+		assert(gate == (variant == "left" or variant == "right"), "unexpected wall snap for " .. variant)
+	end
+	assert(#sent == 0 and root.ScrollingEnabled)
+	c:hide()
+	drainTasks()
+end
+pass("a one-step wobble still reaches GATE from either tower without inventing a crossing")
 
 do
 	local controller, sent, _, refreshes = newController()

@@ -28,6 +28,7 @@
     "check:client-audit": "lune run roblox/scripts/client-audit-check.luau",
     "check:practice-contract": "lune run roblox/scripts/practice-contract-check.luau",
     "check:practice-bridge": "lune run roblox/scripts/practice-bridge-check.luau",
+    "check:practice-touch": "node --experimental-strip-types scripts/check-practice-touch.mjs",
     "check:practice-client": "lune run roblox/scripts/practice-client-check.luau",
     "check:practice-wiring": "lune run roblox/scripts/practice-wiring-check.luau",
     "check:practice-persistence": "node --experimental-strip-types scripts/verify-practice-persistence.mjs"

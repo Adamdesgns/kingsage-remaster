@@ -1,0 +1,349 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1248" height="1240" viewBox="0 0 624 620">
+<title>Kingsmarch | The Winter Road</title>
+<desc>Four 268-pixel map projections from Merlin’s story. Dry and flooded crossings, the late rider and the successful detour.</desc>
+<rect width="624" height="620" fill="#101B25"/>
+<g font-family="DejaVu Sans, sans-serif" font-weight="bold">
+<text x="30" y="30" font-size="11" fill="#FFCA71" text-anchor="start">KINGSMARCH     /     MERLIN’S BOOK</text>
+<text x="30" y="66" font-size="27" fill="#FFF3D8" text-anchor="start">The Winter Road</text>
+<text x="594" y="64" font-size="11" fill="#9DE0C9" text-anchor="end">268 PX    /    MAP PROJECTION</text>
+<text x="30" y="110" font-size="15" fill="#FFF3D8" text-anchor="start">01   The first letter</text>
+<rect x="30" y="124" width="268" height="160" fill="#243D42" rx="9"/>
+<rect x="116.333" y="158" width="6" height="6" fill="#486362" transform="rotate(45 119.333 161)"/>
+<rect x="115.333" y="161" width="8" height="8" fill="#486362" transform="rotate(45 119.333 165)"/>
+<rect x="114.333" y="164" width="10" height="10" fill="#486362" transform="rotate(45 119.333 169)"/>
+<rect x="116.333" y="240" width="6" height="6" fill="#486362" transform="rotate(45 119.333 243)"/>
+<rect x="115.333" y="243" width="8" height="8" fill="#486362" transform="rotate(45 119.333 247)"/>
+<rect x="114.333" y="246" width="10" height="10" fill="#486362" transform="rotate(45 119.333 251)"/>
+<rect x="205.667" y="158" width="6" height="6" fill="#486362" transform="rotate(45 208.667 161)"/>
+<rect x="204.667" y="161" width="8" height="8" fill="#486362" transform="rotate(45 208.667 165)"/>
+<rect x="203.667" y="164" width="10" height="10" fill="#486362" transform="rotate(45 208.667 169)"/>
+<rect x="205.667" y="240" width="6" height="6" fill="#486362" transform="rotate(45 208.667 243)"/>
+<rect x="204.667" y="243" width="8" height="8" fill="#486362" transform="rotate(45 208.667 247)"/>
+<rect x="203.667" y="246" width="10" height="10" fill="#486362" transform="rotate(45 208.667 251)"/>
+<rect x="74.6667" y="139.5" width="89.3333" height="3" fill="#93DDB0"/>
+<rect x="70.6667" y="137" width="8" height="8" fill="#93DDB0" transform="rotate(45 74.6667 141)"/>
+<rect x="74.6667" y="265.5" width="89.3333" height="3" fill="#93DDB0"/>
+<rect x="70.6667" y="263" width="8" height="8" fill="#93DDB0" transform="rotate(45 74.6667 267)"/>
+<rect x="73.1667" y="141" width="3" height="71" fill="#93DDB0"/>
+<rect x="73.1667" y="212" width="3" height="55" fill="#93DDB0"/>
+<rect x="67.1667" y="246.5" width="9" height="3" fill="#93DDB0" transform="rotate(40 71.6667 248)"/>
+<rect x="73.1667" y="246.5" width="9" height="3" fill="#93DDB0" transform="rotate(-40 77.6667 248)"/>
+<rect x="38.6667" y="184" width="72" height="56" fill="#141F2A" rx="8" stroke="#93DDB0" stroke-width="1"/>
+<text x="74.6667" y="233" font-size="14" fill="#FFF4D5" text-anchor="middle">OAK</text>
+<rect x="69.1667" y="197" width="11" height="16" fill="#BB7B45"/>
+<rect x="72.1667" y="203.5" width="5" height="9" fill="#141F2A" rx="4"/>
+<rect x="56.6667" y="192.5" width="16" height="15" fill="#93DDB0" rx="8"/>
+<rect x="66.6667" y="188.5" width="16" height="15" fill="#93DDB0" rx="8"/>
+<rect x="76.6667" y="192.5" width="16" height="15" fill="#93DDB0" rx="8"/>
+<rect x="162.5" y="141" width="3" height="71" fill="#E1D7AE"/>
+<rect x="162.5" y="212" width="3" height="55" fill="#E1D7AE"/>
+<rect x="156.5" y="246.5" width="9" height="3" fill="#E1D7AE" transform="rotate(40 161 248)"/>
+<rect x="162.5" y="246.5" width="9" height="3" fill="#E1D7AE" transform="rotate(-40 167 248)"/>
+<rect x="128" y="184" width="72" height="56" fill="#141F2A" rx="8" stroke="#E1D7AE" stroke-width="1"/>
+<text x="164" y="233" font-size="14" fill="#FFF4D5" text-anchor="middle">FORT</text>
+<rect x="148" y="193.5" width="32" height="19" fill="#E1D7AE" rx="8"/>
+<rect x="152.5" y="195" width="23" height="8" fill="#141F2A" rx="4"/>
+<rect x="150" y="190" width="4" height="6" fill="#E1D7AE"/>
+<rect x="156" y="190" width="4" height="6" fill="#E1D7AE"/>
+<rect x="162" y="190" width="4" height="6" fill="#E1D7AE"/>
+<rect x="168" y="190" width="4" height="6" fill="#E1D7AE"/>
+<rect x="174" y="190" width="4" height="6" fill="#E1D7AE"/>
+<rect x="160.5" y="204.5" width="7" height="9" fill="#141F2A" rx="4"/>
+<rect x="164" y="139.5" width="89.3333" height="3" fill="#EEA57F"/>
+<rect x="249.333" y="137" width="8" height="8" fill="#EEA57F" transform="rotate(45 253.333 141)"/>
+<rect x="164" y="265.5" width="89.3333" height="3" fill="#EEA57F"/>
+<rect x="249.333" y="263" width="8" height="8" fill="#EEA57F" transform="rotate(45 253.333 267)"/>
+<rect x="251.833" y="141" width="3" height="71" fill="#EEA57F"/>
+<rect x="251.833" y="212" width="3" height="55" fill="#EEA57F"/>
+<rect x="245.833" y="246.5" width="9" height="3" fill="#EEA57F" transform="rotate(40 250.333 248)"/>
+<rect x="251.833" y="246.5" width="9" height="3" fill="#EEA57F" transform="rotate(-40 256.333 248)"/>
+<rect x="217.333" y="184" width="72" height="56" fill="#141F2A" rx="8" stroke="#EEA57F" stroke-width="1"/>
+<text x="253.333" y="233" font-size="14" fill="#FFF4D5" text-anchor="middle">ARCH</text>
+<rect x="233.833" y="193" width="17" height="20" fill="#EEA57F"/>
+<rect x="237.333" y="198" width="10" height="16" fill="#141F2A" rx="5"/>
+<rect x="231.833" y="190" width="19" height="4" fill="#EEA57F"/>
+<rect x="255.833" y="193" width="17" height="20" fill="#EEA57F"/>
+<rect x="259.333" y="198" width="10" height="16" fill="#141F2A" rx="5"/>
+<rect x="255.833" y="190" width="19" height="4" fill="#EEA57F"/>
+<rect x="120" y="128" width="88" height="26" fill="#141F2A" rx="13"/>
+<rect x="124" y="131" width="20" height="20" fill="#FFCB69" rx="10"/>
+<rect x="127" y="134" width="14" height="14" fill="#734227" rx="7"/>
+<rect x="131" y="138" width="6" height="6" fill="#FFF4D5" transform="rotate(45 134 141)"/>
+<rect x="142" y="140" width="2" height="2" fill="#141F2A"/>
+<rect x="139" y="146" width="2" height="2" fill="#141F2A"/>
+<rect x="133" y="149" width="2" height="2" fill="#141F2A"/>
+<rect x="127" y="146" width="2" height="2" fill="#141F2A"/>
+<rect x="124" y="140" width="2" height="2" fill="#141F2A"/>
+<rect x="127" y="133" width="2" height="2" fill="#141F2A"/>
+<rect x="133" y="131" width="2" height="2" fill="#141F2A"/>
+<rect x="139" y="133" width="2" height="2" fill="#141F2A"/>
+<text x="174" y="145" font-size="13" fill="#FFF4D5" text-anchor="middle">TABLE</text>
+<rect x="114" y="254" width="100" height="26" fill="#141F2A" rx="13"/>
+<rect x="123" y="267.5" width="10" height="9" fill="#FFF4D5"/>
+<rect x="120" y="266.5" width="16" height="3" fill="#FFCB69"/>
+<rect x="124" y="258" width="8" height="8" fill="#FF863A" transform="rotate(45 128 262)" rx="2"/>
+<rect x="125.5" y="261.5" width="5" height="5" fill="#FFCB69" rx="2"/>
+<text x="174" y="271" font-size="13" fill="#FFF4D5" text-anchor="middle">BEACON</text>
+<rect x="157.5" y="158.5" width="11" height="5" fill="#FFF4D5" rx="2"/>
+<rect x="158.5" y="165.5" width="11" height="5" fill="#FFF4D5" rx="2"/>
+<rect x="159.5" y="172.5" width="11" height="5" fill="#FFF4D5" rx="2"/>
+<text x="30" y="306" font-size="12" fill="#9DE0C9" text-anchor="start">The dry road takes 2:11 via the fort.</text>
+<text x="326" y="110" font-size="15" fill="#FFF3D8" text-anchor="start">02   Rain Sight</text>
+<rect x="326" y="124" width="268" height="160" fill="#243D42" rx="9"/>
+<rect x="412.333" y="158" width="6" height="6" fill="#486362" transform="rotate(45 415.333 161)"/>
+<rect x="411.333" y="161" width="8" height="8" fill="#486362" transform="rotate(45 415.333 165)"/>
+<rect x="410.333" y="164" width="10" height="10" fill="#486362" transform="rotate(45 415.333 169)"/>
+<rect x="412.333" y="240" width="6" height="6" fill="#486362" transform="rotate(45 415.333 243)"/>
+<rect x="411.333" y="243" width="8" height="8" fill="#486362" transform="rotate(45 415.333 247)"/>
+<rect x="410.333" y="246" width="10" height="10" fill="#486362" transform="rotate(45 415.333 251)"/>
+<rect x="501.667" y="158" width="6" height="6" fill="#486362" transform="rotate(45 504.667 161)"/>
+<rect x="500.667" y="161" width="8" height="8" fill="#486362" transform="rotate(45 504.667 165)"/>
+<rect x="499.667" y="164" width="10" height="10" fill="#486362" transform="rotate(45 504.667 169)"/>
+<rect x="501.667" y="240" width="6" height="6" fill="#486362" transform="rotate(45 504.667 243)"/>
+<rect x="500.667" y="243" width="8" height="8" fill="#486362" transform="rotate(45 504.667 247)"/>
+<rect x="499.667" y="246" width="10" height="10" fill="#486362" transform="rotate(45 504.667 251)"/>
+<rect x="370.667" y="139.5" width="89.3333" height="3" fill="#93DDB0"/>
+<rect x="366.667" y="137" width="8" height="8" fill="#93DDB0" transform="rotate(45 370.667 141)"/>
+<rect x="370.667" y="265.5" width="89.3333" height="3" fill="#93DDB0"/>
+<rect x="366.667" y="263" width="8" height="8" fill="#93DDB0" transform="rotate(45 370.667 267)"/>
+<rect x="369.167" y="141" width="3" height="71" fill="#93DDB0"/>
+<rect x="369.167" y="212" width="3" height="55" fill="#93DDB0"/>
+<rect x="363.167" y="246.5" width="9" height="3" fill="#93DDB0" transform="rotate(40 367.667 248)"/>
+<rect x="369.167" y="246.5" width="9" height="3" fill="#93DDB0" transform="rotate(-40 373.667 248)"/>
+<rect x="334.667" y="184" width="72" height="56" fill="#141F2A" rx="8" stroke="#93DDB0" stroke-width="1"/>
+<text x="370.667" y="233" font-size="14" fill="#FFF4D5" text-anchor="middle">OAK</text>
+<rect x="365.167" y="197" width="11" height="16" fill="#BB7B45"/>
+<rect x="368.167" y="203.5" width="5" height="9" fill="#141F2A" rx="4"/>
+<rect x="352.667" y="192.5" width="16" height="15" fill="#93DDB0" rx="8"/>
+<rect x="362.667" y="188.5" width="16" height="15" fill="#93DDB0" rx="8"/>
+<rect x="372.667" y="192.5" width="16" height="15" fill="#93DDB0" rx="8"/>
+<rect x="458.5" y="141" width="3" height="71" fill="#E1D7AE"/>
+<rect x="458.5" y="212" width="3" height="55" fill="#E1D7AE"/>
+<rect x="452.5" y="246.5" width="9" height="3" fill="#E1D7AE" transform="rotate(40 457 248)"/>
+<rect x="458.5" y="246.5" width="9" height="3" fill="#E1D7AE" transform="rotate(-40 463 248)"/>
+<rect x="424" y="184" width="72" height="56" fill="#141F2A" rx="8" stroke="#E1D7AE" stroke-width="1"/>
+<text x="460" y="233" font-size="14" fill="#FFF4D5" text-anchor="middle">FORT</text>
+<rect x="444" y="193.5" width="32" height="19" fill="#E1D7AE" rx="8"/>
+<rect x="448.5" y="195" width="23" height="8" fill="#141F2A" rx="4"/>
+<rect x="446" y="190" width="4" height="6" fill="#E1D7AE"/>
+<rect x="452" y="190" width="4" height="6" fill="#E1D7AE"/>
+<rect x="458" y="190" width="4" height="6" fill="#E1D7AE"/>
+<rect x="464" y="190" width="4" height="6" fill="#E1D7AE"/>
+<rect x="470" y="190" width="4" height="6" fill="#E1D7AE"/>
+<rect x="456.5" y="204.5" width="7" height="9" fill="#141F2A" rx="4"/>
+<rect x="460" y="139.5" width="89.3333" height="3" fill="#EEA57F"/>
+<rect x="545.333" y="137" width="8" height="8" fill="#EEA57F" transform="rotate(45 549.333 141)"/>
+<rect x="460" y="265.5" width="89.3333" height="3" fill="#EEA57F"/>
+<rect x="545.333" y="263" width="8" height="8" fill="#EEA57F" transform="rotate(45 549.333 267)"/>
+<rect x="547.833" y="141" width="3" height="71" fill="#EEA57F"/>
+<rect x="547.833" y="212" width="3" height="55" fill="#EEA57F"/>
+<rect x="541.833" y="246.5" width="9" height="3" fill="#EEA57F" transform="rotate(40 546.333 248)"/>
+<rect x="547.833" y="246.5" width="9" height="3" fill="#EEA57F" transform="rotate(-40 552.333 248)"/>
+<rect x="513.333" y="184" width="72" height="56" fill="#141F2A" rx="8" stroke="#EEA57F" stroke-width="1"/>
+<text x="549.333" y="233" font-size="14" fill="#FFF4D5" text-anchor="middle">ARCH</text>
+<rect x="529.833" y="193" width="17" height="20" fill="#EEA57F"/>
+<rect x="533.333" y="198" width="10" height="16" fill="#141F2A" rx="5"/>
+<rect x="527.833" y="190" width="19" height="4" fill="#EEA57F"/>
+<rect x="551.833" y="193" width="17" height="20" fill="#EEA57F"/>
+<rect x="555.333" y="198" width="10" height="16" fill="#141F2A" rx="5"/>
+<rect x="551.833" y="190" width="19" height="4" fill="#EEA57F"/>
+<rect x="416" y="128" width="88" height="26" fill="#141F2A" rx="13"/>
+<rect x="420" y="131" width="20" height="20" fill="#FFCB69" rx="10"/>
+<rect x="423" y="134" width="14" height="14" fill="#734227" rx="7"/>
+<rect x="427" y="138" width="6" height="6" fill="#FFF4D5" transform="rotate(45 430 141)"/>
+<rect x="438" y="140" width="2" height="2" fill="#141F2A"/>
+<rect x="435" y="146" width="2" height="2" fill="#141F2A"/>
+<rect x="429" y="149" width="2" height="2" fill="#141F2A"/>
+<rect x="423" y="146" width="2" height="2" fill="#141F2A"/>
+<rect x="420" y="140" width="2" height="2" fill="#141F2A"/>
+<rect x="423" y="133" width="2" height="2" fill="#141F2A"/>
+<rect x="429" y="131" width="2" height="2" fill="#141F2A"/>
+<rect x="435" y="133" width="2" height="2" fill="#141F2A"/>
+<text x="470" y="145" font-size="13" fill="#FFF4D5" text-anchor="middle">TABLE</text>
+<rect x="410" y="254" width="100" height="26" fill="#141F2A" rx="13"/>
+<rect x="419" y="267.5" width="10" height="9" fill="#FFF4D5"/>
+<rect x="416" y="266.5" width="16" height="3" fill="#FFCB69"/>
+<rect x="420" y="258" width="8" height="8" fill="#FF863A" transform="rotate(45 424 262)" rx="2"/>
+<rect x="421.5" y="261.5" width="5" height="5" fill="#FFCB69" rx="2"/>
+<text x="470" y="271" font-size="13" fill="#FFF4D5" text-anchor="middle">BEACON</text>
+<rect x="422" y="158.5" width="76" height="19" fill="#105075" rx="9"/>
+<rect x="424" y="165.5" width="8" height="2" fill="#8FE6F4"/>
+<rect x="427" y="169.5" width="6" height="2" fill="#8FE6F4"/>
+<rect x="488" y="165.5" width="8" height="2" fill="#8FE6F4"/>
+<rect x="487" y="169.5" width="6" height="2" fill="#8FE6F4"/>
+<text x="460" y="172" font-size="12" fill="#FFF4D5" text-anchor="middle">FLOOD</text>
+<text x="326" y="306" font-size="12" fill="#9DE0C9" text-anchor="start">The second rider has 4:40 to arrive.</text>
+<text x="30" y="356" font-size="15" fill="#FFF3D8" text-anchor="start">03   The crossing floods</text>
+<rect x="30" y="370" width="268" height="160" fill="#243D42" rx="9"/>
+<rect x="116.333" y="404" width="6" height="6" fill="#486362" transform="rotate(45 119.333 407)"/>
+<rect x="115.333" y="407" width="8" height="8" fill="#486362" transform="rotate(45 119.333 411)"/>
+<rect x="114.333" y="410" width="10" height="10" fill="#486362" transform="rotate(45 119.333 415)"/>
+<rect x="116.333" y="486" width="6" height="6" fill="#486362" transform="rotate(45 119.333 489)"/>
+<rect x="115.333" y="489" width="8" height="8" fill="#486362" transform="rotate(45 119.333 493)"/>
+<rect x="114.333" y="492" width="10" height="10" fill="#486362" transform="rotate(45 119.333 497)"/>
+<rect x="205.667" y="404" width="6" height="6" fill="#486362" transform="rotate(45 208.667 407)"/>
+<rect x="204.667" y="407" width="8" height="8" fill="#486362" transform="rotate(45 208.667 411)"/>
+<rect x="203.667" y="410" width="10" height="10" fill="#486362" transform="rotate(45 208.667 415)"/>
+<rect x="205.667" y="486" width="6" height="6" fill="#486362" transform="rotate(45 208.667 489)"/>
+<rect x="204.667" y="489" width="8" height="8" fill="#486362" transform="rotate(45 208.667 493)"/>
+<rect x="203.667" y="492" width="10" height="10" fill="#486362" transform="rotate(45 208.667 497)"/>
+<rect x="74.6667" y="385.5" width="89.3333" height="3" fill="#96A5AB"/>
+<rect x="70.6667" y="383" width="8" height="8" fill="#96A5AB" transform="rotate(45 74.6667 387)"/>
+<rect x="74.6667" y="511.5" width="89.3333" height="3" fill="#96A5AB"/>
+<rect x="70.6667" y="509" width="8" height="8" fill="#96A5AB" transform="rotate(45 74.6667 513)"/>
+<rect x="73.1667" y="387" width="3" height="71" fill="#96A5AB"/>
+<rect x="73.1667" y="458" width="3" height="55" fill="#96A5AB"/>
+<rect x="67.1667" y="492.5" width="9" height="3" fill="#96A5AB" transform="rotate(40 71.6667 494)"/>
+<rect x="73.1667" y="492.5" width="9" height="3" fill="#96A5AB" transform="rotate(-40 77.6667 494)"/>
+<rect x="38.6667" y="430" width="72" height="56" fill="#141F2A" rx="8" stroke="#96A5AB" stroke-width="1"/>
+<text x="74.6667" y="479" font-size="14" fill="#FFF4D5" text-anchor="middle">OAK</text>
+<rect x="69.1667" y="443" width="11" height="16" fill="#BB7B45"/>
+<rect x="72.1667" y="449.5" width="5" height="9" fill="#141F2A" rx="4"/>
+<rect x="56.6667" y="438.5" width="16" height="15" fill="#96A5AB" rx="8"/>
+<rect x="66.6667" y="434.5" width="16" height="15" fill="#96A5AB" rx="8"/>
+<rect x="76.6667" y="438.5" width="16" height="15" fill="#96A5AB" rx="8"/>
+<rect x="161" y="387" width="6" height="71" fill="#FFCB69"/>
+<rect x="161" y="458" width="6" height="55" fill="#FFCB69"/>
+<rect x="156.5" y="492.5" width="9" height="3" fill="#FFCB69" transform="rotate(40 161 494)"/>
+<rect x="162.5" y="492.5" width="9" height="3" fill="#FFCB69" transform="rotate(-40 167 494)"/>
+<rect x="128" y="430" width="72" height="56" fill="#4F371D" rx="8" stroke="#FFCB69" stroke-width="3"/>
+<text x="164" y="479" font-size="14" fill="#FFF4D5" text-anchor="middle">FORT</text>
+<rect x="148" y="439.5" width="32" height="19" fill="#FFCB69" rx="8"/>
+<rect x="152.5" y="441" width="23" height="8" fill="#141F2A" rx="4"/>
+<rect x="150" y="436" width="4" height="6" fill="#FFCB69"/>
+<rect x="156" y="436" width="4" height="6" fill="#FFCB69"/>
+<rect x="162" y="436" width="4" height="6" fill="#FFCB69"/>
+<rect x="168" y="436" width="4" height="6" fill="#FFCB69"/>
+<rect x="174" y="436" width="4" height="6" fill="#FFCB69"/>
+<rect x="160.5" y="450.5" width="7" height="9" fill="#141F2A" rx="4"/>
+<rect x="133.5" y="436.5" width="7" height="7" fill="#FFCB69" transform="rotate(45 137 440)"/>
+<rect x="164" y="385.5" width="89.3333" height="3" fill="#96A5AB"/>
+<rect x="249.333" y="383" width="8" height="8" fill="#96A5AB" transform="rotate(45 253.333 387)"/>
+<rect x="164" y="511.5" width="89.3333" height="3" fill="#96A5AB"/>
+<rect x="249.333" y="509" width="8" height="8" fill="#96A5AB" transform="rotate(45 253.333 513)"/>
+<rect x="251.833" y="387" width="3" height="71" fill="#96A5AB"/>
+<rect x="251.833" y="458" width="3" height="55" fill="#96A5AB"/>
+<rect x="245.833" y="492.5" width="9" height="3" fill="#96A5AB" transform="rotate(40 250.333 494)"/>
+<rect x="251.833" y="492.5" width="9" height="3" fill="#96A5AB" transform="rotate(-40 256.333 494)"/>
+<rect x="217.333" y="430" width="72" height="56" fill="#141F2A" rx="8" stroke="#96A5AB" stroke-width="1"/>
+<text x="253.333" y="479" font-size="14" fill="#FFF4D5" text-anchor="middle">ARCH</text>
+<rect x="233.833" y="439" width="17" height="20" fill="#96A5AB"/>
+<rect x="237.333" y="444" width="10" height="16" fill="#141F2A" rx="5"/>
+<rect x="231.833" y="436" width="19" height="4" fill="#96A5AB"/>
+<rect x="255.833" y="439" width="17" height="20" fill="#96A5AB"/>
+<rect x="259.333" y="444" width="10" height="16" fill="#141F2A" rx="5"/>
+<rect x="255.833" y="436" width="19" height="4" fill="#96A5AB"/>
+<rect x="120" y="374" width="88" height="26" fill="#141F2A" rx="13"/>
+<rect x="124" y="377" width="20" height="20" fill="#FFCB69" rx="10"/>
+<rect x="127" y="380" width="14" height="14" fill="#734227" rx="7"/>
+<rect x="131" y="384" width="6" height="6" fill="#FFF4D5" transform="rotate(45 134 387)"/>
+<rect x="142" y="386" width="2" height="2" fill="#141F2A"/>
+<rect x="139" y="392" width="2" height="2" fill="#141F2A"/>
+<rect x="133" y="395" width="2" height="2" fill="#141F2A"/>
+<rect x="127" y="392" width="2" height="2" fill="#141F2A"/>
+<rect x="124" y="386" width="2" height="2" fill="#141F2A"/>
+<rect x="127" y="379" width="2" height="2" fill="#141F2A"/>
+<rect x="133" y="377" width="2" height="2" fill="#141F2A"/>
+<rect x="139" y="379" width="2" height="2" fill="#141F2A"/>
+<text x="174" y="391" font-size="13" fill="#FFF4D5" text-anchor="middle">TABLE</text>
+<rect x="114" y="500" width="100" height="26" fill="#141F2A" rx="13"/>
+<rect x="123" y="513.5" width="10" height="9" fill="#FFF4D5"/>
+<rect x="120" y="512.5" width="16" height="3" fill="#FFCB69"/>
+<rect x="124" y="504" width="8" height="8" fill="#FF863A" transform="rotate(45 128 508)" rx="2"/>
+<rect x="125.5" y="507.5" width="5" height="5" fill="#FFCB69" rx="2"/>
+<text x="174" y="517" font-size="13" fill="#FFF4D5" text-anchor="middle">BEACON</text>
+<rect x="126" y="404.5" width="76" height="19" fill="#105075" rx="9"/>
+<rect x="128" y="411.5" width="8" height="2" fill="#8FE6F4"/>
+<rect x="131" y="415.5" width="6" height="2" fill="#8FE6F4"/>
+<rect x="192" y="411.5" width="8" height="2" fill="#8FE6F4"/>
+<rect x="191" y="415.5" width="6" height="2" fill="#8FE6F4"/>
+<text x="164" y="418" font-size="12" fill="#FFF4D5" text-anchor="middle">FLOOD</text>
+<text x="30" y="552" font-size="12" fill="#9DE0C9" text-anchor="start">Fort   5:11   /   31 seconds late</text>
+<text x="326" y="356" font-size="15" fill="#FFF3D8" text-anchor="start">04   The high road</text>
+<rect x="326" y="370" width="268" height="160" fill="#243D42" rx="9"/>
+<rect x="412.333" y="404" width="6" height="6" fill="#486362" transform="rotate(45 415.333 407)"/>
+<rect x="411.333" y="407" width="8" height="8" fill="#486362" transform="rotate(45 415.333 411)"/>
+<rect x="410.333" y="410" width="10" height="10" fill="#486362" transform="rotate(45 415.333 415)"/>
+<rect x="412.333" y="486" width="6" height="6" fill="#486362" transform="rotate(45 415.333 489)"/>
+<rect x="411.333" y="489" width="8" height="8" fill="#486362" transform="rotate(45 415.333 493)"/>
+<rect x="410.333" y="492" width="10" height="10" fill="#486362" transform="rotate(45 415.333 497)"/>
+<rect x="501.667" y="404" width="6" height="6" fill="#486362" transform="rotate(45 504.667 407)"/>
+<rect x="500.667" y="407" width="8" height="8" fill="#486362" transform="rotate(45 504.667 411)"/>
+<rect x="499.667" y="410" width="10" height="10" fill="#486362" transform="rotate(45 504.667 415)"/>
+<rect x="501.667" y="486" width="6" height="6" fill="#486362" transform="rotate(45 504.667 489)"/>
+<rect x="500.667" y="489" width="8" height="8" fill="#486362" transform="rotate(45 504.667 493)"/>
+<rect x="499.667" y="492" width="10" height="10" fill="#486362" transform="rotate(45 504.667 497)"/>
+<rect x="370.667" y="384" width="89.3333" height="6" fill="#FFCB69"/>
+<rect x="366.667" y="383" width="8" height="8" fill="#FFCB69" transform="rotate(45 370.667 387)"/>
+<rect x="370.667" y="510" width="89.3333" height="6" fill="#FFCB69"/>
+<rect x="366.667" y="509" width="8" height="8" fill="#FFCB69" transform="rotate(45 370.667 513)"/>
+<rect x="367.667" y="387" width="6" height="71" fill="#FFCB69"/>
+<rect x="367.667" y="458" width="6" height="55" fill="#FFCB69"/>
+<rect x="363.167" y="492.5" width="9" height="3" fill="#FFCB69" transform="rotate(40 367.667 494)"/>
+<rect x="369.167" y="492.5" width="9" height="3" fill="#FFCB69" transform="rotate(-40 373.667 494)"/>
+<rect x="334.667" y="430" width="72" height="56" fill="#4F371D" rx="8" stroke="#FFCB69" stroke-width="3"/>
+<text x="370.667" y="479" font-size="14" fill="#FFF4D5" text-anchor="middle">OAK</text>
+<rect x="365.167" y="443" width="11" height="16" fill="#BB7B45"/>
+<rect x="368.167" y="449.5" width="5" height="9" fill="#141F2A" rx="4"/>
+<rect x="352.667" y="438.5" width="16" height="15" fill="#FFCB69" rx="8"/>
+<rect x="362.667" y="434.5" width="16" height="15" fill="#FFCB69" rx="8"/>
+<rect x="372.667" y="438.5" width="16" height="15" fill="#FFCB69" rx="8"/>
+<rect x="340.167" y="436.5" width="7" height="7" fill="#FFCB69" transform="rotate(45 343.667 440)"/>
+<rect x="458.5" y="387" width="3" height="71" fill="#96A5AB"/>
+<rect x="458.5" y="458" width="3" height="55" fill="#96A5AB"/>
+<rect x="452.5" y="492.5" width="9" height="3" fill="#96A5AB" transform="rotate(40 457 494)"/>
+<rect x="458.5" y="492.5" width="9" height="3" fill="#96A5AB" transform="rotate(-40 463 494)"/>
+<rect x="424" y="430" width="72" height="56" fill="#141F2A" rx="8" stroke="#96A5AB" stroke-width="1"/>
+<text x="460" y="479" font-size="14" fill="#FFF4D5" text-anchor="middle">FORT</text>
+<rect x="444" y="439.5" width="32" height="19" fill="#96A5AB" rx="8"/>
+<rect x="448.5" y="441" width="23" height="8" fill="#141F2A" rx="4"/>
+<rect x="446" y="436" width="4" height="6" fill="#96A5AB"/>
+<rect x="452" y="436" width="4" height="6" fill="#96A5AB"/>
+<rect x="458" y="436" width="4" height="6" fill="#96A5AB"/>
+<rect x="464" y="436" width="4" height="6" fill="#96A5AB"/>
+<rect x="470" y="436" width="4" height="6" fill="#96A5AB"/>
+<rect x="456.5" y="450.5" width="7" height="9" fill="#141F2A" rx="4"/>
+<rect x="460" y="385.5" width="89.3333" height="3" fill="#96A5AB"/>
+<rect x="545.333" y="383" width="8" height="8" fill="#96A5AB" transform="rotate(45 549.333 387)"/>
+<rect x="460" y="511.5" width="89.3333" height="3" fill="#96A5AB"/>
+<rect x="545.333" y="509" width="8" height="8" fill="#96A5AB" transform="rotate(45 549.333 513)"/>
+<rect x="547.833" y="387" width="3" height="71" fill="#96A5AB"/>
+<rect x="547.833" y="458" width="3" height="55" fill="#96A5AB"/>
+<rect x="541.833" y="492.5" width="9" height="3" fill="#96A5AB" transform="rotate(40 546.333 494)"/>
+<rect x="547.833" y="492.5" width="9" height="3" fill="#96A5AB" transform="rotate(-40 552.333 494)"/>
+<rect x="513.333" y="430" width="72" height="56" fill="#141F2A" rx="8" stroke="#96A5AB" stroke-width="1"/>
+<text x="549.333" y="479" font-size="14" fill="#FFF4D5" text-anchor="middle">ARCH</text>
+<rect x="529.833" y="439" width="17" height="20" fill="#96A5AB"/>
+<rect x="533.333" y="444" width="10" height="16" fill="#141F2A" rx="5"/>
+<rect x="527.833" y="436" width="19" height="4" fill="#96A5AB"/>
+<rect x="551.833" y="439" width="17" height="20" fill="#96A5AB"/>
+<rect x="555.333" y="444" width="10" height="16" fill="#141F2A" rx="5"/>
+<rect x="551.833" y="436" width="19" height="4" fill="#96A5AB"/>
+<rect x="416" y="374" width="88" height="26" fill="#141F2A" rx="13"/>
+<rect x="420" y="377" width="20" height="20" fill="#FFCB69" rx="10"/>
+<rect x="423" y="380" width="14" height="14" fill="#734227" rx="7"/>
+<rect x="427" y="384" width="6" height="6" fill="#FFF4D5" transform="rotate(45 430 387)"/>
+<rect x="438" y="386" width="2" height="2" fill="#141F2A"/>
+<rect x="435" y="392" width="2" height="2" fill="#141F2A"/>
+<rect x="429" y="395" width="2" height="2" fill="#141F2A"/>
+<rect x="423" y="392" width="2" height="2" fill="#141F2A"/>
+<rect x="420" y="386" width="2" height="2" fill="#141F2A"/>
+<rect x="423" y="379" width="2" height="2" fill="#141F2A"/>
+<rect x="429" y="377" width="2" height="2" fill="#141F2A"/>
+<rect x="435" y="379" width="2" height="2" fill="#141F2A"/>
+<text x="470" y="391" font-size="13" fill="#FFF4D5" text-anchor="middle">TABLE</text>
+<rect x="410" y="500" width="100" height="26" fill="#141F2A" rx="13"/>
+<rect x="419" y="513.5" width="10" height="9" fill="#FFF4D5"/>
+<rect x="416" y="512.5" width="16" height="3" fill="#FFCB69"/>
+<rect x="420" y="504" width="8" height="8" fill="#FF863A" transform="rotate(45 424 508)" rx="2"/>
+<rect x="421.5" y="507.5" width="5" height="5" fill="#FFCB69" rx="2"/>
+<text x="470" y="517" font-size="13" fill="#FFF4D5" text-anchor="middle">BEACON</text>
+<rect x="422" y="404.5" width="76" height="19" fill="#105075" rx="9"/>
+<rect x="424" y="411.5" width="8" height="2" fill="#8FE6F4"/>
+<rect x="427" y="415.5" width="6" height="2" fill="#8FE6F4"/>
+<rect x="488" y="411.5" width="8" height="2" fill="#8FE6F4"/>
+<rect x="487" y="415.5" width="6" height="2" fill="#8FE6F4"/>
+<text x="460" y="418" font-size="12" fill="#FFF4D5" text-anchor="middle">FLOOD</text>
+<text x="326" y="552" font-size="12" fill="#9DE0C9" text-anchor="start">Oak   4:27   /   13 seconds to spare</text>
+<text x="30" y="595" font-size="11" fill="#B8C5CB" text-anchor="start">Layout study from the game UI. Fonts and lighting still need a Studio check.</text>
+</g></svg>

@@ -123,3 +123,14 @@ for _, width in { 268, 292, 338, 432 } do
 	test(width, true)
 	print("PASS  " .. width .. "px private winter map, dry and rain, routes, one-shot choices and remounts")
 end
+
+local review = require("./winter-review")
+local sheet = review(function()
+	local frame = r.Instance.new("Frame")
+	frame.Size, frame.ZIndex = r.UDim2.fromOffset(268, 160), 6
+	return frame
+end, map.mount, require("../src/client/WinterMemory"))
+local file = "docs/verification/winter-road.svg"
+if require("@lune/process").args[1] == "--write" then fs.writeFile(file, sheet) end
+assert(fs.readFile(file):gsub("\r\n", "\n") == sheet, "Update the winter sheet using lune run roblox/scripts/winter-map-check.luau --write")
+print("PASS  four map projections match the story")

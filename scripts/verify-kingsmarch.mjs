@@ -26,7 +26,7 @@ try {
     }
   }
   for (const check of ["check:types", "check:gate-a", "check:gate-b", "check:gate-c", "check:gate-d",
-    "test:core", "test:server", "test:luau", "test:roblox-layer", "check:practice-persistence", "check:atlas"]) {
+    "test:core", "test:server", "test:luau", "test:roblox-layer", "check:practice-persistence", "check:practice-touch", "check:atlas"]) {
     run(process.execPath, [npm, "run", check]);
   }
   console.log("Kingsmarch offline cycle passed. Studio and device play remain separate checks.");
