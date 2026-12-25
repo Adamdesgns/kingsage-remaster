@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Army, AttackRoute, PlayerId } from "./contracts.ts";
 import { TROOPS, TROOP_ORDER } from "./economy.ts";
 import type { rehearseAdmissions } from "./founding-rehearsal.ts";
-import { attackSchedule, distanceBetween, subtractArmy } from "./warfare.ts";
+import { approachDirection, attackSchedule, distanceBetween, recallSchedule, subtractArmy, watchWindow } from "./warfare.ts";
 
 type Admission = ReturnType<typeof rehearseAdmissions>["state"];
 type Draft = { city: string; army: Army; route: AttackRoute };
@@ -86,6 +86,49 @@ export function reviewChallenge(state: Challenge, viewer: PlayerId) {
   if (!side) return null;
   const status = state.status === "open" && side.confirmed ? "waiting" : state.status;
   return structuredClone({ status, terms: side.terms, receipt: side.receipt });
+}
+
+/** Private projection of the accepted pair at its saved clock. Before a
+ * sighting the defender has only their own receipt. At contact the exercise
+ * stops at the wall. No battle, recall or permission is decided here. */
+export function readFirstWarWatch(state: Challenge, viewer: PlayerId) {
+  if (state.status !== "accepted") return null;
+  const defender = seat(state, viewer);
+  if (!defender?.receipt) return null;
+  const attacker = state.sides.find(side => side !== defender);
+  const incoming = attacker?.receipt;
+  if (!incoming || incoming.target !== defender.receipt.city || state.clock < incoming.spottedMs) return null;
+  const map = defender.terms.map;
+  const from = map.find(point => point.city === incoming.city);
+  const to = map.find(point => point.city === incoming.target);
+  if (!from || !to) return null;
+  const { earliestMs, latestMs } = watchWindow(incoming.arrivesMs);
+  return {
+    targetVillageId: to.city, direction: approachDirection(from, to), earliestMs, latestMs,
+    status: state.clock >= incoming.arrivesMs ? "at_walls" as const : "approaching" as const,
+  };
+}
+
+/** Compare the commander's own possible turn with the earliest visible
+ * threat. This is an estimate, not a withdrawal. A changed target at contact
+ * stops the exercise for review without disclosing the new ruler. */
+export function readFirstWarMarch(state: Challenge, viewer: PlayerId) {
+  if (state.status !== "accepted") return null;
+  const own = seat(state, viewer)?.receipt;
+  if (!own) return null;
+  const watch = readFirstWarWatch(state, viewer);
+  if (state.clock >= own.arrivesMs) {
+    const opponent = state.sides.find(side => side.terms.order.city === own.target);
+    const target = state.cities.find(city => city.city === own.target);
+    const valid = opponent && target && opponent.owner === target.owner && !target.shield;
+    return { status: valid ? "at_walls" as const : "review_required" as const, watch, turn: null };
+  }
+  const { homeMs } = recallSchedule(own.departedMs, state.clock);
+  clock(homeMs);
+  return {
+    status: "outbound" as const, watch,
+    turn: { homeMs, beatsWarning: watch ? homeMs < watch.earliestMs : null },
+  };
 }
 
 function eligible(state: Challenge) {

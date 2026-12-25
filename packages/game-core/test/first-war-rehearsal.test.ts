@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addArmies, attackSchedule, distanceBetween } from "../src/warfare.ts";
+import { addArmies, approachDirection, attackSchedule, distanceBetween, watchWindow } from "../src/warfare.ts";
 import { createTwoPlayerWorldFixture } from "../src/fixture.ts";
 import { stageFoundingRehearsal, rehearseAdmissions } from "../src/founding-rehearsal.ts";
 import { emptyArmy } from "../src/contracts.ts";
-import { advanceChallenge, beginChallenge, answerChallenge, reviewChallenge } from "../src/first-war-rehearsal.ts";
+import { advanceChallenge, beginChallenge, answerChallenge, readFirstWarMarch, readFirstWarWatch, reviewChallenge } from "../src/first-war-rehearsal.ts";
 
 const start = 1000;
 const deadline = 61_000;
@@ -156,5 +156,105 @@ test("confirm, withdraw and expiry races have one terminal decision and never a 
       assert.equal(next.status, at === deadline ? "expired" : commands[1][1].kind === "withdraw" ||
         commands[0][1].kind === "withdraw" ? "withdrawn" : "accepted");
     }
+  }
+});
+
+test("a joint departure generates two private warnings at their own sighting times, even after a restart", () => {
+  const { state, confirmA, confirmB } = pair();
+  const pending = answerChallenge(state, "a", start + 1, confirmA).state;
+  const accepted = answerChallenge(copy(pending), "b", start + 2, confirmB).state;
+  const departure = copy(accepted);
+  for (const [i, viewer] of ["a", "b"].entries()) {
+    assert.equal(readFirstWarWatch(advanceChallenge(copy(pending), deadline + 1), viewer), null);
+    assert.equal(readFirstWarWatch(pending, viewer), null);
+    const opposite = accepted.sides[1 - i].receipt!;
+    const own = accepted.sides[i].receipt!;
+    const map = accepted.sides[i].terms.map;
+    const expected = {
+      targetVillageId: own.city, direction: approachDirection(map[1 - i], map[i]),
+      ...watchWindow(opposite.arrivesMs), status: "approaching",
+    };
+    const at = (time: number) => advanceChallenge(copy(accepted), time);
+    assert.equal(readFirstWarWatch(at(opposite.spottedMs - 1), viewer), null);
+    const spotted = at(opposite.spottedMs);
+    const warning = readFirstWarWatch(spotted, viewer)!;
+    assert.deepEqual(warning, expected);
+    assert.equal(readFirstWarWatch(spotted, "outsider"), null);
+    warning.direction = "altered";
+    assert.deepEqual(readFirstWarWatch(spotted, viewer), expected);
+    assert.deepEqual(readFirstWarWatch(at(opposite.arrivesMs - 1), viewer), expected);
+    const contact = { ...expected, status: "at_walls" };
+    assert.deepEqual(readFirstWarWatch(at(opposite.arrivesMs), viewer), contact);
+    const after = at(opposite.arrivesMs + 86_400_000);
+    assert.deepEqual(readFirstWarWatch(after, viewer), contact);
+    assert.deepEqual(after.cities, accepted.cities);
+    assert.deepEqual(after.sides, accepted.sides);
+    assert.deepEqual(readFirstWarWatch(advanceChallenge(copy(spotted), after.clock), viewer), contact);
+    const changed = copy(after);
+    changed.cities[i].owner = "other";
+    assert.equal(readFirstWarWatch(changed, viewer), null);
+    assert.equal(readFirstWarWatch(changed, "other"), null);
+  }
+  assert.deepEqual(accepted, departure);
+});
+
+test("receiving the first warning gives no early information about the other incoming column", () => {
+  const { state, confirmA, confirmB } = pair();
+  const joined = answerChallenge(answerChallenge(state, "b", start + 1, confirmB).state, "a", start + 2, confirmA).state;
+  const [road, woods] = joined.sides.map(side => side.receipt!);
+  assert.ok(road.spottedMs < woods.spottedMs);
+  const first = advanceChallenge(joined, road.spottedMs);
+  assert.equal(readFirstWarWatch(first, "b")?.status, "approaching");
+  assert.equal(readFirstWarWatch(first, "a"), null);
+  assert.equal(readFirstWarWatch(first, "outsider"), null);
+  const other = advanceChallenge(copy(first), woods.spottedMs);
+  assert.ok(readFirstWarWatch(other, "a"));
+  assert.deepEqual(readFirstWarWatch(other, "b"), readFirstWarWatch(advanceChallenge(joined, woods.spottedMs), "b"));
+});
+
+test("a turn estimate uses only the visible warning and must beat its earliest edge", () => {
+  const { state, confirmA, confirmB } = pair();
+  const first = answerChallenge(state, "a", start + 1, confirmA).state;
+  assert.equal(readFirstWarMarch(first, "a"), null);
+  const joined = answerChallenge(first, "b", start + 2, confirmB).state;
+  const [road, woods] = joined.sides.map(side => side.receipt!);
+  const before = readFirstWarMarch(advanceChallenge(joined, road.spottedMs - 1), "b")!;
+  assert.equal(before.watch, null);
+  assert.equal(before.turn!.beatsWarning, null);
+  const { earliestMs } = watchWindow(road.arrivesMs);
+  const lastSafe = Math.floor((earliestMs + woods.departedMs - 1) / 2);
+  assert.ok(lastSafe >= road.spottedMs && lastSafe + 1 < woods.arrivesMs);
+  for (const now of [lastSafe, lastSafe + 1]) {
+    const projected = readFirstWarMarch(advanceChallenge(copy(joined), now), "b")!;
+    assert.equal(projected.status, "outbound");
+    assert.equal(projected.turn!.homeMs, now + (now - woods.departedMs));
+    assert.equal(projected.turn!.beatsWarning, now === lastSafe);
+    assert.equal(projected.watch!.earliestMs, earliestMs);
+  }
+  assert.equal(readFirstWarMarch(joined, "outsider"), null);
+  const contact = advanceChallenge(joined, woods.arrivesMs);
+  assert.equal(readFirstWarMarch(contact, "b")!.turn, null);
+  assert.equal(readFirstWarMarch(contact, "b")!.status, "at_walls");
+  assert.deepEqual(contact.sides, joined.sides);
+  assert.deepEqual(contact.cities, joined.cities);
+});
+
+test("contact with a different or protected ruler stops at review without redirecting the march", () => {
+  const { state, confirmA, confirmB } = pair();
+  const joined = answerChallenge(answerChallenge(state, "a", start + 1, confirmA).state, "b", start + 2, confirmB).state;
+  const contact = joined.sides[0].receipt!.arrivesMs;
+  for (const change of [{ shield: true }, { owner: "replacement" }]) {
+    const changed = copy(joined);
+    Object.assign(changed.cities[1], change);
+    const before = readFirstWarMarch(advanceChallenge(changed, contact - 1), "a")!;
+    assert.equal(before.status, "outbound");
+    const after = advanceChallenge(copy(changed), contact);
+    const result = readFirstWarMarch(after, "a")!;
+    assert.equal(result.status, "review_required");
+    assert.equal(result.turn, null);
+    assert.equal(JSON.stringify(result).includes("replacement"), false);
+    assert.equal(readFirstWarMarch(after, "replacement"), null);
+    assert.deepEqual(after.cities, changed.cities);
+    assert.deepEqual(after.sides, joined.sides);
   }
 });
