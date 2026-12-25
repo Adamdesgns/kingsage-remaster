@@ -69,6 +69,10 @@ local function signal(): any
 end
 local function instance(class: string): any
 	local object = { ClassName = class, children = {}, Activated = signal() }
+	function object:Destroy()
+		if self.Parent then table.remove(self.Parent.children, table.find(self.Parent.children, self)) end
+		self.Parent = nil
+	end
 	function object:FindFirstChild(name)
 		for _, child in self.children do
 			if child.Name == name then return child end
@@ -221,4 +225,96 @@ assert(myVillage("holding-50") == village)
 village.kingdomId = "enemy"
 assert(myVillage("holding-50") == nil, "an open table stayed bound to a lost village")
 pass("a table loses its village binding when ownership changes")
-print("---- 6 client audit scenarios passed (runtime stubs, not visual proof) ----")
+
+-- Read-only reports work even after the player loses their last War Table.
+local rb = require("@lune/roblox")
+local Herald = load(fs.readFile("roblox/src/client/Herald.luau"), {
+	Instance = {new = instance}, Enum = rb.Enum, Color3 = rb.Color3,
+	UDim = rb.UDim, UDim2 = rb.UDim2, Vector2 = rb.Vector2,
+})
+local playerGui = instance("ScreenGui")
+local readable = true
+local panelApi = Herald.new(playerGui, function() return readable end, tostring, env.ageText)
+local panel, badge = playerGui:FindFirstChild("Herald"), panelApi.badge
+local body = panel:FindFirstChild("Reports")
+local function click(control)
+	assert(control.Size.Y.Offset >= 44, "small touch target " .. control.Name)
+	control.Activated.callback()
+end
+local function content()
+	local rows = {}
+	for _, obj in body.children do
+		if obj.Text then
+			assert(obj.TextWrapped and obj.AutomaticSize == rb.Enum.AutomaticSize.Y)
+			table.insert(rows, obj.Text)
+		end
+	end
+	return table.concat(rows, "\n")
+end
+local function contains(text) return content():find(text, 1, true) ~= nil end
+local home = {id = "a", name = "Stone End", kingdomId = "mine"}
+local state = {
+	kingdom = { id = "mine" }, world = { villages = {home, {id = "b", name = "Marsh", kingdomId = "other"}} },
+	constructionJobs = {{building = "hq", targetLevel = 3, villageId = "a", startedAt = 1, completesAt = 50}},
+	recruitmentJobs = {{troop = "axe", quantity = 5, villageId = "a", startedAt = 2, completesAt = 30}},
+	researchJobs = {{kingdomId = "mine", troop = "axe", targetLevel = 7, startedAt = 1, completesAt = 24}},
+	marches = {
+		{kingdomId = "mine", status = "returning", departedAt = 1, arrivesAt = 21, fromVillageId = "a"},
+		{kingdomId = "mine", status = "outbound", kind = "scout", departedAt = 1, arrivesAt = 42, targetVillageId = "b"},
+		{kingdomId = "other", status = "awaiting_battle", targetVillageId = "a"},
+		{kingdomId = "mine", status = "complete", loot = { wood = 9999 }},
+	},
+	notifications = {{kind = "march", message = "Delivered 15 wood, 26 stone and 2 iron.", createdAt = "t"}},
+}
+local function refresh(time)
+	local entries, owns = Herald.orders(state, Buildings, function(v) return v end)
+	panelApi.update(state, entries, owns, time, readable)
+end
+badge.Size, badge.Visible = rb.UDim2.fromOffset(84, 44), true
+panelApi.layout(314, 84, 308, 630)
+refresh(20)
+assert(panel.Size.X.Offset == 308 and panel.Position.X.Offset == 6)
+assert(not panel.Visible and badge.Text == "Orders 5\n1")
+click(badge)
+assert(panel.Visible and contains("Army returning to Stone End") and contains("Research") and contains("Train 5"))
+assert(contains("Lv 3") and contains("Scouts → Marsh") and not contains("at the walls"))
+panelApi.tick(21)
+assert(contains("Checking") and not contains("Delivered"), "deadline was confused with a receipt")
+click(panel:FindFirstChild("Recent"))
+assert(contains("Delivered 15 wood") and contains("2m ago") and not contains("9999"))
+body.CanvasPosition = rb.Vector2.new(0, 57)
+refresh(22)
+assert(body.CanvasPosition.Y == 57 and contains("Delivered 15 wood"))
+pass("reports separate receipts from timers, honor private orders and retain the reader's place")
+home.kingdomId = "other"
+state.researchJobs, state.marches = {}, {{kingdomId = "mine", status = "complete", loot = {wood = 9999}}}
+state.notifications = {{kind = "march", message = "The troops were lost.", createdAt = "t"}}
+refresh(30)
+assert(badge.Text == "Reports" and contains("no settlement") and contains("troops were lost"))
+assert(not contains("Delivered") and not contains("9999"))
+click(panel:FindFirstChild("Active"))
+assert(contains("No active timers") and not contains("Train 5"))
+click(panel:FindFirstChild("Close"))
+assert(not panel.Visible)
+click(badge)
+assert(contains("troops were lost"))
+state.kingdom, state.notifications = {id = "different"}, {}
+refresh(35)
+assert(not panel.Visible and content() == "")
+click(badge)
+assert(contains("No reports yet") and not contains("troops were lost"))
+readable = false
+refresh(36)
+click(badge)
+assert(not panel.Visible and content() == "" and badge.Text == "Offline")
+readable = true
+refresh(37)
+click(badge)
+assert(panel.Visible and badge.Text == "Reports")
+badge.Visible = false
+panelApi.layout(314, 84, 308, 630)
+assert(not panel.Visible)
+pass("reports survive loss of every city and clear on disconnection or identity change")
+assert(client:find('herald.update(snapshot, entries, hasCity, nowServerSeconds(), latest.status == "online")', 1, true))
+assert(client:find("if battleCall.Visible then herald.close() end", 1, true))
+print("---- 8 client audit scenarios passed (runtime stubs, not visual proof) ----")

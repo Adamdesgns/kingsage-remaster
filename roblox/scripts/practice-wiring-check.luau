@@ -96,6 +96,7 @@ local executable = between(client, 'local PracticeSiege = require(script:WaitFor
 	.. between(client, 'local queueCommand = remotes:WaitForChild("QueueCommand")', "local toastRemote")
 	.. between(client, "local inTableView = false", "type ShellPartState")
 	.. between(client, "local function hookLocalPrompt", "local function installPrivateDetail")
+	.. between(client, "local inBattleView = false", "local herald = Herald.new(")
 	.. between(client, "local camera = workspace.CurrentCamera", "local function refreshLocationVisibility")
 	.. between(client, "local function makeLabel", "-- The world stays visually quiet")
 	.. between(client, "local function addCorner", "local function compactAmount")
@@ -123,7 +124,7 @@ return {
 	hookPrompt = hookLocalPrompt,
 	heartbeat = function()
 ]]
-	.. between(client, "\t-- The war table must refresh even when no job or march exists.", "\tif #entries == 0 then")
+	.. between(client, "\t-- The war table must refresh even when no job or march exists.", "\tapplyHudLayout()")
 	.. [[
 	end,
 }

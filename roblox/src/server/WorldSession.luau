@@ -186,7 +186,7 @@ local function pushToClient(player: Player)
 	})
 end
 
-local function applyStates(body: any): number
+local function applyStates(body: any, pendingSync: { [Player]: boolean }?): number
 	local applied = 0
 	local serverEpoch = TimeUtil.isoToEpoch(tostring(body.serverTime or ""))
 	if serverEpoch then
@@ -198,7 +198,11 @@ local function applyStates(body: any): number
 			applied += 1
 			snapshots[player] = snapshot
 			WorldSession.StateChanged:Fire(player, snapshot)
-			pushToClient(player)
+			if pendingSync then
+				pendingSync[player] = true
+			else
+				pushToClient(player)
+			end
 		end
 	end
 	return applied
@@ -215,7 +219,7 @@ function WorldSession.refetch(player: Player): boolean
 	if ok then
 		consecutiveHeartbeatFailures = 0
 		setStatus("online")
-		return applyStates(body) > 0
+		return applyStates(body, nil) > 0
 	end
 	return false
 end
@@ -306,6 +310,10 @@ task.spawn(function()
 			continue
 		end
 		local failed = false
+		-- On recovery or a possible second failure, only the last chunk
+		-- settles the connection status. Hold recipients, not snapshots:
+		-- a command refetch can update the cache between HTTP replies.
+		local pendingSync: { [Player]: boolean }? = if status ~= "online" or consecutiveHeartbeatFailures > 0 then {} else nil
 		-- Rally positions ride THIS pull (red team #6: zero new request
 		-- budget). Sent with the first chunk only - the world server routes
 		-- each entry by its own battleId, not by which chunk carried it.
@@ -318,7 +326,7 @@ task.spawn(function()
 			end
 			local ok, body = ApiClient.post("/api/roblox/state", body_payload)
 			if ok then
-				applyStates(body)
+				applyStates(body, pendingSync)
 			else
 				failed = true
 				warn(string.format("[World] heartbeat chunk failed (%s)", tostring(body)))
@@ -332,10 +340,16 @@ task.spawn(function()
 				for player in identities do
 					pushToClient(player)
 				end
+				continue
 			end
 		else
 			consecutiveHeartbeatFailures = 0
 			setStatus("online")
+		end
+		if pendingSync then
+			for player in pendingSync do
+				if identities[player] then pushToClient(player) end
+			end
 		end
 	end
 end)

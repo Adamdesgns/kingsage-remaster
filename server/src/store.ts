@@ -2688,10 +2688,13 @@ export class SharedWorldStore {
         this.db.prepare("UPDATE local_villages SET army_json = ?, resources_json = ?, state_version = state_version + 1 WHERE id = ?")
           .run(JSON.stringify(army), JSON.stringify(resources), String(row.from_village_id));
         this.db.prepare("UPDATE local_marches SET status = 'complete' WHERE id = ?").run(marchId);
-        const message = `${armyUnitCount(parseJson(row.army_json))} troops returned to ${this.readVillage(String(row.from_village_id)).name}.`;
+        const destination = this.readVillage(String(row.from_village_id));
+        const delivery = RESOURCE_KINDS.some((resource) => loot[resource] > 0)
+          ? ` Delivered ${loot.wood} wood, ${loot.stone} stone and ${loot.iron} iron.` : "";
+        const message = `${armyUnitCount(parseJson(row.army_json))} troops returned to ${destination.name}.${delivery}`;
         this.insertNotification(worldId, kingdomId, "march", message, String(row.arrives_at));
         const worldVersion = this.incrementWorldVersion(worldId);
-        published.push(this.insertEvent(worldId, worldVersion, "march.completed", { march: this.readMarch(marchId), village: this.readVillage(String(row.from_village_id)), message }));
+        published.push(this.insertEvent(worldId, worldVersion, "march.completed", { march: this.readMarch(marchId), village: destination, message }));
         continue;
       }
 
@@ -2903,8 +2906,17 @@ export class SharedWorldStore {
   }
 
   private readMarches(kingdomId: string): MarchState[] {
-    return (this.db.prepare("SELECT * FROM local_marches WHERE kingdom_id = ? ORDER BY departed_at DESC, id DESC LIMIT 30")
-      .all(kingdomId) as DbRow[]).map((row) => this.mapMarch(row));
+    // A missing active order dismisses its column on the client. Limit only
+    // completed history, preserving the same order across both sets.
+    return (this.db.prepare(`
+      WITH history AS (
+        SELECT * FROM local_marches WHERE kingdom_id = ? AND status = 'complete'
+        ORDER BY departed_at DESC, id DESC LIMIT 30
+      )
+      SELECT * FROM local_marches WHERE kingdom_id = ? AND status <> 'complete'
+      UNION ALL SELECT * FROM history
+      ORDER BY departed_at DESC, id DESC
+    `).all(kingdomId, kingdomId) as DbRow[]).map((row) => this.mapMarch(row));
   }
 
   private mapScoutReport(row: DbRow): ScoutReportState {

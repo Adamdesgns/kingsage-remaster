@@ -48,6 +48,7 @@ local Celebration = require(script:WaitForChild("Celebration"))
 local Paddock = require(script:WaitForChild("Paddock"))
 local Villagers = require(script:WaitForChild("Villagers"))
 local MarchBriefing = require(shared:WaitForChild("MarchBriefing"))
+local Herald = require(script:WaitForChild("Herald"))
 local MarchColumns = require(script:WaitForChild("MarchColumns"))
 local MarchMap = require(script:WaitForChild("MarchMap"))
 local MerlinCouncil = require(script:WaitForChild("MerlinCouncil"))
@@ -699,55 +700,17 @@ local function setLocationVisible(visible: boolean)
 	end
 end
 
--- One compact order badge. The first active item stays live and reports how
--- many more are queued; the HUD never expands into a centred orders panel.
-local queuePanel = Instance.new("ScrollingFrame")
-queuePanel.Name = "Queues"
-queuePanel.Size = UDim2.new(0, 240, 0, 36)
-queuePanel.Position = UDim2.new(1, -248, 0, 8)
-queuePanel.BackgroundColor3 = HUD_CHARCOAL
-queuePanel.BackgroundTransparency = 0.08
-queuePanel.BorderSizePixel = 0
-queuePanel.CanvasSize = UDim2.new()
-queuePanel.AutomaticCanvasSize = Enum.AutomaticSize.None
-queuePanel.ScrollBarImageColor3 = HUD_GOLD
-queuePanel.ScrollBarThickness = 0
-queuePanel.ScrollingDirection = Enum.ScrollingDirection.Y
-queuePanel.ScrollingEnabled = false
-queuePanel.ZIndex = 3
-queuePanel.Parent = gui
-addCorner(queuePanel, 6)
-addStroke(queuePanel, HUD_GOLD, 0.42)
-
-local queuePadding = Instance.new("UIPadding")
-queuePadding.PaddingLeft = UDim.new(0, 8)
-queuePadding.PaddingRight = UDim.new(0, 8)
-queuePadding.PaddingTop = UDim.new(0, 4)
-queuePadding.PaddingBottom = UDim.new(0, 4)
-queuePadding.Parent = queuePanel
-
-local queueList = Instance.new("UIListLayout")
-queueList.SortOrder = Enum.SortOrder.LayoutOrder
-queueList.Padding = UDim.new(0, 0)
-queueList.Parent = queuePanel
-
-local queueTitle = makeLabel(queuePanel, "Title")
-queueTitle.Size = UDim2.new(1, -16, 0, 0)
-queueTitle.LayoutOrder = 0
-queueTitle.Text = "ACTIVE ORDERS"
-queueTitle.TextColor3 = HUD_GOLD
-queueTitle.TextScaled = false
-queueTitle.TextSize = 10
-queueTitle.TextXAlignment = Enum.TextXAlignment.Left
-queueTitle.ZIndex = 4
-queueTitle.Visible = false
-
-local queueIsIdle = true
-local queueContentHeight = 36
+-- A single private badge still works after the last village and table fall.
+local inBattleView = false
+local herald = Herald.new(gui, function()
+	return latest.status == "online" and not latest.outdated and not inTableView
+		and not inBattleView and not MerlinCouncil.isOpen()
+end, clockText, ageText)
+local queuePanel = herald.badge
 local applyHudLayout: () -> () = function() end
 
 -- live countdown rows for the 1 Hz ticker (plain tables; no per-frame
--- instance walks). queueRows = the HUD panel, panelRows = the war table.
+-- instance walks). The Herald ticks separately from the table.
 type CountdownRow = {
 	container: GuiObject?,
 	label: TextLabel,
@@ -759,8 +722,6 @@ type CountdownRow = {
 	progressFill: Frame?,
 	refresh: ((number) -> ())?,
 }
-type HudEntry = { text: string, startedAt: number?, completesAt: number? }
-local queueRows: { CountdownRow } = {}
 local panelRows: { CountdownRow } = {}
 
 -- toasts
@@ -851,7 +812,6 @@ outdatedModal.Parent = gui
 
 -- ===== war table overhead view =====
 local camera = workspace.CurrentCamera
-local inBattleView = false
 local tableInfo: { centerX: number, centerZ: number, boundsHalf: number, villageId: string? }? = nil
 local tablePanel: Frame? = nil
 local activeTab: string = "village"
@@ -892,7 +852,7 @@ end
 
 -- ScreenGui ignores Roblox's inset so it can own the whole screen; the HUD
 -- therefore measures that inset itself. Resources and the single order badge
--- share one 36px row at every size. The location caption sits at the safe
+-- share one row with a 44px touch target for orders. The location caption sits at the safe
 -- bottom edge, leaving prompts and the player's sightline completely clear.
 applyHudLayout = function()
 	local viewport = camera.ViewportSize
@@ -944,31 +904,8 @@ applyHudLayout = function()
 		chip.value.TextSize = if microResources then 11 else 12
 	end
 
-	queuePanel.Size = UDim2.fromOffset(queueWidth, rowHeight)
-	queuePanel.Position = UDim2.fromOffset(queueX, safeTop)
-	queuePanel.ScrollingEnabled = false
-	queuePanel.ScrollBarThickness = 0
-	queueTitle.Visible = false
-	for _, row in queueRows do
-		local container = row.container
-		if container then
-			container.Size = UDim2.new(1, -16, 0, 28)
-			local timerLabel = row.timerLabel
-			local timerVisible = timerLabel ~= nil and timerLabel.Visible
-			local timerWidth = if queueWidth < 130 then 44 else 58
-			row.label.Size = if timerVisible
-				then UDim2.new(1, -(timerWidth + 8), 1, 0)
-				else UDim2.new(1, -4, 1, 0)
-			row.label.Position = UDim2.new(0, 4, 0, 0)
-			row.label.TextSize = if queueWidth < 130 then 9 else 11
-			if timerLabel then
-				timerLabel.Size = UDim2.new(0, timerWidth, 1, 0)
-				timerLabel.Position = UDim2.new(1, -timerWidth - 2, 0, 0)
-				timerLabel.TextSize = if queueWidth < 130 then 9 else 10
-			end
-		end
-	end
-
+	queuePanel.Size = UDim2.fromOffset(queueWidth, 44)
+	queuePanel.Position = UDim2.fromOffset(queueX, safeTop - 4)
 	local locationWidth = math.min(300, math.max(160, math.floor(availableWidth * 0.48)), availableWidth)
 	locationLabel.Size = UDim2.fromOffset(locationWidth, 24)
 	locationLabel.Position = UDim2.fromOffset(
@@ -990,6 +927,9 @@ applyHudLayout = function()
 		)
 	end
 
+	local hasAlert = banner.Visible or (battleCallNode and battleCallNode:IsA("GuiObject") and battleCallNode.Visible)
+	herald.layout(safeLeft + availableWidth, alertTop + (if hasAlert then 40 else 6), availableWidth,
+		math.floor(viewport.Y) - safeBottom)
 	local toastWidth = math.min(420, availableWidth)
 	toastFrame.Size = UDim2.fromOffset(toastWidth, 200)
 	toastFrame.Position = UDim2.fromOffset(
@@ -2520,6 +2460,10 @@ battleCall.Parent = gui
 battleCall:GetPropertyChangedSignal("Visible"):Connect(applyHudLayout)
 applyHudLayout()
 
+battleCall:GetPropertyChangedSignal("Visible"):Connect(function()
+	if battleCall.Visible then herald.close() end
+end)
+player.CharacterRemoving:Connect(herald.close)
 local watchRecallId: string? = nil
 
 local function refreshBattleCall()
@@ -2610,6 +2554,7 @@ game:GetService("ProximityPromptService").PromptTriggered:Connect(function(promp
 		train()
 		return
 	end
+	herald.close()
 	if not MerlinCouncil.open(gui, prompt, latest.snapshot.merlinMemory, train, latest.snapshot.merlinBeacon) then
 		toast("Merlin’s pages are missing. Try again after the realm updates.", false)
 	end
@@ -2783,6 +2728,10 @@ local function refreshHud()
 		updateResourceChip("stone", resources.stone, production.stone, capacity)
 		updateResourceChip("iron", resources.iron, production.iron, capacity)
 	end
+	if snapshot and not capital then
+		locationLabel.Text = "No settlement held"
+		for _, key in { "wood", "stone", "iron" } do updateResourceChip(key, 0, 0, 0) end
+	end
 	if snapshot and capital then
 		local worldName = tostring((snapshot.world and snapshot.world.name) or "The Realm")
 		local capitalName = tostring(capital.name or "Capital")
@@ -2790,28 +2739,7 @@ local function refreshHud()
 	end
 	refreshLocationVisibility()
 
-	-- rebuild queue rows (few of them; cheap at heartbeat cadence)
-	for _, row in queueRows do
-		if row.container then
-			row.container:Destroy()
-		else
-			row.label:Destroy()
-		end
-	end
-	table.clear(queueRows)
-	if not snapshot then
-		queueIsIdle = true
-		queueTitle.Visible = false
-		queueContentHeight = 36
-		applyHudLayout()
-		return
-	end
-
-	-- BEFORE the queue rows, because building those has an early return when
-	-- nothing is queued — which is most of the time. Leaving the battle work
-	-- at the end of this function meant the "take the field" banner and the
-	-- battle scene never updated at all unless you happened to have a job
-	-- running. That is exactly how a finished battle stayed invisible.
+	if not snapshot then return end
 	refreshBattleCall()
 	if inBattleView then
 		local liveBattle = battleById(battleViewId)
@@ -2821,187 +2749,13 @@ local function refreshHud()
 		end
 	end
 
-	local entries: { HudEntry } = {}
-	local ownedVillageCount = 0
-	for _, ownedVillage in ((snapshot.world and snapshot.world.villages) or {}) do
-		if tostring(ownedVillage.kingdomId) == tostring(myKingdomId()) then
-			ownedVillageCount += 1
-		end
-	end
-	local function queueText(text: string, villageId: any): string
-		if ownedVillageCount > 1 and villageId ~= nil then
-			return string.format("%s · %s", text, villageLabel(tostring(villageId)))
-		end
-		return text
-	end
-	for _, job in (snapshot.constructionJobs or {}) do
-		local targetLevel = math.floor(tonumber(job.targetLevel) or 0)
-		table.insert(entries, {
-			text = queueText(
-				string.format("%s → Lv %d", tostring(Buildings.displayName(job.building)), targetLevel),
-				job.villageId
-			),
-			startedAt = TimeUtil.isoToEpoch(job.startedAt),
-			completesAt = TimeUtil.isoToEpoch(job.completesAt),
-		})
-	end
-	for _, job in (snapshot.recruitmentJobs or {}) do
-		local quantity = math.floor(tonumber(job.quantity) or 0)
-		table.insert(entries, {
-			text = queueText(
-				string.format("%d %s", quantity, tostring(Buildings.troopName(job.troop))),
-				job.villageId
-			),
-			startedAt = TimeUtil.isoToEpoch(job.startedAt),
-			completesAt = TimeUtil.isoToEpoch(job.completesAt),
-		})
-	end
-	-- Marches share the queue panel. Every non-complete state appears here,
-	-- including an army waiting at the walls, so the compact card never makes
-	-- an active force disappear merely because its travel timer has elapsed.
-	for _, march in (snapshot.marches or {}) do
-		local status = tostring(march.status)
-		if status == "outbound" or status == "returning" then
-			local what = if tostring(march.kind) == "scout" then "Scouts" else "Army"
-			local text = if status == "returning"
-				then string.format("%s returning", what)
-				else string.format("%s → %s", what, villageLabel(tostring(march.targetVillageId)))
-			table.insert(entries, {
-				text = queueText(text, march.fromVillageId),
-				startedAt = if status == "outbound" then TimeUtil.isoToEpoch(march.departedAt) else nil,
-				completesAt = TimeUtil.isoToEpoch(march.arrivesAt),
-			})
-		elseif status == "awaiting_battle" then
-			table.insert(entries, {
-				text = queueText(
-					string.format("Army waiting at %s", villageLabel(tostring(march.targetVillageId))),
-					march.fromVillageId
-				),
-				startedAt = TimeUtil.isoToEpoch(march.departedAt),
-				completesAt = nil,
-			})
-		end
-	end
-
-	table.sort(entries, function(left: HudEntry, right: HudEntry)
-		local leftAt = left.completesAt or -math.huge
-		local rightAt = right.completesAt or -math.huge
-		if leftAt == rightAt then
-			return left.text < right.text
-		end
-		return leftAt < rightAt
-	end)
-
-	-- The war table must refresh even when no job or march exists. Previously
-	-- this lived below the idle return, leaving its contents stale in the most
-	-- common state.
+	local entries, hasCity = Herald.orders(snapshot, Buildings, TimeUtil.isoToEpoch)
+	herald.update(snapshot, entries, hasCity, nowServerSeconds(), latest.status == "online")
+	-- The war table must refresh even when no job or march exists.
 	if inTableView then
 		buildTablePanel()
 	end
 
-	if #entries == 0 then
-		local empty = makeLabel(queuePanel, "Empty")
-		empty.Size = UDim2.new(1, -16, 0, 28)
-		empty.LayoutOrder = 1
-		empty.Text = "IDLE"
-		empty.TextColor3 = HUD_GOLD
-		empty.TextScaled = false
-		empty.TextSize = 11
-		empty.ZIndex = 4
-		queueTitle.Visible = false
-		queueIsIdle = true
-		queueContentHeight = 36
-		queuePanel.CanvasPosition = Vector2.zero
-		table.insert(queueRows, {
-			container = nil,
-			label = empty,
-			timerLabel = nil,
-			baseText = "IDLE",
-			startedAt = nil,
-			completesAt = nil,
-			lastShown = nil,
-			progressFill = nil,
-		})
-		applyHudLayout()
-		return
-	end
-
-	queueTitle.Visible = false
-	queueIsIdle = false
-	local contentHeight = 36
-	for index, entry in entries do
-		if index > 1 then
-			break
-		end
-		local rowHeight = 28
-		local startedAt = entry.startedAt
-		local completesAt = entry.completesAt
-		local hasProgress = startedAt ~= nil and completesAt ~= nil and completesAt > startedAt
-		local row = Instance.new("Frame")
-		row.Name = "Job" .. index
-		row.Size = UDim2.new(1, -16, 0, rowHeight)
-		row.BackgroundColor3 = HUD_CHARCOAL
-		row.BackgroundTransparency = 1
-		row.BorderSizePixel = 0
-		row.LayoutOrder = index
-		row.ZIndex = 4
-		row.Parent = queuePanel
-
-		local label = makeLabel(row, "Label")
-		label.Size = if entry.completesAt then UDim2.new(1, -66, 1, 0) else UDim2.new(1, -4, 1, 0)
-		label.Position = UDim2.new(0, 4, 0, 0)
-		label.TextXAlignment = Enum.TextXAlignment.Left
-		label.TextTruncate = Enum.TextTruncate.AtEnd
-		label.TextScaled = false
-		label.TextSize = 11
-		label.TextColor3 = HUD_CREAM
-		local overflowText = if #entries > 1 then string.format("  +%d", #entries - 1) else ""
-		label.Text = "ORDER · " .. entry.text .. overflowText
-		label.ZIndex = 5
-
-		local timerLabel = makeLabel(row, "Timer")
-		timerLabel.Size = UDim2.new(0, 58, 1, 0)
-		timerLabel.Position = UDim2.new(1, -60, 0, 0)
-		timerLabel.TextXAlignment = Enum.TextXAlignment.Right
-		timerLabel.TextScaled = false
-		timerLabel.TextSize = 10
-		timerLabel.TextColor3 = HUD_GOLD
-		timerLabel.Text = ""
-		timerLabel.Visible = entry.completesAt ~= nil
-		timerLabel.ZIndex = 5
-
-		local progressTrack = Instance.new("Frame")
-		progressTrack.Name = "ProgressTrack"
-		progressTrack.Size = UDim2.new(1, -8, 0, 2)
-		progressTrack.Position = UDim2.new(0, 4, 1, -2)
-		progressTrack.BackgroundColor3 = Color3.fromRGB(76, 69, 57)
-		progressTrack.BorderSizePixel = 0
-		progressTrack.Visible = hasProgress
-		progressTrack.ZIndex = 5
-		progressTrack.Parent = row
-
-		local progressFill = Instance.new("Frame")
-		progressFill.Name = "Progress"
-		progressFill.Size = UDim2.new(0, 0, 1, 0)
-		progressFill.BackgroundColor3 = HUD_GOLD
-		progressFill.BorderSizePixel = 0
-		progressFill.ZIndex = 6
-		progressFill.Parent = progressTrack
-
-		local baseText = "ORDER · " .. entry.text .. overflowText
-		table.insert(queueRows, {
-			container = row,
-			label = label,
-			timerLabel = timerLabel,
-			baseText = baseText,
-			startedAt = startedAt,
-			completesAt = completesAt,
-			lastShown = nil,
-			progressFill = if hasProgress then progressFill else nil,
-		})
-	end
-	queueContentHeight = contentHeight
-	queuePanel.CanvasPosition = Vector2.zero
 	applyHudLayout()
 end
 
@@ -3047,7 +2801,7 @@ task.spawn(function()
 	while true do
 		task.wait(0.25)
 		local now = nowServerSeconds()
-		tick(queueRows, now, "  ")
+		herald.tick(now)
 		tick(panelRows, now, "  ")
 		if latest.snapshot and latest.snapshot.watchReports and latest.snapshot.watchReports[1] then
 			refreshBattleCall()

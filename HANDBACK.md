@@ -1,3 +1,28 @@
+# Kingsmarch | Find your army after time away
+
+**December 25, 2026** · `feat/merlin-siege-codex` · Built on `172de3e`
+
+While walking, tap **Orders** in the upper right, or **Reports** when the timers are idle. The Herald has two pages. Reports includes the last 12 private messages. Orders includes active construction, recruitment, research and marches. Real results come from the world server. A clock at zero means **Checking**. Waiting jobs without a running timer do not appear. A disconnected player cannot read a stale ledger as live.
+
+## How to check a return
+
+- Start different jobs. Check the first due time against Orders. Let a timer reach zero before the next snapshot. Read Reports after reconnecting. No order may replay from opening a page.
+- In a disposable war fixture, have one party return with loot, one reach a lost city with another safe holding available, and one lose its last village. Only the successful deposit names delivered goods. Without a War Table the player can still read the message. Check that the other player cannot read it.
+- During a private report reconnect with an incoming warning. The banner takes priority. Change orientation, enter Merlin's book and step up to a table. The ledger should never remain over those views. Check both 320 and 390 widths and real touch.
+- Use the [Ring Fort field test](docs/verification/2026-12-25-ring-fort.md) for the siege and the two magic lessons.
+
+## What changed
+
+Thirty newer completed journeys used to hide an active army. The server now separates that history limit from active marches. A successful deposit names its cargo in the existing notice. A failed batch used to leave the client offline on its first fresh snapshot, long enough to lose a short warning. Recovery now sends the current status with the fresh snapshot. Simulations check 51 linked identities across two batches, departure mid-request and a five-troop recall offered before expiry.
+
+The offline reunion exercise covers one commander at a matched border. One serial ledger records up to eight attempts. The source keeps the commander until the destination attaches before the deadline. A late attachment, replay or missing reply cannot transfer a second time. No live world, account, remote instance, durable transfer, capacity or network concurrency claim follows from this exercise.
+
+Run `npm run verify:kingsmarch` from the root. Every packaged script is checked for placement and class. Game sources are compared with their files, excluding the local secret configuration. Three deliberately damaged temporary builds also failed the check as intended. The new tests use SQLite copies, live local HTTP and simulated Roblox services. Studio, a physical phone and the five unfamiliar players are still required for G-01. Main, deployed worlds, balance proposals and starter rules are unchanged.
+
+Next, compare two free practice runs directly at their first changed event. Keep that comparison private, throw it away between training sessions and preserve warnings. Avoid inferring which choice caused a difference if multiple inputs changed.
+
+---
+
 # Kingsmarch | Gate captain and the offline clock
 
 **December 25, 2026** · `feat/merlin-siege-codex` · Built on `828c10c`

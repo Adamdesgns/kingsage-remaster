@@ -41,6 +41,12 @@ The target's current owner receives `watchReports` on the usual state pull. Each
 
 For attack columns, `departedAt` and `arrivesAt` describe the current travel leg. A recalled attack keeps its original route and gets `returnFromFraction`, the fraction of the outbound path reached when recalled. Survivors returning from combat have a fresh departure time and traverse the entire route in reverse at the normal return pace. Pre-migration orders keep their original deadlines and no route is invented for them.
 
+## Private return reports
+
+The current kingdom's snapshot includes all its active marches and up to 30 completed marches, ordered together by departure and ID descending. The private notification list contains up to 12 recent notices. There is no persistent unread count. A completed march can also be an army that lost its last home. Only the delivery notice confirms credit. New deliveries carrying loot name the amounts actually deposited. Historical messages are preserved.
+
+The Herald reads this projection, current construction, recruitment and research jobs. An expired countdown waits for the next authoritative result. Orders waiting for materials have no live construction timer. Opening reports, changing pages and closing the panel issue no commands.
+
 ## Merlin and order review in Roblox
 
 The additive snapshot field `merlinMemory` has `version: 1`, `ferryMs`, `chainMs` and two legs named `road` and `woods`. Each leg has `arrivalMs` and `spottedMs` relative to departure. The ferry leaves at `ferryMs` from departure. The watch needs `chainMs` after spotting the column to close the ford. Ties miss the deadline. This fixed historical example uses `attackSchedule` without debug clock overrides. It has no command, reward, real scout report, shield change or progress write. An absent or incompatible example disables the exercise. The carving can be read on its own.

@@ -146,6 +146,7 @@ env.exitTableView = function() env.inTableView, env.practiceOpen = false, false 
 env.MerlinCouncil = luau.load(fs.readFile("roblox/src/client/MerlinCouncil.luau"), { environment = env })()
 local bridge = table.concat({
 	[[
+local herald = { close = function() end }
 local inTableView, practiceOpen, practiceSiege = false, false, { trial = {} }
 local enter, launch, leave = openTableView, openTableTraining, exitTableView
 local function openTableView(info) enter(info) inTableView = true end
