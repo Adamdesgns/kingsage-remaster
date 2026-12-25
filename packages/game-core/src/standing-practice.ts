@@ -21,7 +21,7 @@ export type StandingPractice = Watch & {
 
 // This small fixture is checked against DefenseDrill.orders in both waves
 // by scripts/check-standing-practice.mjs. Core tests need no Roblox runtime.
-function drill({ wave, post }: StandingOrder): PracticeSiegeRequest {
+export function defenseDrill({ wave, post }: Pick<StandingOrder, "wave" | "post">): PracticeSiegeRequest {
   const line = (...points: [number, number][]) => points.map(([x, y]) => ({ x, y }));
   return {
     version: 1, defensePlan: post,
@@ -66,7 +66,7 @@ function checkSnapshot(saved: StandingPractice) {
   if (seal !== null) {
     checkOrder(seal?.order, saved.wave);
     if (!Number.isSafeInteger(seal.acceptedMs) || seal.acceptedMs < supperMs || seal.acceptedMs >= bellMs
-        || seal.acceptedMs > clockMs || !isDeepStrictEqual(seal.plan, drill(seal.order))) {
+        || seal.acceptedMs > clockMs || !isDeepStrictEqual(seal.plan, defenseDrill(seal.order))) {
       throw new RangeError("Invalid sealed plan");
     }
   }
@@ -106,7 +106,7 @@ export function advanceStandingPractice(saved: StandingPractice, nowMs: number, 
   }
   if (nowMs >= state.bellMs) return { state, refusal: "TOO_LATE" as const };
   if (state.seal) return { state, refusal: "SEALED" as const };
-  state.seal = { order: { ...offer }, acceptedMs: nowMs, plan: drill(offer) };
+  state.seal = { order: { ...offer }, acceptedMs: nowMs, plan: defenseDrill(offer) };
   return { state, refusal: null };
 }
 
