@@ -38,6 +38,20 @@ function MarchBriefing.window(report: any, now: number, parse: (string?) -> numb
 	return string.format("%d–%ds", math.floor(early - now), math.ceil(late - now))
 end
 
+-- Bind consent to the actual column, not a changing countdown. Roster keys
+-- are sorted so a new snapshot can reorder its fields without losing consent.
+function MarchBriefing.recallKey(march: any): string
+	local units = {}
+	for troop, count in march.army or {} do
+		if count > 0 then table.insert(units, troop .. "=" .. tostring(count)) end
+	end
+	table.sort(units)
+	return table.concat({
+		tostring(march.fromVillageId), tostring(march.targetVillageId), tostring(march.kind),
+		tostring(march.route), tostring(march.departedAt), tostring(march.arrivesAt), table.concat(units, ","),
+	}, "|")
+end
+
 -- A recall costs as long as the march so far. Only recommend forces whose
 -- estimated return precedes even the earliest arrival, never an entire army
 -- based at some other village. The server still validates the actual order.
@@ -57,7 +71,8 @@ function MarchBriefing.relief(snapshot: any, report: any, now: number, parse: (s
 		for _, num in march.army do count += num end
 		if count > most then
 			most = count
-			best = { id = march.id, count = count, seconds = math.ceil(elapsed), destination = march.targetVillageId }
+			best = { id = march.id, count = count, seconds = math.ceil(elapsed),
+				destination = march.targetVillageId, key = MarchBriefing.recallKey(march) }
 		end
 	end
 	return best

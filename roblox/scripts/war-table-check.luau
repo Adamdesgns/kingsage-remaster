@@ -228,11 +228,18 @@ refresh()
 press("9 bound for Saltmarsh")
 press("Turn back?")
 assert(#requests == 2 and requests[2].kind == "marchCancel" and requests[2].marchId == "column")
+assert(requests[2].expectedRecallKey == environment.MarchBriefing.recallKey(snapshot.marches[1]))
 print("PASS  watch recall checks its deadline again before sending an order")
 
 -- An input queued on a destroyed button must never stand in for an explicit
 -- second tap on the confirmation visible to the player.
 local beforeRecall = #requests
+press("9 bound for Saltmarsh")
+snapshot.marches[1].army = { spear = 8, archer = 2 }
+press("Turn back?")
+assert(#requests == beforeRecall and not button("Turn back?"), "an altered column reused a warning confirmation")
+snapshot.marches[1].army = army
+refresh()
 local firstTap = assert(button("9 bound for Saltmarsh")).click
 firstTap()
 firstTap()
@@ -262,6 +269,12 @@ paintWatch()
 assert(banner.Visible and banner.Text:find("Recall 9"))
 banner.click()
 assert(banner.Text:find("Confirm") and #requests == beforeRecall + 1)
+snapshot.marches[1].army = { spear = 8, archer = 2 }
+banner.click()
+assert(#requests == beforeRecall + 1, "changed troops reused the banner confirmation")
+snapshot.marches[1].army = army
+paintWatch()
+banner.click()
 snapshot.watchReports[1].direction = "S"
 banner.click()
 assert(#requests == beforeRecall + 1, "a new sighting reused old consent")
@@ -294,6 +307,13 @@ local manual = assert(button("Recall")).click
 manual()
 manual()
 assert(#requests == manualCount and button("RECALL - sure?"))
+snapshot.marches[1].arrivesAt = "190"
+press("RECALL - sure?")
+assert(#requests == manualCount and not button("RECALL - sure?"), "changed timing reused a march confirmation")
+snapshot.watchReports = {}
+refresh()
+press("Recall")
+assert(button("RECALL - sure?"))
 snapshot.marches[1].arrivesAt = tostring(now)
 press("RECALL - sure?")
 assert(#requests == manualCount, "the original march already arrived")

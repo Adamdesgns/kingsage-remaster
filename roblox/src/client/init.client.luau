@@ -1513,21 +1513,21 @@ local armedRecallId: string? = nil
 local armedRecallAt = 0
 local armedRecallContext: string? = nil
 
-local function recallContext(report: any): string
-	if not report then return "march" end
-	return table.concat({ "watch", report.targetVillageId, report.direction or "", report.earliestArrival or "", report.latestArrival or "" }, "|")
+local function recallContext(report: any, key: string): string
+	if not report then return "march|" .. key end
+	return table.concat({ "watch", report.targetVillageId, report.direction or "", report.earliestArrival or "", report.latestArrival or "", key }, "|")
 end
 
 local function recallArmed(id: string, context: string): boolean
 	return armedRecallId == id and armedRecallContext == context and os.clock() - armedRecallAt < 6
 end
 
-local function recall(id: string, context: string, confirming: boolean)
+local function recall(id: string, context: string, confirming: boolean, key: string)
 	if latest.status ~= "online" or latest.outdated then return end
 	if confirming then
 		if not recallArmed(id, context) then return end
 		armedRecallId, armedRecallContext = nil, nil
-		invokeQueue({ kind = "marchCancel", marchId = id })
+		invokeQueue({ kind = "marchCancel", marchId = id, expectedRecallKey = key })
 	else
 		armedRecallId, armedRecallContext, armedRecallAt = id, context, os.clock()
 	end
@@ -1633,17 +1633,17 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 			table.insert(panelRows, { label = label, baseText = "", refresh = paint })
 			local force = MarchBriefing.relief(snapshot, report, nowServerSeconds(), TimeUtil.isoToEpoch)
 			if force then
-				local context = recallContext(report)
+				local context = recallContext(report, force.key)
 				local armed = recallArmed(force.id, context)
 				local row = actionRow(scroll, nextOrder(), string.format("%d bound for %s", force.count,
 					villageLabel(force.destination)), if armed then "Turn back?" else "Recall",
 					Color3.fromRGB(125, 67, 40), function()
 						if scroll.Parent ~= tablePanel or not inTableView or activeTab ~= "war" then return end
 						for _, current in latest.snapshot.watchReports or {} do
-							if recallContext(current) ~= context then continue end
+							if recallContext(current, force.key) ~= context then continue end
 							local stillReady = MarchBriefing.relief(latest.snapshot, current, nowServerSeconds(), TimeUtil.isoToEpoch)
-							if stillReady and stillReady.id == force.id then
-								recall(force.id, context, armed)
+							if stillReady and stillReady.id == force.id and stillReady.key == force.key then
+								recall(force.id, context, armed, force.key)
 								return
 							end
 						end
@@ -1907,7 +1907,8 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 				-- Recall is two taps (arm, confirm) - the cost of a stray tap
 				-- is a doubled road, which is real on a 900-second Count march.
 				local marchId = tostring(march.id)
-				local context = recallContext(nil)
+				local key = MarchBriefing.recallKey(march)
+				local context = recallContext(nil, key)
 				local armed = recallArmed(marchId, context)
 				actionRow(scroll, nextOrder(),
 					if armed then "Turn back now?" else "",
@@ -1917,8 +1918,9 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 						for _, current in latest.snapshot.marches or {} do
 							local arrival = TimeUtil.isoToEpoch(current.arrivesAt)
 							if tostring(current.id) == marchId and current.status == "outbound"
-								and current.kingdomId == myKingdomId() and arrival and arrival > nowServerSeconds() then
-								recall(marchId, context, armed)
+								and current.kingdomId == myKingdomId() and arrival and arrival > nowServerSeconds()
+								and MarchBriefing.recallKey(current) == key then
+								recall(marchId, context, armed, key)
 								return
 							end
 						end
@@ -2665,7 +2667,7 @@ local function refreshBattleCall()
 		local force = MarchBriefing.relief(latest.snapshot, report, now, TimeUtil.isoToEpoch)
 		local text = "Watch! " .. watchText(report, now)
 		if force then
-			local context = recallContext(report)
+			local context = recallContext(report, force.key)
 			watchRecallId, watchRecallContext = force.id, context
 			watchRecallConfirming = recallArmed(force.id, context)
 			if watchRecallConfirming then
@@ -2762,11 +2764,13 @@ battleCall.Activated:Connect(function()
 	local report = latest.snapshot and latest.snapshot.watchReports and latest.snapshot.watchReports[1]
 	if not report or inTableView then return end
 	local force = MarchBriefing.relief(latest.snapshot, report, nowServerSeconds(), TimeUtil.isoToEpoch)
-	local context = recallContext(report)
-	if force and force.id == watchRecallId and context == watchRecallContext and latest.status == "online" then
-		recall(force.id, context, watchRecallConfirming)
+	local context = if force then recallContext(report, force.key) else nil
+	if force and context and force.id == watchRecallId and context == watchRecallContext and latest.status == "online" then
+		recall(force.id, context, watchRecallConfirming, force.key)
 		refreshBattleCall()
 	else
+		armedRecallId, armedRecallContext = nil, nil
+		refreshBattleCall()
 		toast("Your garrison will defend. Check the War tab for marches.", true)
 	end
 end)

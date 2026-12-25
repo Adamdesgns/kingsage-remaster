@@ -141,3 +141,30 @@ local denied = service.queue({ Name = "Commander" }, { kind = "attack", villageI
 assert(not denied.ok and #logs == 1)
 assert(not logs[1]:find("salt") and not logs[1]:find("ours") and not logs[1]:find("theirs"))
 print("PASS  diagnostics record the result without naming the ruler, villages or private feedback")
+
+local column = {
+	id = "column", kingdomId = "ours", fromVillageId = "home", targetVillageId = "salt", kind = "attack",
+	route = "woods", status = "outbound", army = { axe = 8, spear = 2 }, departedAt = "100", arrivesAt = "130",
+}
+state.marches = { column }
+local order = { kind = "marchCancel", marchId = column.id, expectedRecallKey = modules.MarchBriefing.recallKey(column) }
+local function recall()
+	table.clear(posts)
+	return service.queue({ Name = "Warden" }, order)
+end
+column.army = { spear = 2, axe = 8 }
+replies = { accept }
+assert(recall().ok and #posts == 1 and posts[1].command.type == "march.cancel")
+assert(posts[1].command.payload.expectedRecallKey == nil)
+column.army = { axe = 7, spear = 3 }
+assert(not recall().ok and #posts == 0, "an equal-sized change of roster reached the world")
+column.army = { axe = 8, spear = 2 }
+column.arrivesAt = "131"
+assert(not recall().ok and #posts == 0, "a changed deadline reached the world")
+column.arrivesAt, column.kingdomId = "130", "rival"
+assert(not recall().ok and #posts == 0, "a different kingdom could recall the column")
+column.kingdomId = "ours"
+replies = { reject("WORLD_VERSION_CONFLICT", "The watch has changed."), accept }
+local changed = recall()
+assert(not changed.ok and changed.message:find("Review") and #posts == 1, "a recall retried without renewed consent")
+print("PASS  a recall is bound to the actual column and never retried on a version conflict")

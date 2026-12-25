@@ -73,6 +73,7 @@ type QueueRequest = {
 	expectedReport: string?,
 	expectedGuard: number?,
 	expectedTravelSeconds: number?,
+	expectedRecallKey: string?,
 	battleId: string?,
 	marchId: string?,
 	squad: string?,
@@ -292,7 +293,10 @@ local function buildCommand(request: QueueRequest, snapshot: any, kingdomId: str
 		local marchId = request.marchId :: string
 		local mine = false
 		for _, march in ipairs(snapshot.marches or {}) do
-			if tostring(march.id) == marchId and tostring(march.status) == "outbound" then
+			if tostring(march.id) == marchId and tostring(march.status) == "outbound" and march.kingdomId == kingdomId then
+				if request.expectedRecallKey ~= nil and request.expectedRecallKey ~= MarchBriefing.recallKey(march) then
+					return nil, nil, "The column changed. Review the recall again."
+				end
 				mine = true
 				break
 			end
@@ -724,6 +728,10 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 				snapshot = WorldSession.getState(player) or snapshot
 				-- An unrelated version bump is safe to retry. A changed muster
 				-- requires fresh consent, even when the old force still fits.
+				if request.kind == "marchCancel" and request.expectedRecallKey ~= nil then
+					result = { ok = false, message = "The world changed. Review the recall again." }
+					break
+				end
 				if request.kind == "attack" then
 					local _, refreshed, reason = buildCommand(request, snapshot, identity.kingdomId)
 					if refreshed ~= fingerprint then
