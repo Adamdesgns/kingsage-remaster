@@ -3,7 +3,7 @@ import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { addArmies, armyUnitCount, emptyArmy, makeCommandEnvelope } from "../../packages/game-core/src/index.ts";
+import { addArmies, armyUnitCount, emptyArmy, makeCommandEnvelope, type MarchStatus } from "../../packages/game-core/src/index.ts";
 import { SharedWorldStore } from "../src/store.ts";
 
 const start = Date.parse("2026-12-25T08:00:00.413Z");
@@ -144,10 +144,10 @@ test("recent history cannot evict any active order or reveal a rival's orders", 
   const insert = store.db.prepare(`INSERT INTO local_marches
     (id, world_id, kingdom_id, from_village_id, target_village_id, kind, status, army_json, departed_at, arrives_at)
     VALUES (?, ?, ?, ?, ?, 'attack', ?, ?, ?, ?)`);
-  const add = (id: string, status: string, time: number) => insert.run(
+  const add = (id: string, status: MarchStatus, time: number,
+    arrival = status === "complete" || status === "awaiting_battle" ? time + 1 : 1000) => insert.run(
     id, view.world.id, owner.kingdomId, view.kingdom.capitalVillageId, target, status,
-    JSON.stringify({ ...emptyArmy(), axe: 1 }), iso(start + time),
-    iso(start + (status === "complete" || status === "awaiting_battle" ? time + 1 : 1000)),
+    JSON.stringify({ ...emptyArmy(), axe: 1 }), iso(start + time), iso(start + arrival),
   );
   add("riding", "outbound", -500);
   add("waiting", "awaiting_battle", -400);
@@ -161,5 +161,27 @@ test("recent history cannot evict any active order or reveal a rival's orders", 
   const more = Array.from({ length: 30 }, (_, i) => `column-${i}`);
   more.forEach((id, i) => add(id, "outbound", -600 - i));
   assert.deepEqual(ids(), [...recent, "coming", "waiting", "riding", ...more]);
+  // The longest trip finished last. Retain it in history by arrival,
+  // but keep the full list sorted by departure for existing readers.
+  add("just-arrived", "complete", -950, -1);
+  assert.deepEqual(ids(), [...recent.slice(0, 29), "coming", "waiting", "riding", ...more, "just-arrived"]);
   assert.deepEqual(store.getSnapshot(enemy).marches, []);
+});
+
+test("equal-time private receipts keep the latest settlements, regardless of notification UUID", (t) => {
+  const store = new SharedWorldStore(":memory:", { now: () => new Date(start) });
+  t.after(() => store.close());
+  const owner = store.linkRobloxPlayer(rider).player;
+  const enemy = store.linkRobloxPlayer(rival).player;
+  const worldId = store.getSnapshot(owner).world.id;
+  const insert = store.db.prepare(`INSERT INTO local_kingdom_notifications
+    (id, world_id, kingdom_id, kind, message, created_at) VALUES (?, ?, ?, 'march', ?, ?)`);
+  const ids = Array.from({ length: 13 }, (_, i) => `receipt-${String(13 - i).padStart(2, "0")}`);
+  for (const id of ids) insert.run(id, worldId, owner.kingdomId, id, iso(start));
+  insert.run("backfilled", worldId, owner.kingdomId, "Older settlement", iso(start - 1));
+  insert.run("other", worldId, enemy.kingdomId, "Other realm", iso(start));
+  const expected = ids.slice(-12).reverse();
+  assert.deepEqual(store.getSnapshot(owner).notifications.map((n) => n.id), expected);
+  assert.deepEqual(store.getSnapshot(enemy).notifications.map((n) => n.id), ["other"]);
+  assert.deepEqual(store.getSnapshot(owner).notifications.map((n) => n.id), expected);
 });

@@ -1,3 +1,21 @@
+# Kingsmarch | See the turn that changed the siege
+
+**December 25, 2026** · `feat/merlin-siege-codex` · Built on `e61222a`
+
+Open **War → Practice siege**. Run the default assault, choose Riders, switch to tap turns, and undo the last turn. Tap GATE, then the spot directly above EAST at (72,48). Submit again. Tap **First change** to freeze the second replay where the reports differ. The blue diamond marks the earlier stop at EAST. The circle marks arrival through GATE. The Riders now enter. The fort falls with 15 losses instead of holding with 23.
+
+The comparison uses the last two accepted practice results in this open session. Identical events get a plain explanation. A rejected reply does not replace the previous accepted plan. Reset or leaving clears the comparison. The ordinary draft and paused frame still survive visiting Merlin and Elin. Real warnings take priority.
+
+- Drawing a six-point route all the way to KEEP no longer erases a legal turn through GATE. Brief corrections can no longer leave identical neighboring points after simplification.
+- Losing focus, cancelling, tapping a flag or leaving while paused preserves the matching event number, status and visible tower range. Watching again uses the same report.
+- Same-time private receipts follow insertion order. An indexed history query keeps every active order and the latest 30 completed trips by arrival. A local synthetic query with 20,000 historical and 33 active marches measured median reads of about 21.5 ms before and 0.21 ms after over 31 runs. This measures one SQL query only.
+
+Run `npm run verify:kingsmarch`. The [field test](docs/verification/2026-12-25-ring-fort.md) includes the new steps. Still required for G-01 are Studio, real phone gestures, recording and five unfamiliar players. No new permanent powers, real orders, deployment or publishing.
+
+Next, review the on-foot march renderer under a large active army and continue the offline frontier delivery exercise. Keep live transfers and trade disabled.
+
+---
+
 # Kingsmarch | Find your army after time away
 
 **December 25, 2026** · `feat/merlin-siege-codex` · Built on `172de3e`

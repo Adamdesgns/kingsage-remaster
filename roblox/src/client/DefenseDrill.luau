@@ -38,17 +38,15 @@ local function account(result: any): string
 	return string.format("%s   /   Gate %d   ·   Block %d   ·   Keep %d", verdict, team.gate, team.barricade, team.keep)
 end
 
-function Drill.describe(state: any, result: any): string
+function Drill.describe(state: any, result: any, review: any): string
 	local one, two = state.records.guardGate, state.records.holdKeep
 	if one and two then
 		local changed = ""
-		for i, event in one.phaseEvents do
-			local other = two.phaseEvents[i]
-			if other and (event.code ~= other.code or event.text ~= other.text or event.casualties ~= other.casualties) then
-				changed = string.format("\nFirst change   /   %s, step %d\n%s\n%s",
-					string.upper(event.phase), i, "Guard gate   /   " .. event.text, "Hold keep   /   " .. other.text)
-				break
-			end
+		local i = review.firstChange(one, two)
+		if i and one.phaseEvents[i] and two.phaseEvents[i] then
+			local event, other = one.phaseEvents[i], two.phaseEvents[i]
+			changed = string.format("\nFirst change   /   %s, step %d\n%s\n%s",
+				string.upper(event.phase), i, "Guard gate   /   " .. event.text, "Hold keep   /   " .. other.text)
 		end
 		return account(one) .. "\n" .. account(two) .. changed
 	end

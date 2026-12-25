@@ -8,6 +8,7 @@ local UserInputService = game:GetService("UserInputService")
 local shared = ReplicatedStorage:WaitForChild("WorldShared")
 local Config = require(shared:WaitForChild("PracticeSiegeConfig"))
 
+local Review = require(script.Parent:WaitForChild("PracticeReview"))
 local Drill = require(script.Parent:WaitForChild("DefenseDrill"))
 local Trial = require(script.Parent:WaitForChild("MerlinTrial"))
 local Effigy = require(script.Parent:WaitForChild("MerlinEffigy"))
@@ -75,24 +76,45 @@ local function segmentDistance(point: Point, first: Point, last: Point): number
 end
 
 function PracticeSiege.simplifyRoute(points: Route, maximum: number, protectedPoint: Point?): Route
+	local function same(a: Point, b: Point): boolean
+		return a.x == b.x and a.y == b.y
+	end
 	local route: Route = {}
 	for _, point in points do
 		local previous = route[#route]
-		if not previous or point.x ~= previous.x or point.y ~= previous.y then
+		if not previous or not same(point, previous) then
 			table.insert(route, copyPoint(point))
 		end
 	end
-	while #route > math.max(3, maximum) do
+	local limit = math.max(3, maximum)
+	while #route > limit do
+		-- Retain one visit to the assigned target and the last touch of
+		-- GATE. The latter is how a squad gets off the wall after a tower.
+		local target: number? = nil
+		local gate: number? = nil
+		for index, point in route do
+			if protectedPoint and not target and same(point, protectedPoint) then target = index end
+			if limit >= 4 and same(point, Config.GATE) then gate = index end
+		end
 		local removeIndex, smallest = 2, math.huge
 		for index = 2, #route - 1 do
-			local point = route[index]
-			local protected = protectedPoint and point.x == protectedPoint.x and point.y == protectedPoint.y
-			local errorSize = segmentDistance(point, route[index - 1], route[index + 1])
-			if not protected and errorSize < smallest then
+			if index == target or index == gate then continue end
+			local before, after = route[index - 1], route[index + 1]
+			if same(before, after) then
+				-- A short correction out and back costs two slots.
+				removeIndex = index
+				break
+			end
+			local errorSize = segmentDistance(route[index], before, after)
+			if errorSize < smallest then
 				removeIndex, smallest = index, errorSize
 			end
 		end
 		table.remove(route, removeIndex)
+		if same(route[removeIndex - 1], route[removeIndex]) then
+			-- Joining equal neighbours creates an invalid zero-length leg.
+			table.remove(route, removeIndex)
+		end
 	end
 	return route
 end
@@ -234,7 +256,8 @@ function Controller:_disconnectDrawing()
 		local previous = self.dragBackup
 		self.routes[previous.id] = previous.route
 		self.status, self.result = previous.status, previous.result
-		if self.result then self.revealedEvents = #self.result.phaseEvents end
+		self.revealedEvents = previous.revealedEvents
+		if self.result then self.manual = true end
 		self.dragBackup = nil
 	end
 	self.stroke = nil
@@ -263,7 +286,7 @@ function Controller:beginTrial(source: Model?)
 	if self.trial or self.drawing or self.busy then return false end
 	self.saved = {
 		routes = self.routes, objectives = self.objectives, selectedSquad = self.selectedSquad,
-		status = self.status, result = self.result, tapMode = self.tapMode,
+		status = self.status, result = self.result, tapMode = self.tapMode, revealedEvents = self.revealedEvents,
 	}
 	self:reset()
 	self.trial = Trial.new()
@@ -298,6 +321,7 @@ function Controller:hide()
 		self.routes, self.objectives = saved.routes, saved.objectives
 		self.selectedSquad, self.status = saved.selectedSquad, saved.status
 		self.result, self.tapMode = saved.result, saved.tapMode
+		self.revealedEvents = saved.revealedEvents
 		self.trial, self.saved = nil, nil
 		self.busy = false
 	end
@@ -309,9 +333,9 @@ function Controller:hide()
 		self.status = "Practice closed. Try this plan again when you return."
 	end
 	self.busy = false
-	if self.result and typeof(self.result.phaseEvents) == "table" then
-		self.revealedEvents = #self.result.phaseEvents
-	end
+	-- A closed replay cannot advance. Keep the exact cursor for Next.
+	self.manual = self.result ~= nil
+	self.lastAccepted, self.comparison = nil, nil
 	self.canvas, self.routeLayer, self.statusLabel, self.scroll = nil, nil, nil, nil
 end
 
@@ -419,6 +443,13 @@ function Controller:_drawRoutes()
 	local current = typeof(events) == "table" and events[self.revealedEvents] or nil
 	if self.trial and not self.trial.drill and self.result then current = Trial.wall(self.result) or current end
 	if current and typeof(current.position) == "table" then
+		local review = self.comparison
+		if review and review.jump == self.revealedEvents and review.previous then
+			local before = feature(layer, "EarlierEvent", review.previous, Color3.fromRGB(163, 220, 242), 28, 28)
+			before.BackgroundTransparency, before.Rotation, before.ZIndex = 1, 45, 6
+			local stroke = Instance.new("UIStroke")
+			stroke.Color, stroke.Thickness, stroke.Parent = before.BackgroundColor3, 3, before
+		end
 		local marker = feature(layer, "ServerEvent", current.position, Color3.fromRGB(255, 244, 166), 54, 54)
 		marker.BackgroundTransparency = 1
 		local rim = Instance.new("UIStroke")
@@ -459,7 +490,10 @@ function Controller:_recordPoint(point: Point)
 	-- Keep the target vertex when smoothing a touch stroke to six route points.
 	-- This prevents early movement samples from silently erasing the tower turn.
 	self.stroke = PracticeSiege.simplifyRoute(stroke, 24, objective.position)
-	self.routes[self.selectedSquad] = PracticeSiege.simplifyRoute(self.stroke, Config.MAX_ROUTE_POINTS - 1, objective.position)
+	-- Reserve a final point only if lifting would still need to add KEEP.
+	local atKeep = point.x == Config.KEEP.x and point.y == Config.KEEP.y
+	local budget = if atKeep then Config.MAX_ROUTE_POINTS else Config.MAX_ROUTE_POINTS - 1
+	self.routes[self.selectedSquad] = PracticeSiege.simplifyRoute(self.stroke, budget, objective.position)
 	self.result = nil
 	self.status = "Drawing " .. tostring(Config.squad(self.selectedSquad).label) .. " — lift to finish at the keep."
 	self:_showStatus()
@@ -474,11 +508,7 @@ function Controller:_finishRoute()
 	local keep = { x = Config.KEEP.x, y = Config.KEEP.y }
 	local last = route[#route]
 	if last.x ~= keep.x or last.y ~= keep.y then
-		if #route < Config.MAX_ROUTE_POINTS then
-			table.insert(route, keep)
-		else
-			route[#route] = keep
-		end
+		table.insert(route, keep)
 	end
 	self.dragBackup = nil
 	self.status = tostring(Config.squad(self.selectedSquad).label) .. " route ends at the keep."
@@ -544,6 +574,7 @@ function Controller:_beginDrawing(input: InputObject)
 	if not tap then
 		self.dragBackup = {
 			id = squad.id, route = self.routes[squad.id], result = self.result, status = self.status,
+			revealedEvents = self.revealedEvents,
 		}
 		self.routes[squad.id] = { copyPoint(squad.start) }
 		self.stroke = { copyPoint(squad.start) }
@@ -616,7 +647,7 @@ function Controller:_acceptResult(result: any)
 		local drill = self.trial.drill
 		if drill then
 			drill.records[drill.post] = self.result
-			self.status = Drill.describe(drill, self.result)
+			self.status = Drill.describe(drill, self.result, Review)
 		else
 			self.status = Trial.read(self.trial, self.result)
 		end
@@ -624,6 +655,8 @@ function Controller:_acceptResult(result: any)
 		self.refresh()
 		return
 	end
+	self.comparison = Review.compare(self.lastAccepted, self.result, Config.SQUADS)
+	self.lastAccepted = self.result
 	self.status = "The realm accepted the plan. Reading the assault in order…"
 	self.revealedEvents = 0
 	self.manual = false
@@ -713,6 +746,7 @@ end
 
 function Controller:reset()
 	self:_disconnectDrawing()
+	self.lastAccepted, self.comparison = nil, nil
 	self.routes, self.objectives = Config.defaults()
 	self.tapMode = false
 	self.selectedSquad = Config.SQUADS[1].id
@@ -935,7 +969,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> ())
 				local record = drill.records[post.id]
 				if record then
 					self.result, self.revealedEvents = record, #record.phaseEvents
-					self.status = Drill.describe(drill, record)
+					self.status = Drill.describe(drill, record, Review)
 					self.refresh()
 				else
 					self:_submit()
@@ -1013,6 +1047,25 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> ())
 			local cue = self.result.phaseEvents[here]
 			label(root, string.format("%d / %d   ·   %s", here, count, string.upper(cue.phase)), 14, true)
 		end
+	end
+	if self.result and not trial and self.comparison then
+		local review = self.comparison
+		local summary = card(root, Color3.fromRGB(27, 51, 53))
+		summary.Name = "PracticeComparison"
+		label(summary, review.title, 14, true)
+		label(summary, review.score, 14)
+		if review.jump then
+			local jump = button(summary, "First change   ·   Step " .. review.jump, Color3.fromRGB(47, 90, 83), function()
+				if self.uiRevision == revision and self.comparison == review then self:_seek(review.jump) end
+			end)
+			jump.Name = "FirstChange"
+		elseif review.step then
+			label(summary, "First change   ·   Step " .. review.step, 14, true)
+		end
+		if review.previous and self.revealedEvents == review.jump then
+			label(summary, "Diamond = before. Circle = now.", 14, true)
+		end
+		label(summary, review.reason, 14)
 	end
 	local statusCard = card(root, Color3.fromRGB(29, 35, 43))
 	local status = label(statusCard, self.status, 14, true)

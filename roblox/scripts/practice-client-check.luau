@@ -106,6 +106,7 @@ local planner = luau.load(fs.readFile("roblox/src/client/PracticeSiege.luau"), {
 	end },
 	script = { Parent = shared },
 	require = function(name)
+		if name == "PracticeReview" then return require("../src/client/PracticeReview") end
 		if name == "DefenseDrill" then return require("../src/client/DefenseDrill") end
 		if name == "MerlinTrial" then return trialModule end
 		if name == "MerlinEffigy" then return { mount = function() end } end
@@ -312,6 +313,52 @@ end
 drainTasks()
 pass("dense mouse stroke stays bounded and preserves its tower target")
 
+-- Drawing right up to KEEP must be equivalent to letting the last segment
+-- join it automatically. The gate after WEST is a distinct, essential turn.
+do
+	local function draw(points)
+		local controller, sent = newController()
+		local root = build(controller, 320)
+		find(root, "Archers").Activated:Fire()
+		root = build(controller, 320)
+		local canvas = find(root, "RouteCanvas")
+		local touch = { UserInputType = enum.UserInputType.Touch }
+		for index, point in points do
+			touch.Position = roblox.Vector2.new(point[1] / 100 * canvas.AbsoluteSize.X, (1 - point[2] / 100) * canvas.AbsoluteSize.Y)
+			if index == 1 then canvas.InputBegan:Fire(touch) else inputService.InputChanged:Fire(touch) end
+		end
+		inputService.InputEnded:Fire(touch)
+		find(build(controller, 320), "SubmitPracticeSiege").Activated:Fire()
+		assert(#sent == 1, controller.status)
+		local route = sent[1].routes.archers
+		controller:hide()
+		drainTasks()
+		local coordinates = {}
+		for index, point in route do
+			coordinates[index] = { point.x, point.y }
+		end
+		assert(#route <= Config.MAX_ROUTE_POINTS)
+		return coordinates
+	end
+	local six = { { 10, 5 }, { 28, 34 }, { 50, 34 }, { 72, 48 }, { 72, 64 }, { 50, 88 } }
+	assert(fingerprint(draw(six)) == fingerprint(six), "landing on KEEP dropped a legal sixth point")
+	local auto = table.clone(six)
+	table.remove(auto)
+	assert(fingerprint(draw(auto)) == fingerprint(six), "auto-joining KEEP changed a turn")
+	local corrected = { { 10, 5 }, { 28, 34 }, { 36, 34 }, { 28, 34 }, { 50, 34 }, { 66, 64 }, { 50, 88 } }
+	assert(fingerprint(draw(corrected)) == fingerprint({ { 10, 5 }, { 28, 34 }, { 50, 34 }, { 66, 64 }, { 50, 88 } }),
+		"a correction at WEST left duplicates or erased GATE")
+	-- Enough samples to exercise the intermediate 24-point stroke as well.
+	local dense = { { 10, 5 }, { 28, 34 }, { 50, 34 } }
+	for y = 36, 86, 2 do table.insert(dense, { if y % 4 == 0 then 86 else 64, y }) end
+	table.insert(dense, { 50, 88 })
+	local sampled = draw(dense)
+	assert(sampled[1][1] == 10 and sampled[1][2] == 5 and sampled[#sampled][1] == 50 and sampled[#sampled][2] == 88)
+	assert(sampled[2][1] == 28 and sampled[2][2] == 34 and sampled[3][1] == 50 and sampled[3][2] == 34,
+		"dense input erased the selected tower or its subsequent gate turn")
+end
+pass("touch corrections and direct KEEP finishes preserve WEST, GATE and the six-point budget")
+
 do
 	local controller, sent = newController()
 	local root = build(controller, 390)
@@ -477,12 +524,115 @@ end
 drainTasks()
 pass("scroll, focus loss, cancelled input and leaving mid-stroke preserve the completed route")
 
+-- Pausing is local. Cancelling an edit or stepping away must not give the
+-- untouched board the final frame while the first event is still displayed.
+for _, cause in { "tap", "cancel", "focus", "hide", "trial", "defense", "playing" } do
+	local c, sent, callbacks = newController()
+	local root = build(c, 320)
+	find(root, "SubmitPracticeSiege").Activated:Fire()
+	local reply = accepted(c)
+	local tower = reply.practiceSiege.phaseEvents[2]
+	tower.feature, tower.code = "eastTower", "objectiveWon"
+	callbacks[1](reply)
+	stepTasks()
+	stepTasks()
+	if cause ~= "playing" then find(build(c, 320), "Pause").Activated:Fire() end
+	assert(c.revealedEvents == 1)
+	local original = fingerprint(c:_request())
+	root = build(c, 320)
+	if cause == "tap" or cause == "cancel" or cause == "focus" then
+		local canvas = find(root, "RouteCanvas")
+		local input = {UserInputType = enum.UserInputType.Touch, Position = roblox.Vector2.new(140, 272)}
+		canvas.InputBegan:Fire(input)
+		assert(c:isDrawing())
+		if cause ~= "tap" then
+			input.Position = roblox.Vector2.new(140, 188)
+			inputService.InputChanged:Fire(input)
+		end
+		if cause == "cancel" then input.UserInputState = enum.UserInputState.Cancel end
+		if cause == "focus" then inputService.WindowFocusReleased:Fire() else inputService.InputEnded:Fire(input) end
+	else
+		c:hide()
+		if cause == "trial" or cause == "defense" then
+			if cause == "trial" then assert(c:beginTrial(nil)) else assert(c:beginDefense()) end
+			build(c, 320)
+			c:hide()
+		end
+	end
+	drainTasks()
+	root = build(c, 320)
+	drainTasks()
+	assert(c.manual and c.revealedEvents == 1 and c.status:find("FIRST"), cause .. " moved the replay")
+	assert(find(root, "eastTowerRange").Visible and not text(root, "FOURTH keep doors fell"))
+	assert(#sent == 1 and original == fingerprint(c:_request()))
+	find(root, "Pause").Activated:Fire()
+	assert(c.revealedEvents == 2 and c.status:find("SECOND"))
+	c:hide()
+	drainTasks()
+end
+pass("cancel, simple tap, focus loss, interrupted autoplay and both lessons keep the exact paused frame")
+
 -- Use real button callbacks to compose a plan. The server test gets its
 -- fixtures from this same script and feeds the actual resolver answers back.
 local args = require("@lune/process").args
 local collecting = args[1] == "--plans"
 local results = if args[1] == "--replies" then serde.decode("json", require("@lune/stdio").readToEnd()) else nil
 local plans = {}
+for _, width in { 320, 390 } do
+	local c, sent, replies = newController()
+	local function press(name) find(build(c, width), name).Activated:Fire() end
+	press("SubmitPracticeSiege")
+	local first = if results then results.first else accepted(c).practiceSiege
+	assert(fingerprint(first.validated.routes) == fingerprint(sent[1].routes))
+	replies[1]({ok = true, practiceSiege = first})
+	drainTasks()
+	assert(not c.comparison)
+	press("Riders")
+	press("ToggleWaypoints")
+	press("UndoRoute")
+	tap(find(build(c, width), "RouteCanvas"), 50, 34)
+	tap(find(build(c, width), "RouteCanvas"), 72, 48)
+	press("SubmitPracticeSiege")
+	assert(#sent == 2)
+	replies[2]({ok = false, message = "Try again."})
+	press("SubmitPracticeSiege")
+	local second = if results then results.tapPlan else accepted(c).practiceSiege
+	assert(fingerprint(second.validated.routes) == fingerprint(sent[3].routes))
+	if not results then second.phaseEvents[2].text = "Different gate" end
+	replies[3]({ok = true, practiceSiege = second})
+	local change = c.comparison
+	assert(change.title:find("Riders") and not change.title:find("Vanguard"))
+	assert(change.jump and text(build(c, width), "First change"))
+	press("FirstChange")
+	drainTasks()
+	assert(c.manual and c.revealedEvents == change.jump and c.status == second.phaseEvents[change.jump].text)
+	assert(text(build(c, width), first.phaseEvents[change.jump].text))
+	assert(#sent == 3)
+	if results then
+		local compared = build(c, width)
+		drainTasks()
+		local previous, current = find(compared, "EarlierEvent"), find(compared, "ServerEvent")
+		assert(previous.Rotation == 45 and previous.Position.X.Scale > current.Position.X.Scale)
+		assert(math.abs(current.Position.X.Scale - 0.5) < 0.001 and text(compared, "Diamond = before"))
+		press("Previous")
+		local earlier = build(c, width)
+		drainTasks()
+		assert(not text(earlier, "Diamond = before"))
+		for _, node in earlier:GetDescendants() do assert(node.Name ~= "EarlierEvent") end
+		assert(change.score:find("Held, 23 lost") and change.score:find("Taken, 15 lost"))
+		assert(first.phaseEvents[change.jump].code == "blockedAtWall" and second.phaseEvents[change.jump].code == "enteredFort")
+	end
+	press("SubmitPracticeSiege")
+	replies[4]({ok = true, practiceSiege = second})
+	drainTasks()
+	assert(c.comparison.title == "Same orders" and not c.comparison.jump)
+	assert(text(build(c, width), "same events"))
+	c:hide()
+	assert(not c.lastAccepted and not c.comparison)
+	drainTasks()
+end
+pass("two accepted practice runs compare the first changed event, skip failed replies and clear between sessions")
+
 for _, width in { 320, 390 } do
 	local c, sent, callbacks = newController()
 	local function screen() return build(c, width) end

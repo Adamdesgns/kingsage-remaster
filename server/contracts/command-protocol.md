@@ -43,7 +43,7 @@ For attack columns, `departedAt` and `arrivesAt` describe the current travel leg
 
 ## Private return reports
 
-The current kingdom's snapshot includes all its active marches and up to 30 completed marches, ordered together by departure and ID descending. The private notification list contains up to 12 recent notices. There is no persistent unread count. A completed march can also be an army that lost its last home. Only the delivery notice confirms credit. New deliveries carrying loot name the amounts actually deposited. Historical messages are preserved.
+The current kingdom's snapshot includes all its active marches and up to 30 marches selected by most recent completion time and ID, ordered together by departure and ID descending. The private notification list contains up to 12 recent notices, newest first. Notices at the same millisecond use reverse insertion order. There is no persistent unread count. A completed march can also be an army that lost its last home. Only the delivery notice confirms credit. New deliveries carrying loot name the amounts actually deposited. Historical messages are preserved.
 
 The Herald reads this projection, current construction, recruitment and research jobs. An expired countdown waits for the next authoritative result. Orders waiting for materials have no live construction timer. Opening reports, changing pages and closing the panel issue no commands.
 

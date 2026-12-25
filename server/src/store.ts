@@ -1080,9 +1080,11 @@ export class SharedWorldStore {
       watchReports: this.readWatchReports(player.kingdomId, serverTime),
       scoutReports: this.readScoutReports(player.kingdomId),
       battleSessions: this.readBattleSessions(player.kingdomId),
+      // Several settlements can share one deadline. Break ties by receipt
+      // insertion order rather than the random notification UUID.
       notifications: (this.db.prepare(`
         SELECT id, kind, message, created_at FROM local_kingdom_notifications
-        WHERE kingdom_id = ? ORDER BY created_at DESC, id DESC LIMIT 12
+        WHERE kingdom_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 12
       `).all(player.kingdomId) as DbRow[]).map((row) => ({
         id: String(row.id),
         kind: String(row.kind) as KingdomNotification["kind"],
@@ -2906,14 +2908,15 @@ export class SharedWorldStore {
   }
 
   private readMarches(kingdomId: string): MarchState[] {
-    // A missing active order dismisses its column on the client. Limit only
-    // completed history, preserving the same order across both sets.
+    // Keep all active orders. The kingdom/status/arrival index can find the
+    // latest completions even when a long trip started weeks ago. Preserve
+    // the client's departure order across the combined result.
     return (this.db.prepare(`
       WITH history AS (
         SELECT * FROM local_marches WHERE kingdom_id = ? AND status = 'complete'
-        ORDER BY departed_at DESC, id DESC LIMIT 30
+        ORDER BY arrives_at DESC, id DESC LIMIT 30
       )
-      SELECT * FROM local_marches WHERE kingdom_id = ? AND status <> 'complete'
+      SELECT * FROM local_marches WHERE kingdom_id = ? AND status IN ('outbound', 'awaiting_battle', 'returning')
       UNION ALL SELECT * FROM history
       ORDER BY departed_at DESC, id DESC
     `).all(kingdomId, kingdomId) as DbRow[]).map((row) => this.mapMarch(row));
