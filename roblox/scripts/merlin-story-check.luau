@@ -42,6 +42,12 @@ local forecast = process.exec("node", { "--experimental-strip-types", "--input-t
 assert(forecast.ok, forecast.stderr)
 assert(serde.encode("json", Winter.ink) == serde.encode("json", serde.decode("json", forecast.stdout)),
 	"The printed roads have drifted from the generated atlas")
+local Pennant = require("../src/client/PennantMemory")
+local tilt = process.exec("node", { "--experimental-strip-types", "--input-type=module", "-e",
+	"import { PENNANT_MEMORY } from './packages/game-core/src/tourney-rehearsal.ts'; console.log(JSON.stringify(PENNANT_MEMORY))" })
+assert(tilt.ok, tilt.stderr)
+assert(serde.encode("json", Pennant.ink) == serde.encode("json", serde.decode("json", tilt.stdout)),
+	"The three marks must produce the offline referee's scores")
 local Guest = require("../src/client/GuestMemory")
 local guest = process.exec("node", { "--experimental-strip-types", "--input-type=module", "-e",
 	"import { GUEST_MEMORY } from './packages/game-core/src/round-table-rehearsal.ts'; console.log(JSON.stringify(GUEST_MEMORY))" })
@@ -235,12 +241,15 @@ local function loadArt(name)
 		Vector2 = rb.Vector2, Enum = rb.Enum, UDim = rb.UDim, UDim2 = rb.UDim2,
 	} })()
 end
+local actualPennant = loadArt("PennantScene")
 local actualSupper, actualStable = loadArt("SupperScene"), loadArt("StableScene")
 local actualLake, actualMap = loadArt("LakeScene"), loadArt("WinterMap")
 local env: any = {
 	game = { GetService = function(_, key) return assert(services[key], key) end },
 	workspace = world, script = { Parent = { WaitForChild = function(_, key) return key end, FindFirstChild = function(_, key) return key end } },
 	require = function(key)
+		if key == "PennantMemory" then return Pennant end
+		if key == "PennantScene" then return actualPennant end
 		if key == "GuestMemory" then return Guest end
 		if key == "SaddleMemory" then return Saddle end
 		if key == "StableScene" then
@@ -440,7 +449,7 @@ assert(not find("WinterRoad") and find("LastLight") and find("MagicLesson"))
 press("CloseStory")
 mapFault, lakeFault, supperFault = false, true, true
 speak()
-assert(not find("LakeDebt") and find("WinterRoad") and node("WinterRoad").Size.X.Scale == 1)
+assert(not find("LakeDebt") and find("WinterRoad") and node("WinterRoad").Size.X.Scale == 0.5)
 press("CloseStory")
 lakeFault = false
 speak()
@@ -460,7 +469,7 @@ local previous = node("Line").Text
 local function roadButton(id) return assert(node("Leaf"):FindFirstChild(id)) end
 local function mapButton(id) return assert(node("WinterMap"):FindFirstChild(id)) end
 for _, width in { 268, 292, 338, 432 } do
-	for row, ids in { { "WinterRoad", "LakeDebt" }, { "ColdSupper", "EmptySaddle" }, { "BridgeGuest" } } do
+	for row, ids in { { "WinterRoad", "LakeDebt" }, { "ColdSupper", "EmptySaddle" }, { "BridgeGuest", "SilverPennant" } } do
 		local right = -6
 		for _, id in ids do
 			local link = node(id)
@@ -473,6 +482,29 @@ for _, width in { 268, 292, 338, 432 } do
 		end
 		assert(math.abs(right - width) < 0.01)
 	end
+end
+do
+	press("SilverPennant")
+	assert(node("Heading").Text == "The Silver Pennant" and not find("early"))
+	press("slow")
+	for i, id in { "early", "silver", "late" } do
+		local old = node("silver")
+		press(id)
+		old.Activated:fire()
+		assert(node("Prompt").Text:find(if i == 2 then "Arthur 1" else "Arthur 0"))
+		assert(node("Prompt").Text:find("Elin 1") and find("Ribbon"))
+		assert(not find("watch"))
+		press("recover")
+		assert(not find("Ribbon") and node("Prompt").Text:find("7s"))
+		press("watch")
+		assert(find("Spectator") and not find("recover"))
+		press("returnPass")
+		press("rewindPass")
+		assert(not find("Ribbon") and find("Mark"))
+	end
+	press("book")
+	assert(node("Line").Text == previous)
+	print("PASS  Slow Time, three cues, recovery, spectator, rewind and the previous story")
 end
 do
 	press("BridgeGuest")

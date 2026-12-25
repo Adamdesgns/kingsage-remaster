@@ -146,6 +146,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 	addChapter("ColdSupper", "The King Who Waited", "THE HALL", "SupperMemory", "SupperScene")
 	addChapter("EmptySaddle", "The Empty Saddle", "STABLES", "SaddleMemory", "StableScene")
 	addChapter("BridgeGuest", "The Guest at the Bridge", "THE BRIDGE", "GuestMemory", "SupperScene")
+	addChapter("SilverPennant", "The Silver Pennant", "TOURNEY", "PennantMemory", "PennantScene")
 	local frame = box(gui, "MerlinCouncil", ink, 5)
 	frame.Active = true
 	frame.AnchorPoint = Vector2.new(0, 0)
@@ -189,6 +190,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		local supper = volume and volume.id == "ColdSupper"
 		local saddle = volume and volume.id == "EmptySaddle"
 		local guest = volume and volume.id == "BridgeGuest"
+		local pennant = volume and volume.id == "SilverPennant"
 		local page: any = if tale then tale.page() elseif reading and chapter then chapter.page() else story.page()
 		local old = frame:FindFirstChild("Leaf")
 		if old then old:Destroy() end
@@ -261,7 +263,12 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 				draw()
 			end
 		end
-		if saddle then
+		if pennant then
+			local grounds = box(body, "TourneyGrounds", ink, 6)
+			grounds.LayoutOrder, grounds.Size = 0, UDim2.new(1, -8, 0, 142)
+			local ok = pcall(volume.mount, grounds, page.stage, page.hit)
+			if not ok then grounds:Destroy() end
+		elseif saddle then
 			local yard = box(body, "StableYard", ink, 6)
 			yard.LayoutOrder, yard.Size = 0, UDim2.new(1, -8, 0, 142)
 			local ok = pcall(volume.mount, yard, page.home, page.ally, page.travelling)
@@ -383,6 +390,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			end
 		end
 		local hint = if carving then "A carving on the old road"
+			elseif pennant then "Practice only. Borrowed mounts."
 			elseif guest then "A memory of the Round Table."
 			elseif saddle then "Practice only. No real trade."
 			elseif supper then "Practice only. No city orders saved."

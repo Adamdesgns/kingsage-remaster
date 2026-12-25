@@ -1,6 +1,10 @@
-# Kingsmarch | A working smithy and The Guest at the Bridge
+# Kingsmarch | The Silver Pennant
 
-**December 25, 2026** · `feat/merlin-siege-codex` · Built on `c364a19`
+**December 25, 2026** · `feat/merlin-siege-codex` · Built on `0891551`
+
+**Merlin → The Silver Pennant.** Cast **Slow Time**. Choose red, silver or gold for Arthur’s lance. Elin always chooses silver. The middle mark lets both riders catch a ribbon at the rail. Choose **Ride clear → Watch** to see the pass from the stands. Rewind to try the other two marks. [At the rail and riding clear](docs/verification/silver-pennant.svg).
+
+The private story plays three decisions from a single offline joust. The proposed cues are at 1, 2 and 3 seconds, with contact at 4 and recovery at 7. The referee accepts a mark from 1.8 seconds up to but excluding 2.4 seconds. A rider who leaves before contact cancels the exercise. At contact the referee records both results first. The spectator can leave at any time. There is no actual mount, leaderboard or reward. The projected scenes use fixed poses. The separate geometry test checks the two lanes and sightlines, without a running Roblox camera.
 
 **March map.** A full group of six arrivals used to leave the map empty until the next snapshot, even with other columns underway. Expiring trails and markers now yield to the next arrivals on the same clock. A revised survivor count or troop mix refreshes the formation while reusing its route. Run `lune run roblox/scripts/march-path-check.luau` for 1,024 private marches, including six simultaneous deadlines and a skipped interval. The map shows up to six routes and the landscape draws up to two nearby formations.
 
@@ -52,13 +56,13 @@ The nine-region atlas supplies the routes. The memory carries fixed, tested trav
 
 Also available in the same book are **Ring Fort** and **The Last Light**. Choosing a road in Saltmarsh still starts **The Thirteenth Chair**. Find Captain Elin at the gate for defense practice. Use **War → Practice siege** to draw freely. On foot, tap **Orders** or **Reports** for the Herald.
 
-Run `npm run verify:kingsmarch` with Node, Lune and Rojo. The last complete pass covered 205 core tests, 178 server tests including 78 Roblox checks, 86 Luau files, 35 connection checks and all three place builds. Both map and story callbacks ran at simulated sizes with no real players. Finish the [field test](docs/verification/2026-12-25-ring-fort.md) in Studio and on a phone before accepting the planner. G-01 still needs a captioned recording and five unfamiliar players. Main and published worlds remain untouched.
+Run `npm run verify:kingsmarch` with Node, Lune and Rojo. The last complete pass covered 209 core tests, 178 server tests including 78 Roblox checks, 89 Luau files, 35 connection checks and all three place builds. Both map and story callbacks ran at simulated sizes with no real players. Finish the [field test](docs/verification/2026-12-25-ring-fort.md) in Studio and on a phone before accepting the planner. G-01 still needs a captioned recording and five unfamiliar players. Main and published worlds remain untouched.
 
 At the bottom of the practice board the full 44-pixel flag target now stays on the canvas. A stationary press preserves the route. An explicit gate touch after a one-step wobble along the tower run used to leave the gate behind the wall in 33 of 240 simulated traces. The expanded sweep now matches gate entry and victor in all 420 cases at seven widths. Larger detours still count. See the [map study](docs/verification/winter-road.svg) for four projected Winter Road layouts.
 
 Offline only, two distinct fictional contributors can rebuild the crossing. In rain, the next trip takes 131 seconds instead of 311. A trip already accepted keeps its time. The plaque shows the year and only the names still opted in. Stock and receipts stay private. This single-writer simulation has no account or economy connection.
 
-Walking away from an open book or lesson now closes it even when the player was already moving. The existing quarter-second check uses the prompt’s own radius and current ownership. The War Table has no dependency on Merlin’s distance. Next, check the toughest small-screen layouts in Studio and run the no-coaching field test. For offline work, rehearse a clan escort request that expires while the officer is away and a single tourney with safe recovery. Keep live transfer, rewards, ownership decisions, mobile sign-off and starter settings separate. Dated entries below are earlier checkpoints.
+Walking away from an open book or lesson now closes it even when the player was already moving. The existing quarter-second check uses the prompt’s own radius and current ownership. The War Table has no dependency on Merlin’s distance. Next, check the toughest small-screen layouts in Studio and run the no-coaching field test. For offline work, rehearse a clan escort request that expires while the officer is away. Check the live-code planner under a missed response and a battle warning during replay. Keep live transfer, rewards, ownership decisions, mobile sign-off and starter settings separate. Dated entries below are earlier checkpoints.
 
 ---
 
