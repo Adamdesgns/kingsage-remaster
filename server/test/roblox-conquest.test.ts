@@ -53,6 +53,7 @@ function startingBuildings(): Record<string, number> {
 }
 
 type Ctx = {
+  path: string;
   store: SharedWorldStore;
   advance: (ms: number) => void;
   session: (robloxUserId: number, name: string) => Promise<any>;
@@ -63,7 +64,8 @@ type Ctx = {
 async function withServer(run: (context: Ctx) => Promise<void>) {
   const directory = mkdtempSync(join(tmpdir(), "kingsage-conquest-"));
   let now = new Date("2026-08-22T09:00:00.000Z");
-  const store = new SharedWorldStore(join(directory, "world.sqlite"), {
+  const path = join(directory, "world.sqlite");
+  const store = new SharedWorldStore(path, {
     now: () => now,
     marchDurationMs: MARCH_MS,
     returnDurationMs: RETURN_MS,
@@ -81,6 +83,7 @@ async function withServer(run: (context: Ctx) => Promise<void>) {
 
   try {
     await run({
+      path,
       store,
       advance: (ms) => { now = new Date(now.getTime() + ms); },
       session: async (robloxUserId, displayName) => (await post("/api/roblox/session", { robloxUserId, displayName })).json(),
@@ -249,6 +252,36 @@ test("a surviving Count shakes the Realm of Power by a deterministic amount", as
     const after = villageRow(context, target.id);
     assert.equal(Number(after.realm_of_power), expected.value, "the hold fell by exactly the seeded drop");
     assert.equal(String(after.kingdom_id), defenderKingdomId, "and it did not change hands");
+    assert.deepEqual(battle.settlement.claim, {
+      kind: "shaken", before: targetMax, remaining: expected.value, maximum: targetMax, countsSpent: 1,
+    });
+    const defender = await context.state(DEFENDER_ID);
+    assert.deepEqual(defender.battleSessions[0].settlement, battle.settlement);
+    assert.equal(battle.settlement.returning, armyUnitCount(battle.outcome.attackerSurvivors) + armyUnitCount(battle.outcome.yielded) - 1);
+  });
+});
+
+test("a battle from before settlement receipts keeps its replay without an invented claim", async () => {
+  await withServer(async (context) => {
+    const { home, target } = await posedForConquest(context, {
+      share: 1, attackerHome: { ...OVERWHELMING, noble: 1 },
+    });
+    const { battle } = await attackAndSettle(context, "legacy", home, target, { ...OVERWHELMING, noble: 1 });
+    context.store.db.exec(`
+      ALTER TABLE local_battle_sessions DROP COLUMN settlement_json;
+      DELETE FROM local_schema_migrations WHERE version = 15;
+    `);
+    for (let start = 0; start < 2; start++) {
+      const reopened = new SharedWorldStore(context.path);
+      try {
+        const player = reopened.peekRobloxPlayer(ATTACKER_ID)!;
+        const [old] = reopened.getSnapshot(player, { skipMaterialize: true }).battleSessions;
+        assert.equal(old.id, battle.id);
+        assert.deepEqual(old.outcome, battle.outcome);
+        assert.equal(old.settlement, undefined);
+        assert.equal(reopened.db.prepare("SELECT count(*) AS n FROM local_schema_migrations WHERE version = 15").get()!.n, 1);
+      } finally { reopened.close(); }
+    }
   });
 });
 
@@ -279,6 +312,27 @@ test("a Realm of Power at zero transfers the village, resets it to 30% of maximu
     const returning = (await context.state(ATTACKER_ID)).marches.find((m: any) => m.kind === "return");
     assert.ok(returning, "the rest of the army is on the road home");
     assert.equal(returning.army.noble, survivingNobles - 1, "one Nobleman stayed behind as the new lord");
+    assert.equal(battle.settlement.claim.kind, "captured");
+    assert.equal(battle.settlement.claim.remaining, 0);
+    assert.equal(battle.settlement.claim.newHold, Number(after.realm_of_power));
+    assert.equal(battle.settlement.returning, armyUnitCount(returning.army));
+    assert.equal(battle.settlement.returnDue, returning.arrivesAt);
+    assert.deepEqual((await context.state(DEFENDER_ID)).battleSessions[0].settlement, battle.settlement);
+    await context.session(990003, "Neighbor");
+    const other = await context.state(990003);
+    assert.deepEqual(other.battleSessions, []);
+    assert.equal(context.store.readEvents(other.world.id, 0, other.kingdom.id)
+      .some(event => event.type === "battle.resolved"), false);
+    // The historical claim survives a later change in the current map.
+    context.store.db.prepare("UPDATE local_villages SET kingdom_id = ? WHERE id = ?").run(defenderKingdomId, target.id);
+    const reopened = new SharedWorldStore(context.path);
+    try {
+      for (const id of [DEFENDER_ID, ATTACKER_ID]) {
+        const actor = reopened.peekRobloxPlayer(id)!;
+        const view = reopened.getSnapshot(actor, { skipMaterialize: true });
+        assert.deepEqual(view.battleSessions[0].settlement, battle.settlement);
+      }
+    } finally { reopened.close(); }
 
     const scoreboard = kingdomRow(context, attackerKingdomId);
     assert.equal(Number(scoreboard.villages_conquered), 1, "the conquest is on the attacker's record");
@@ -305,6 +359,7 @@ test("a DEFEAT with Noblemen aboard moves nothing", async () => {
     const { battle } = await attackAndSettle(context, "c-defeat", home, target, raidingParty);
 
     assert.equal(battle.outcome.winner, "defender", "this attack was meant to fail");
+    assert.deepEqual(battle.settlement.claim, { kind: "held", countsSpent: 0 });
     const after = villageRow(context, target.id);
     assert.equal(Number(after.realm_of_power), poseValue(targetMax, 0.2), "a losing Count shakes nothing");
     assert.equal(String(after.kingdom_id), defenderKingdomId, "and the village is still theirs");
@@ -340,7 +395,9 @@ test("a RETREAT with Noblemen aboard moves nothing", async () => {
       payload: { battleId: inBattle.battleSessions[0].id, sequence: 1, atMs: 4_000 },
     });
     assert.equal(retreated.body.type, "command.accepted", `the retreat was accepted (${JSON.stringify(retreated.body)})`);
-    assert.equal((await context.state(ATTACKER_ID)).battleSessions[0].status, "retreated");
+    const withdrew = (await context.state(ATTACKER_ID)).battleSessions[0];
+    assert.equal(withdrew.status, "retreated");
+    assert.deepEqual(withdrew.settlement.claim, { kind: "held", countsSpent: 0 });
 
     const after = villageRow(context, target.id);
     assert.equal(Number(after.realm_of_power), poseValue(targetMax, 0.2), "a Count who turns around shakes nothing");

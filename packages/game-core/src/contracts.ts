@@ -202,6 +202,20 @@ export type BattleOutcome = {
   yielded: Army;
 };
 
+/** Historical facts from the settlement transaction. A hold here means
+ * ownership at this battle, never a prediction about the current ruler. */
+export type BattleClaim =
+  | { kind: "held"; countsSpent: 0 }
+  | { kind: "shaken"; before: number; remaining: number; maximum: number; countsSpent: number }
+  | { kind: "captured"; before: number; remaining: 0; maximum: number; countsSpent: number; newHold: number };
+
+export type BattleSettlement = {
+  claim: BattleClaim;
+  returning: number;
+  returnDue: string;
+  wallLevelsLost: number;
+};
+
 export type BattleSessionState = {
   id: BattleId;
   marchId: MarchId;
@@ -232,6 +246,8 @@ export type BattleSessionState = {
   openedAt: string;
   resolvedAt: string | null;
   outcome: BattleOutcome | null;
+  // Older events have only the tactical result.
+  settlement?: BattleSettlement;
 };
 
 export type GameCommand =

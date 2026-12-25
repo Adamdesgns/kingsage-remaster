@@ -60,7 +60,9 @@ import {
   type Army,
   type BuildingLevels,
   type BuildingType,
+  type BattleClaim,
   type BattleOutcome,
+  type BattleSettlement,
   type BattlePlan,
   type BattleSessionState,
   type CommandEnvelope,
@@ -478,6 +480,14 @@ export class SharedWorldStore {
     this.migrateScoutRealmIntel();
     this.migrateOpenSeats();
     this.migrateMarchRoutesAndHorseFraction();
+    this.withTransaction(() => {
+      const columns = this.db.prepare("PRAGMA table_info(local_battle_sessions)").all() as DbRow[];
+      if (!columns.some(column => column.name === "settlement_json")) {
+        this.db.exec(readFileSync(new URL("../db/migrations/0015_battle_settlement.sql", import.meta.url), "utf8"));
+      }
+      this.db.prepare("INSERT OR IGNORE INTO local_schema_migrations(version, applied_at) VALUES (?, ?)")
+        .run(15, this.now().toISOString());
+    });
   }
 
   /**
@@ -2144,8 +2154,8 @@ export class SharedWorldStore {
   ): { battle: BattleSessionState; march: MarchState; worldVersion: number } {
     const loot = outcome.loot;
     const yieldedCount = armyUnitCount(outcome.yielded);
-    let conquest: { captured: boolean; nobleConsumed: number; villageName: string } =
-      { captured: false, nobleConsumed: 0, villageName: "" };
+    let claim: BattleClaim = { kind: "held", countsSpent: 0 };
+    let wallLevelsLost = 0;
     if (status === "resolved") {
       const currentDefender = this.db.prepare("SELECT army_json, resources_json FROM local_villages WHERE id = ?")
         .get(String(row.defender_village_id)) as DbRow;
@@ -2187,6 +2197,7 @@ export class SharedWorldStore {
         // this siege's damage, not its old wall level, to the current wall.
         const wallAfterDamage = Math.max(0, buildings.wall - Math.max(0, Number(row.defender_wall_level) - razedWall));
         if (wallAfterDamage !== buildings.wall) {
+          wallLevelsLost = buildings.wall - wallAfterDamage;
           buildings.wall = wallAfterDamage;
           this.db.prepare("UPDATE local_villages SET buildings_json = ?, state_version = state_version + 1 WHERE id = ?")
             .run(JSON.stringify(buildings), String(row.defender_village_id));
@@ -2197,7 +2208,7 @@ export class SharedWorldStore {
         const points = Math.max(10, armyUnitCount(outcome.defenderCasualties) * 3);
         this.db.prepare("UPDATE local_kingdoms SET war_victory_points = war_victory_points + ? WHERE id = ?")
           .run(points, String(row.attacker_kingdom_id));
-        conquest = this.applyConquest(worldId, row, outcome, resolvedAt, published);
+        claim = this.applyConquest(worldId, row, outcome, resolvedAt, published);
       }
     }
     // Whoever yielded marches home WITH the attacker, so the world never loses
@@ -2205,11 +2216,11 @@ export class SharedWorldStore {
     const homewardArmy = status === "resolved" ? addArmies(outcome.attackerSurvivors, outcome.yielded) : outcome.attackerSurvivors;
     // A Nobleman who seats himself as the new lord stays; he is the one soldier
     // a conquest genuinely spends.
-    homewardArmy.noble = Math.max(0, homewardArmy.noble - conquest.nobleConsumed);
+    homewardArmy.noble = Math.max(0, homewardArmy.noble - claim.countsSpent);
     this.db.prepare("UPDATE local_battle_sessions SET status = ?, outcome_json = ?, resolved_at = ? WHERE id = ?")
       .run(status, JSON.stringify(outcome), resolvedAt.toISOString(), String(row.id));
     this.startAttackReturn(String(row.march_id), homewardArmy, loot, resolvedAt);
-    if (conquest.captured) {
+    if (claim.kind === "captured") {
       // Only our waves already at this gate turn now. Foreign columns stay
       // hostile. Columns still on the road check actual ownership on arrival.
       const waiting = this.db.prepare(`
@@ -2219,12 +2230,13 @@ export class SharedWorldStore {
       `).all(worldId, String(row.defender_village_id), String(row.attacker_kingdom_id)) as DbRow[];
       for (const wave of waiting) this.returnFriendlyWave(wave, resolvedAt, published);
     }
+    const returning = armyUnitCount(homewardArmy);
     const surrenderNote = yieldedCount > 0 ? ` ${yieldedCount} of their troops surrendered and march with you.` : "";
-    const conquestNote = conquest.captured ? ` ${conquest.villageName} is yours.` : "";
+    const conquestNote = claim.kind === "captured" ? ` ${this.readVillage(String(row.defender_village_id)).name} is yours.` : "";
     const attackerMessage = status === "retreated"
       ? `${armyUnitCount(outcome.attackerSurvivors)} troops withdrew and are returning home.`
       : outcome.winner === "attacker"
-        ? `Victory. ${armyUnitCount(outcome.attackerSurvivors)} survivors are returning with ${loot.wood + loot.stone + loot.iron} resources.${surrenderNote}${conquestNote}`
+        ? `Victory. ${returning} troops are returning with ${loot.wood + loot.stone + loot.iron} resources.${surrenderNote}${conquestNote}`
         : `Defeat. ${armyUnitCount(outcome.attackerSurvivors)} survivors are returning home.`;
     const defenderMessage = status === "retreated"
       ? "The attacking army withdrew from your walls."
@@ -2236,8 +2248,13 @@ export class SharedWorldStore {
     this.insertNotification(worldId, String(row.attacker_kingdom_id), "battle", attackerMessage, resolvedAt.toISOString());
     this.insertNotification(worldId, String(row.defender_kingdom_id), "battle", defenderMessage, resolvedAt.toISOString());
     const worldVersion = this.incrementWorldVersion(worldId);
-    const battle = this.readBattle(String(row.id))!;
     const march = this.readMarch(String(row.march_id))!;
+    // Record the actual effects in the same transaction as the pure outcome.
+    // A later conquest, wall repair or rerouted return cannot rewrite them.
+    const settlement: BattleSettlement = { claim, returning, returnDue: march.arrivesAt, wallLevelsLost };
+    this.db.prepare("UPDATE local_battle_sessions SET settlement_json = ? WHERE id = ?")
+      .run(JSON.stringify(settlement), String(row.id));
+    const battle = this.readBattle(String(row.id))!;
     published.push(this.insertEvent(worldId, worldVersion, status === "retreated" ? "battle.retreated" : "battle.resolved", { battle, march }));
     return { battle, march, worldVersion };
   }
@@ -2274,8 +2291,8 @@ export class SharedWorldStore {
     outcome: BattleOutcome,
     resolvedAt: Date,
     published: StoredWorldEvent[],
-  ): { captured: boolean; nobleConsumed: number; villageName: string } {
-    const idle = { captured: false, nobleConsumed: 0, villageName: "" };
+  ): BattleClaim {
+    const idle: BattleClaim = { kind: "held", countsSpent: 0 };
     const nobles = Math.max(0, Math.floor(outcome.attackerSurvivors.noble ?? 0));
     if (nobles < 1) return idle;
 
@@ -2324,7 +2341,7 @@ export class SharedWorldStore {
         `${villageName} was shaken. Its hold stands at ${claim.value} of ${maximum} (${percent}%).`, resolvedAt.toISOString());
       this.insertNotification(worldId, attackerKingdomId, "battle",
         `${villageName} holds at ${claim.value} of ${maximum}. One Count can never take more than half - come again.`, resolvedAt.toISOString());
-      return { captured: false, nobleConsumed: claim.countConsumed, villageName };
+      return { kind: "shaken", before: regenerated, remaining: claim.value, maximum, countsSpent: claim.countConsumed };
     }
 
     // --- The village changes hands. ---
@@ -2353,13 +2370,14 @@ export class SharedWorldStore {
     // taken straight back off you.
     // [CONFIRMED] a taken settlement sits at 30% of maximum - fragile, not
     // fresh, so the taker can be taken straight back off.
+    const newHold = Math.max(1, Math.round(maximum * REALM_OF_POWER_ON_CAPTURE));
     this.db.prepare(`
       UPDATE local_villages
       SET kingdom_id = ?, realm_of_power = ?, realm_of_power_at = ?, is_capital = 0, army_json = ?, state_version = state_version + 1
       WHERE id = ?
     `).run(
       attackerKingdomId,
-      Math.max(1, Math.round(maximum * REALM_OF_POWER_ON_CAPTURE)),
+      newHold,
       resolvedAt.toISOString(),
       JSON.stringify(emptyArmy()),
       villageId,
@@ -2405,7 +2423,7 @@ export class SharedWorldStore {
       wasCapital,
     }));
 
-    return { captured: true, nobleConsumed: 1, villageName };
+    return { kind: "captured", before: regenerated, remaining: 0, maximum, countsSpent: claim.countConsumed, newHold };
   }
 
   private finishBattle(
@@ -2987,6 +3005,7 @@ export class SharedWorldStore {
       openedAt: String(row.opened_at),
       resolvedAt: row.resolved_at ? String(row.resolved_at) : null,
       outcome: row.outcome_json ? parseJson(row.outcome_json) : null,
+      ...(row.settlement_json ? { settlement: parseJson<BattleSettlement>(row.settlement_json) } : {}),
     };
   }
 

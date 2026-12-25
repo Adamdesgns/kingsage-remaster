@@ -320,16 +320,53 @@ local result = {
 	winner = "attacker", attackerCasualties = { spear = 2 }, defenderCasualties = { axe = 4 },
 	yielded = { archer = 3 }, orderBonus = 0.06, loot = { wood = 11, stone = 2, iron = 0 },
 }
-local report = { id = "battle", status = "resolved", resolvedAt = "10", defenderVillageId = "salt",
+local report = { id = "battle", marchId = "homeward", status = "resolved", resolvedAt = "10", defenderVillageId = "salt",
 	attackerKingdomId = "ours", defenderKingdomId = "theirs", acceptedOrders = 3, outcome = result }
 snapshot.battleSessions = { report }
 refresh()
 assert(hasText("Victory") and hasText("3 soldiers surrendered") and hasText("1 min ago"))
 assert(hasText("3 orders") and hasText("+6%") and hasText("13 resources taken"))
+assert(not hasText("Ownership changed") and not hasText("Hold after"))
+report.settlement = {
+	claim = { kind = "shaken", before = 100, remaining = 60, maximum = 100, countsSpent = 1 },
+	returning = 8, returnDue = "160", wallLevelsLost = 2,
+}
+snapshot.marches = { {
+	id = "homeward", status = "returning", kind = "return", targetVillageId = "salt", arrivesAt = "160",
+} }
+refresh()
+assert(hasText("Hold after battle") and hasText("100 → 60") and hasText("2 wall levels lost"))
+assert(hasText("8 sent home") and hasText("44s") and not hasText("Ownership changed"))
+for _, row in environment.panelRows do
+	if row.refresh then row.refresh(117) end
+end
+assert(hasText("43s to return") and not hasText("44s to return"))
+snapshot.marches[1].arrivesAt = "190"
+refresh()
+assert(hasText("74s to return") and not hasText("44s to return"))
+snapshot.marches = {}
+refresh()
+assert(hasText("8 sent home") and not hasText("to return"))
+snapshot.marches = { {
+	id = "homeward", status = "returning", kind = "return", targetVillageId = "salt", arrivesAt = "160",
+} }
+report.settlement.claim = { kind = "captured", before = 40, remaining = 0, maximum = 100, countsSpent = 1, newHold = 30 }
+refresh()
+assert(hasText("Ownership changed") and hasText("New hold 30 / 100") and not hasText("Hold after battle"))
+now = 160
+refresh()
+assert(hasText("8 sent home") and not hasText("44s") and not hasText("Delivered"))
+now = 116
+snapshot.marches = {}
 report.defenderKingdomId, report.attackerKingdomId = "ours", "theirs"
 refresh()
 assert(hasText("Defeat") and hasText("3 soldiers surrendered") and hasText("1 min ago"))
 assert(hasText("3 orders") and hasText("+6%") and hasText("13 resources lost"))
+assert(hasText("Ownership changed") and not hasText("8 sent home") and not hasText("44s"))
+report.settlement.claim = { kind = "held", countsSpent = 0 }
+report.settlement.wallLevelsLost = 0
+refresh()
+assert(hasText("Ownership held") and not hasText("2 wall levels lost"))
 report.status, result.loot, result.yielded = "retreated", {}, {}
 refresh()
 assert(hasText("They withdrew") and hasText("1 min ago") and not hasText("+6%"))

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import {
-  addArmies, attackSchedule, distanceBetween, emptyArmy, makeCommandEnvelope, marchDurationSeconds,
+  addArmies, armyUnitCount, attackSchedule, distanceBetween, emptyArmy, makeCommandEnvelope, marchDurationSeconds,
   troopTrainingDurationSeconds, UNPLANNED_ATTACK_PLAN, type BattleSessionState, type GameCommand, type MarchState,
 } from "../../packages/game-core/src/index.ts";
 import { SharedWorldStore, type SharedWorldSnapshot } from "../src/store.ts";
@@ -158,6 +158,9 @@ test("two raids due together settle once and in the same order after opposite re
       const returning = view.marches.find((row) => row.id === march.id);
       assert.ok(returning && returning.kind === "return" && returning.status === "returning");
       assert.equal(returning.route, march.route);
+      assert.deepEqual(battle.settlement?.claim, { kind: "held", countsSpent: 0 });
+      assert.equal(battle.settlement?.returnDue, returning.arrivesAt);
+      assert.equal(battle.settlement?.returning, armyUnitCount(returning.army));
       assert.deepEqual(returning.army, addArmies(battle.outcome.attackerSurvivors, battle.outcome.yielded));
       assert.deepEqual(returning.loot, battle.outcome.loot);
       assert.ok(returning.loot.wood > 0, "exercise actual loot delivery");
@@ -174,6 +177,7 @@ test("two raids due together settle once and in the same order after opposite re
     }
     const control = home(final.views[NEIGHBOR]);
     const defended = home(final.views[DEFENDER]);
+    assert.deepEqual(final.views[DEFENDER].battleSessions, defender.battleSessions);
     assert.equal(defended.id, save.target.id);
     assert.deepEqual(addArmies(defended.army, addArmies(battles[1].outcome.defenderCasualties,
       battles[1].outcome.yielded)), battles[1].defenderArmy);

@@ -2052,8 +2052,47 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 			table.insert(lines, string.format("%d %s surrendered and now serve %s",
 				yieldedCount, if yieldedCount == 1 then "soldier" else "soldiers", if iAttacked then "you" else "them"))
 		end
-		table.insert(lines, ageText(battle.resolvedAt))
-		body.Text = table.concat(lines, "\n")
+		local returnDue: number? = nil
+		local settlement = battle.settlement
+		if settlement and settlement.claim then
+			local claim = settlement.claim
+			if claim.kind == "captured" then
+				table.insert(lines, string.format("Ownership changed · New hold %d / %d", claim.newHold, claim.maximum))
+			elseif claim.kind == "shaken" then
+				table.insert(lines, string.format("Hold after battle · %d → %d / %d", claim.before, claim.remaining, claim.maximum))
+			elseif claim.kind == "held" then
+				table.insert(lines, "Ownership held")
+			end
+			if claim.countsSpent == 1 then table.insert(lines, "One Count used") end
+			local wall = settlement.wallLevelsLost
+			if wall and wall > 0 then
+				table.insert(lines, string.format("%d wall %s lost", wall, if wall == 1 then "level" else "levels"))
+			end
+			if iAttacked and settlement.returning > 0 then
+				table.insert(lines, string.format("%d sent home", settlement.returning))
+				for _, march in marches do
+					if march.id == battle.marchId and march.status == "returning" then
+						returnDue = TimeUtil.isoToEpoch(march.arrivesAt)
+						break
+					end
+				end
+			end
+		end
+		local age = ageText(battle.resolvedAt)
+		if returnDue then
+			local due = returnDue
+			local base = table.concat(lines, "\n")
+			local function paintReturn(now: number)
+				local left = math.ceil(due - now)
+				local detail = if left > 0 then string.format(" · %ds to return", left) else " · See reports for arrival"
+				body.Text = base .. detail .. "\n" .. age
+			end
+			paintReturn(nowServerSeconds())
+			table.insert(panelRows, { label = body, baseText = base, refresh = paintReturn })
+		else
+			table.insert(lines, age)
+			body.Text = table.concat(lines, "\n")
+		end
 	end
 
 	-- --- the herald: the realm's notifications, finally shown to the player

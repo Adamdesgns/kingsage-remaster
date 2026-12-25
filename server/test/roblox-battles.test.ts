@@ -308,6 +308,8 @@ test("rams leave the wall down after they go home", async () => {
 
     assert.ok(after < before, `the wall stayed at ${after} after 200 rams won at it`);
     assert.ok(after >= 0, "a wall cannot go negative");
+    assert.equal(settled.battleSessions[0].settlement.wallLevelsLost, before - after);
+    assert.deepEqual(settled.battleSessions[0].settlement.claim, { kind: "held", countsSpent: 0 });
   });
 });
 
