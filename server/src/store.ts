@@ -100,6 +100,12 @@ export type ConstructionJob = {
   completesAt: string;
 };
 
+/** A place in the village queue, with a price but no running clock. */
+export type WaitingConstruction = Pick<ConstructionJob, "id" | "villageId" | "building" | "targetLevel"> & {
+  position: number;
+  cost: ResourceStock;
+};
+
 export type RecruitmentJob = {
   id: string;
   villageId: string;
@@ -183,6 +189,7 @@ export type SharedWorldSnapshot = {
   troopCatalog: TroopCatalogEntry[];
   villageEconomy: VillageEconomy[];
   constructionJobs: ConstructionJob[];
+  waitingConstructionJobs: WaitingConstruction[];
   recruitmentJobs: RecruitmentJob[];
   researchJobs: ResearchJob[];
   marches: MarchState[];
@@ -1008,20 +1015,32 @@ export class SharedWorldStore {
       ...fullWorld,
       villages: fullWorld.villages.map((village) => this.fogVillageForKingdom(village, player.kingdomId)),
     };
-    const jobs = (this.db.prepare(`
-      SELECT id, village_id, building, target_level, started_at, completes_at
+    // Waiting rows have placeholder dates. Keep them out of the timed
+    // contract and expose only their queue position and price to the owner.
+    const jobs: ConstructionJob[] = [];
+    const waitingConstructionJobs: WaitingConstruction[] = [];
+    const positions = new Map<string, number>();
+    const construction = this.db.prepare(`
+      SELECT id, village_id, building, target_level, started_at, completes_at, status
       FROM local_construction_jobs
-      WHERE world_id = ? AND status = 'queued'
+      WHERE world_id = ? AND status IN ('queued', 'waiting')
         AND village_id IN (SELECT id FROM local_villages WHERE kingdom_id = ?)
-      ORDER BY completes_at
-    `).all(worldId, player.kingdomId) as DbRow[]).map((row) => ({
-      id: String(row.id),
-      villageId: String(row.village_id),
-      building: String(row.building) as BuildingType,
-      targetLevel: Number(row.target_level),
-      startedAt: String(row.started_at),
-      completesAt: String(row.completes_at),
-    }));
+      ORDER BY village_id, rowid
+    `).all(worldId, player.kingdomId) as DbRow[];
+    for (const row of construction) {
+      const villageId = String(row.village_id);
+      const building = String(row.building) as BuildingType;
+      const targetLevel = Number(row.target_level);
+      const order = { id: String(row.id), villageId, building, targetLevel };
+      const position = (positions.get(villageId) ?? 0) + 1;
+      positions.set(villageId, position);
+      if (row.status === "waiting") {
+        waitingConstructionJobs.push({ ...order, position, cost: buildingCost(building, targetLevel - 1) });
+      } else {
+        jobs.push({ ...order, startedAt: String(row.started_at), completesAt: String(row.completes_at) });
+      }
+    }
+    jobs.sort((a, b) => a.completesAt.localeCompare(b.completesAt));
     const chatMessages = (this.db.prepare(`
       SELECT id, player_id, kingdom_id, username, kingdom_name, arena_tier, body, sent_at
       FROM local_chat_messages WHERE world_id = ?
@@ -1071,6 +1090,7 @@ export class SharedWorldStore {
       }),
       villageEconomy: fullWorld.villages.filter((village) => village.kingdomId === player.kingdomId).map((village) => this.readVillageEconomy(village)),
       constructionJobs: jobs,
+      waitingConstructionJobs,
       recruitmentJobs: this.readRecruitmentJobs(worldId).filter((job) => fullWorld.villages.some((village) => village.id === job.villageId && village.kingdomId === player.kingdomId)),
       researchJobs: this.readResearchJobs(worldId).filter((job) => job.kingdomId === player.kingdomId),
       marches: this.readMarches(player.kingdomId),

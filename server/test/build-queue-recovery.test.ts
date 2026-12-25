@@ -46,6 +46,14 @@ test("restarting without readers catches both income thresholds and uses the upg
       issue(store, player, "guard", { type: "village.recruit.queue", payload: { villageId: id, troop: "spear", quantity: 23 } });
       const orders = [issue(store, player, "first", build), issue(store, player, "second", build)];
       assert.deepEqual(jobs(store, id).map((j) => j.status), ["waiting", "waiting"]);
+      const neighbor = store.linkRobloxPlayer({ robloxUserId: 847002, displayName: "Neighbor" }).player;
+      const pending = store.getSnapshot(player);
+      assert.deepEqual(pending.constructionJobs, []);
+      assert.deepEqual(pending.waitingConstructionJobs, orders.map(({ receipt }, index) => ({
+        id: receipt.payload.constructionJob!.id, villageId: id, building: "timber",
+        targetLevel: index + 2, position: index + 1, cost: buildingCost("timber", index + 1),
+      })));
+      assert.deepEqual(store.getSnapshot(neighbor).waitingConstructionJobs, []);
       return orders;
     } finally { store.close(); }
   })();
@@ -68,6 +76,7 @@ test("restarting without readers catches both income thresholds and uses the upg
         const view = current.getSnapshot(player);
         const village = view.world.villages.find((v) => v.id === id)!;
         observations.push({
+          active: view.constructionJobs, waiting: view.waitingConstructionJobs,
           work: jobs(current, id), stock: village.resources, timber: village.buildings.timber, squires: village.army.spear,
           completed: view.notifications.filter((n) => n.kind === "construction").length,
         });
@@ -81,6 +90,13 @@ test("restarting without readers catches both income thresholds and uses the upg
   assert.equal(before.work[0].status, "waiting");
   assert.equal(funded.stock.wood, 0);
   assert.equal(funded.work[0].status, "queued");
+  assert.equal(funded.active[0].id, before.waiting[0].id);
+  assert.deepEqual(funded.waiting, [before.waiting[1]]);
+  assert.equal(midway.waiting[0].position, 1);
+  assert.equal(near.active[0].id, before.waiting[1].id);
+  assert.deepEqual(near.waiting, []);
+  assert.deepEqual(final.waiting, []);
+  assert.deepEqual(final.active, []);
   assert.equal(midway.stock.wood, 35);
   assert.equal(midway.timber, 2);
   assert.equal(near.timber, 2);
@@ -143,6 +159,10 @@ test("a frozen siege cannot spend its stores, then waiting work starts at the ex
   r.advance(deadline - 1);
   r.store.materializeDueJobs();
   assert.equal(jobs(r.store, id)[0].status, "waiting");
+  const paused = r.store.getSnapshot(r.rival);
+  assert.equal(paused.waitingConstructionJobs[0].position, 1);
+  assert.equal(paused.waitingConstructionJobs[0].villageId, id);
+  assert.deepEqual(r.store.getSnapshot(r.player).waitingConstructionJobs, []);
   r.advance(HOUR);
   const view = r.store.getSnapshot(r.rival);
   assert.equal(view.battleSessions[0].resolvedAt, iso(deadline));

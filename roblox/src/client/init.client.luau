@@ -1221,9 +1221,26 @@ local function buildVillageTab(scroll: ScrollingFrame, village: any, villageId: 
 			else "Bred at the Stable, never bought. A Crusader is a Berserker plus a horse; a Black Knight is a Templar plus a horse.", 44)
 	end
 
+	local queued: { [string]: number } = {}
+	local targets: { [string]: number } = {}
+	local snapshot = latest.snapshot
+	for _, list in { snapshot.constructionJobs or {}, snapshot.waitingConstructionJobs or {} } do
+		for _, job in list do
+			if job.villageId == villageId then
+				local key = job.building
+				queued[key] = (queued[key] or 0) + 1
+				targets[key] = math.max(targets[key] or 0, job.targetLevel)
+			end
+		end
+	end
 	for index, building in Buildings.ORDER do
 		local level = tonumber(village.buildings and village.buildings[building]) or 0
-		actionRow(scroll, index, string.format("%s  Lv %d", Buildings.displayName(building), level), "Upgrade",
+		local title = string.format("%s  Lv %d", Buildings.displayName(building), level)
+		local count = queued[building]
+		if count then
+			title ..= string.format(" → Lv %d · %d %s", targets[building], count, if count == 1 then "order" else "orders")
+		end
+		actionRow(scroll, index, title, if count then "Queue" else "Upgrade",
 			Color3.fromRGB(72, 112, 72), function()
 				invokeQueue({ kind = "build", villageId = villageId, building = building })
 			end)

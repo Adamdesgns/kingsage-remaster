@@ -9,7 +9,7 @@ local mint = Color3.fromRGB(157, 217, 195)
 local topics = { construction = "Building", recruitment = "Garrison", research = "Study",
 	march = "Road", scout = "Scouts", battle = "Battle" }
 
-type Entry = { text: string, startedAt: number?, completesAt: number? }
+type Entry = { text: string, startedAt: number?, completesAt: number?, position: number?, villageId: string? }
 
 function Herald.orders(snapshot: any, buildings: any, parse: (string?) -> number?): ({ Entry }, boolean)
 	local owner = snapshot.kingdom and snapshot.kingdom.id
@@ -27,6 +27,17 @@ function Herald.orders(snapshot: any, buildings: any, parse: (string?) -> number
 	for _, job in snapshot.constructionJobs or {} do
 		if owned[job.villageId] then
 			jobRow(job, string.format("%s → Lv %d · %s", buildings.displayName(job.building), job.targetLevel, names[job.villageId]))
+		end
+	end
+	for _, job in snapshot.waitingConstructionJobs or {} do
+		if owned[job.villageId] then
+			local cost = job.cost
+			table.insert(rows, {
+				position = job.position, villageId = job.villageId,
+				text = string.format("Waiting %d · %s → Lv %d · %s\nWood %d · Stone %d · Iron %d",
+					job.position, buildings.displayName(job.building), job.targetLevel, names[job.villageId],
+					cost.wood, cost.stone, cost.iron),
+			})
 		end
 	end
 	for _, job in snapshot.recruitmentJobs or {} do
@@ -54,6 +65,11 @@ function Herald.orders(snapshot: any, buildings: any, parse: (string?) -> number
 		end
 	end
 	table.sort(rows, function(a, b)
+		if a.position and b.position then
+			if a.villageId ~= b.villageId then return (a.villageId or "") < (b.villageId or "") end
+			return a.position < b.position
+		end
+		if a.position or b.position then return b.position ~= nil end
 		local first, second = a.completesAt or -math.huge, b.completesAt or -math.huge
 		if first == second then return a.text < b.text end
 		return first < second
@@ -142,6 +158,7 @@ function Herald.new(gui: ScreenGui, canRead: () -> boolean, clockText: (number) 
 	local now, lastSecond, compact, connected = 0, nil, false, false
 	local showOrders = false
 	local function remaining(entry: Entry): string
+		if entry.position then return "Waiting" end
 		if not entry.completesAt then return "At the walls" end
 		local left = math.ceil(entry.completesAt - now)
 		return if left > 0 then clockText(left) else "Checking"

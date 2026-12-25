@@ -14,7 +14,9 @@ local function load(source: string, environment: any): any
 	return luau.load(source, { environment = environment })()
 end
 
+local scenarios = 0
 local function pass(name: string)
+	scenarios += 1
 	print("PASS  " .. name)
 end
 
@@ -182,6 +184,18 @@ for _, batch in { 1, 5, 25 } do
 end
 pass("x1/x5/x25 cavalry rows name actual consumed soldiers and horses; callbacks bind the secondary holding")
 
+do
+	local root = instance("ScrollingFrame")
+	local pending = { id = "test-2", villageId = village.id, building = "timber", targetLevel = 22 }
+	latest.snapshot.constructionJobs = { { villageId = village.id, building = "timber", targetLevel = 21 } }
+	latest.snapshot.waitingConstructionJobs = { pending, { villageId = "other", building = "timber", targetLevel = 99 } }
+	ui.buildVillageTab(root, village, village.id)
+	local row = findText(root, "Timber Camp")
+	assert(row.Text:find("Lv 20") and row.Text:find("2 orders") and row.Text:find("Lv 22") and not row.Text:find("99"))
+	assert(buttonIn(row.Parent).Text == "Queue")
+	latest.snapshot.constructionJobs, latest.snapshot.waitingConstructionJobs = nil, nil
+	pass("construction rows show the last ordered level only for this holding")
+end
 -- The actual row constructors must reserve full-width wrapping text above
 -- controls and grow vertically, at both required phone widths. Pixel wrapping
 -- itself remains Roblox's job and must still be visually checked in Studio.
@@ -286,6 +300,27 @@ body.CanvasPosition = rb.Vector2.new(0, 57)
 refresh(22)
 assert(body.CanvasPosition.Y == 57 and contains("Delivered 15 wood"))
 pass("reports separate receipts from timers, honor private orders and retain the reader's place")
+state.waitingConstructionJobs = {
+	{ id = "later", villageId = "a", building = "timber", targetLevel = 3,
+		position = 2, cost = { wood = 90, stone = 110, iron = 70 } },
+	{ id = "first", villageId = "a", building = "timber", targetLevel = 2,
+		position = 1, cost = { wood = 75, stone = 90, iron = 60 } },
+	{ id = "rival", villageId = "b", building = "smithy", targetLevel = 7,
+		position = 1, cost = { wood = 999, stone = 999, iron = 999 } },
+}
+refresh(22)
+assert(badge.Text == "Orders 7"..string.char(10).."Checking")
+click(panel:FindFirstChild("Active"))
+assert(contains("Waiting 1") and contains("Waiting 2") and contains("Wood 75") and contains("Iron 60"))
+assert(not contains("999") and not contains("Smithy"))
+assert(content():find("Waiting 1") < content():find("Waiting 2"))
+state.constructionJobs, state.recruitmentJobs, state.researchJobs, state.marches = {}, {}, {}, {}
+refresh(23)
+assert(badge.Text == "Orders 2"..string.char(10).."Waiting")
+assert(not contains("At the walls") and not contains("Checking") and not contains("No active timers"))
+state.waitingConstructionJobs = nil
+click(panel:FindFirstChild("Recent"))
+pass("waiting construction stays private, preserves queue order and has no false deadline")
 home.kingdomId = "other"
 state.researchJobs, state.marches = {}, {{kingdomId = "mine", status = "complete", loot = {wood = 9999}}}
 state.notifications = {{kind = "march", message = "The troops were lost.", createdAt = "t"}}
@@ -317,4 +352,4 @@ assert(not panel.Visible)
 pass("reports survive loss of every city and clear on disconnection or identity change")
 assert(client:find('herald.update(snapshot, entries, hasCity, nowServerSeconds(), latest.status == "online")', 1, true))
 assert(client:find("if battleCall.Visible then herald.close() end", 1, true))
-print("---- 8 client audit scenarios passed (runtime stubs, not visual proof) ----")
+print("---- " .. scenarios .. " client audit scenarios passed (runtime stubs, not visual proof) ----")
