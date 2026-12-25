@@ -3,12 +3,13 @@
  * Keepers are fixture labels. Supply counters are rehearsal props with no
  * exchange value. The escort sets the pace only. No live march or inventory.
  */
-import { emptyArmy } from "./contracts.ts";
-import { planFrontierTravel, sampleFrontierTravel, type FrontierJourney } from "./frontier-travel.ts";
+import { sampleFrontierTravel, type FrontierJourney } from "./frontier-travel.ts";
+import { quoteRepairRoad, type FrontierRepair } from "./frontier-repair.ts";
+import { quoteWinterRoad } from "./frontier-winter.ts";
 
 type Depot = { keeper: string; regionId: string; supplies: number };
-type Dispatch = { order: number; sender: string; recipient: string };
-type Debit = Dispatch & { regionId: string; supplies: number; departedMs: number; arrivesMs: number };
+type Dispatch = { order: number; sender: string; recipient: string; reviewedMs?: number };
+type Debit = Omit<Dispatch, "reviewedMs"> & { regionId: string; supplies: number; departedMs: number; arrivesMs: number };
 type Credit = Pick<Debit, "order" | "regionId" | "recipient" | "supplies"> & { deliveredMs: number };
 export type FrontierConvoy = {
   version: 1;
@@ -52,13 +53,34 @@ export function advanceFrontierConvoy(saved: FrontierConvoy, nowMs: number): Fro
   return ledger;
 }
 
-/** Only the order number and two rehearsed roles are supplied. No caller
- * selects a quantity, route, time estimate or deposit location. */
-export function dispatchFrontierConvoy(saved: FrontierConvoy, request: Dispatch, nowMs: number) {
+/** The road ledger belongs to the rehearsal, never to a sender's order.
+ * A quote describes this departure only. The caller can compare the time
+ * shown on the dispatch card, but cannot choose the route or the deadline. */
+function route(ledger: FrontierConvoy, nowMs: number, bridge?: FrontierRepair) {
+  const journey = bridge ? quoteRepairRoad(bridge, "center", nowMs) : quoteWinterRoad("center", nowMs);
+  const regionId = journey.legs.at(-1)!.to.regionId;
+  if (journey.legs[0].from.regionId !== ledger.source.regionId || regionId !== ledger.destination.regionId) {
+    throw new RangeError("Convoy road does not connect these depots");
+  }
+  return journey;
+}
+
+export function previewFrontierConvoy(saved: FrontierConvoy, viewer: string, nowMs: number, bridge?: FrontierRepair) {
+  if (viewer !== saved.source.keeper || saved.shipment || saved.source.supplies < LOAD) return null;
+  if (saved.version !== 1 || !Number.isSafeInteger(nowMs) || nowMs < saved.clockMs) {
+    throw new RangeError("Invalid preview time or version");
+  }
+  const journey = route(saved, nowMs, bridge);
+  return { durationMs: journey.arrivesMs - nowMs, destination: saved.destination.regionId };
+}
+
+export function dispatchFrontierConvoy(
+  saved: FrontierConvoy, request: Dispatch, nowMs: number, bridge?: FrontierRepair,
+) {
   const ledger = advanceFrontierConvoy(saved, nowMs);
   const { source, destination, shipment } = ledger;
   const { order, sender, recipient } = request;
-  function refuse(reason: "INVALID_ORDER" | "WRONG_SENDER" | "WRONG_RECIPIENT" | "ALREADY_SENT" | "NO_STOCK") {
+  function refuse(reason: "INVALID_ORDER" | "WRONG_SENDER" | "WRONG_RECIPIENT" | "ALREADY_SENT" | "NO_STOCK" | "REVIEW_ROAD") {
     return { ledger, receipt: null, refusal: reason };
   }
   if (!Number.isSafeInteger(order) || order < 1) return refuse("INVALID_ORDER");
@@ -70,15 +92,12 @@ export function dispatchFrontierConvoy(saved: FrontierConvoy, request: Dispatch,
     return { ledger, receipt: { ...debit }, refusal: null };
   }
   if (source.supplies < LOAD) return refuse("NO_STOCK");
-  const journey = planFrontierTravel({
-    seed: "gate-b-emberfall", origin: { x: 2, y: 2 }, directions: ["S", "S"],
-    army: { ...emptyArmy(), axe: 12 }, route: "road", departedMs: nowMs,
-  });
-  const regionId = journey.legs.at(-1)!.to.regionId;
-  if (journey.legs[0].from.regionId !== source.regionId || regionId !== destination.regionId) {
-    throw new RangeError("Convoy road does not connect these depots");
+  const journey = route(ledger, nowMs, bridge);
+  if ((bridge || request.reviewedMs !== undefined) && request.reviewedMs !== journey.arrivesMs - nowMs) {
+    return refuse("REVIEW_ROAD");
   }
-  const debit = { order, sender, recipient, regionId, supplies: LOAD, departedMs: nowMs, arrivesMs: journey.arrivesMs };
+  const debit = { order, sender, recipient, regionId: destination.regionId, supplies: LOAD,
+    departedMs: nowMs, arrivesMs: journey.arrivesMs };
   source.supplies -= LOAD;
   ledger.shipment = { debit, journey, credit: null };
   return { ledger, receipt: { ...debit }, refusal: null };

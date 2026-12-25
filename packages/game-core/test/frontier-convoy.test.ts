@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   advanceFrontierConvoy as advance, createFrontierConvoy, dispatchFrontierConvoy as dispatch,
-  readFrontierConvoy as read, type FrontierConvoy,
+  readFrontierConvoy as read, previewFrontierConvoy as preview, type FrontierConvoy,
 } from "../src/frontier-convoy.ts";
+
+import { createFrontierRepair, contributeToRepair } from "../src/frontier-repair.ts";
 
 const fixture = createFrontierConvoy();
 const request = { order: 17, sender: "carving", recipient: "beacon" };
@@ -141,10 +143,82 @@ test("invalid timing, insufficient stock or a disconnected depot never publishes
   assert.deepEqual(dispatch(empty, request, 0), { ledger: empty, refusal: "NO_STOCK", receipt: null });
   const wrongRoad = restart(fixture);
   wrongRoad.destination.regionId = "v1:2:3";
+  assert.throws(() => preview(wrongRoad, request.sender, 0), /road/);
   assert.throws(() => dispatch(wrongRoad, request, 0), /road/);
   for (const clock of [-1, NaN, 0.5, Number.MAX_SAFE_INTEGER]) {
     assert.throws(() => dispatch(fixture, request, clock), RangeError);
   }
   assert.throws(() => advance(launch(), departedMs - 1), RangeError);
   assert.deepEqual(fixture, createFrontierConvoy());
+});
+
+test("a repair during a storm cannot retime a load already on the road", () => {
+  const river = createFrontierRepair(departedMs);
+  const first = contributeToRepair(river, { role: "ferryman", order: 1, expiresMs: late }, departedMs);
+  const wet = preview(fixture, request.sender, departedMs, first.ledger)!;
+  assert.deepEqual(wet, { durationMs: 311_000, destination: "v1:2:4" });
+  assert.equal(preview(fixture, request.recipient, departedMs, first.ledger), null);
+  const order = { ...request, reviewedMs: wet.durationMs };
+  const sent = dispatch(fixture, order, departedMs, first.ledger);
+  assert.equal(sent.receipt!.arrivesMs, departedMs + 311_000);
+  const wait = sent.ledger.shipment!.journey.legs.find(leg => leg.distance === 0 && leg.endsMs - leg.startsMs === 180_000)!;
+  const repaired = contributeToRepair(first.ledger, { role: "captain", order: 1, expiresMs: late }, wait.startsMs + 1);
+  const ordered = dispatch(restart(sent.ledger), order, repaired.ledger.clockMs, repaired.ledger);
+  assert.deepEqual(ordered.receipt, sent.receipt);
+  assert.deepEqual(ordered.ledger.shipment, sent.ledger.shipment);
+  assert.deepEqual(inventory(ordered.ledger), [1, 1, 1]);
+  const bank = read(ordered.ledger, request.sender).progress!;
+  assert.equal(bank.regionId, wait.from.regionId);
+  assert.deepEqual(bank.global, wait.from.global);
+  assert.equal(bank.crossingId, null);
+  assert.equal(read(ordered.ledger, request.recipient).delivery, null);
+  assert.deepEqual(read(ordered.ledger, "guest"), { publicReport: null });
+
+  const atDryDeadline = advance(restart(ordered.ledger), arrivesMs);
+  assert.deepEqual(inventory(atDryDeadline), [1, 1, 1]);
+  const afterRestart = dispatch(restart(atDryDeadline), order, late, repaired.ledger);
+  assert.deepEqual(inventory(afterRestart.ledger), [1, 0, 2]);
+  assert.equal(read(afterRestart.ledger, request.recipient).delivery!.deliveredMs, sent.receipt!.arrivesMs);
+  assert.deepEqual(read(afterRestart.ledger, "guest"), { publicReport });
+  assert.deepEqual(advance(restart(afterRestart.ledger), late), afterRestart.ledger);
+});
+
+test("a changed forecast or completed repair requires a fresh review before spending a load", () => {
+  const river = createFrontierRepair(departedMs);
+  const dry = preview(fixture, request.sender, departedMs)!;
+  const wet = preview(fixture, request.sender, departedMs, river)!;
+  const rejected = dispatch(fixture, { ...request, reviewedMs: dry.durationMs }, departedMs, river);
+  assert.equal(rejected.refusal, "REVIEW_ROAD");
+  assert.equal(rejected.receipt, null);
+  assert.deepEqual(inventory(rejected.ledger), [2, 0, 1]);
+  assert.equal(dispatch(fixture, request, departedMs, river).refusal, "REVIEW_ROAD");
+  const one = contributeToRepair(river, { role: "ferryman", order: 1, expiresMs: late }, departedMs);
+  const done = contributeToRepair(one.ledger, { role: "captain", order: 1, expiresMs: late }, departedMs + 1);
+  const changed = dispatch(rejected.ledger, { ...request, reviewedMs: wet.durationMs }, departedMs + 1, done.ledger);
+  assert.equal(changed.refusal, "REVIEW_ROAD");
+  assert.deepEqual(inventory(changed.ledger), [2, 0, 1]);
+  const newQuote = preview(changed.ledger, request.sender, departedMs + 1, done.ledger)!;
+  assert.deepEqual(newQuote, dry);
+  const accepted = dispatch(changed.ledger, { ...request, reviewedMs: newQuote.durationMs }, departedMs + 1, done.ledger);
+  assert.equal(accepted.receipt!.arrivesMs, arrivesMs + 1);
+  assert.deepEqual(inventory(accepted.ledger), [1, 1, 1]);
+  assert.equal(preview(accepted.ledger, request.sender, departedMs + 1, done.ledger), null);
+  assert.throws(() => preview(fixture, request.sender, departedMs, done.ledger), /backdate/);
+});
+
+test("the final flooded departure cannot be confirmed at the first dry millisecond", () => {
+  const river = createFrontierRepair(departedMs);
+  const crossing = launch().shipment!.journey.legs.find(leg => leg.crossing)!;
+  const lastWet = departedMs + 280_000 - (crossing.startsMs - departedMs) - 1;
+  const shown = preview(fixture, request.sender, lastWet, river)!;
+  assert.equal(shown.durationMs, 311_000);
+  const stale = dispatch(fixture, { ...request, reviewedMs: shown.durationMs }, lastWet + 1, river);
+  assert.equal(stale.refusal, "REVIEW_ROAD");
+  assert.deepEqual(inventory(stale.ledger), [2, 0, 1]);
+  const updated = preview(stale.ledger, request.sender, lastWet + 1, river)!;
+  assert.equal(updated.durationMs, 131_000);
+  const accepted = dispatch(stale.ledger, { ...request, reviewedMs: updated.durationMs }, lastWet + 1, river);
+  assert.equal(accepted.receipt!.arrivesMs, lastWet + 1 + updated.durationMs);
+  assert.equal(accepted.ledger.shipment!.journey.legs.find(leg => leg.crossing)!.startsMs, departedMs + 280_000);
+  assert.deepEqual(inventory(advance(accepted.ledger, accepted.receipt!.arrivesMs)), [1, 0, 2]);
 });
