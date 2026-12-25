@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { attackSchedule, createTwoPlayerWorldFixture, distanceBetween, emptyArmy } from "../src/index.ts";
-import { MERLIN_MEMORY } from "../src/merlin.ts";
+import { MERLIN_MEMORY, MERLIN_SEAL } from "../src/merlin.ts";
 
 test("Arthur's route choices use the same distance and watch as an Emberfall march", () => {
   const { villages } = createTwoPlayerWorldFixture({ seed: "gate-b-emberfall" });
@@ -49,4 +49,15 @@ test("the beacon uses the real watch and recall rules, including a tie at the fi
     assert.equal(m.oak.returnMs, recallSchedule(1_000, nowMs).elapsedMs);
     assert.ok(Object.isFrozen(m) && Object.isFrozen(m.oak) && Object.isFrozen(m.ash));
   }
+});
+
+test("the same two Counts can take the keep or leave it standing one hour later", () => {
+  const seal = MERLIN_SEAL;
+  assert.deepEqual(seal.guards, { sent: 3, survived: 2 });
+  assert.equal(seal.counts, 2);
+  assert.equal(seal.spent, 1);
+  assert.equal(seal.first, seal.maximum / 2);
+  assert.deepEqual(seal.quick, { minutes: 1, before: 500, remaining: 0, newHold: 300 });
+  assert.deepEqual(seal.late, { minutes: 60, before: 510, remaining: 10, newHold: 0 });
+  assert.ok(Object.isFrozen(seal.quick) && Object.isFrozen(seal.late));
 });

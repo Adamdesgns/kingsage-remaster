@@ -48,6 +48,12 @@ local tilt = process.exec("node", { "--experimental-strip-types", "--input-type=
 assert(tilt.ok, tilt.stderr)
 assert(serde.encode("json", Pennant.ink) == serde.encode("json", serde.decode("json", tilt.stdout)),
 	"The three marks must produce the offline referee's scores")
+local Seal = require("../src/client/SealMemory")
+local claim = process.exec("node", { "--experimental-strip-types", "--input-type=module", "-e",
+	"import { MERLIN_SEAL } from './packages/game-core/src/merlin.ts'; console.log(JSON.stringify(MERLIN_SEAL))" })
+assert(claim.ok, claim.stderr)
+assert(serde.encode("json", Seal.ink) == serde.encode("json", serde.decode("json", claim.stdout)),
+	"The two claims must match the game-core hold, recovery and capture rules")
 local Guest = require("../src/client/GuestMemory")
 local guest = process.exec("node", { "--experimental-strip-types", "--input-type=module", "-e",
 	"import { GUEST_MEMORY } from './packages/game-core/src/round-table-rehearsal.ts'; console.log(JSON.stringify(GUEST_MEMORY))" })
@@ -241,13 +247,15 @@ local function loadArt(name)
 		Vector2 = rb.Vector2, Enum = rb.Enum, UDim = rb.UDim, UDim2 = rb.UDim2,
 	} })()
 end
-local actualPennant = loadArt("PennantScene")
+local actualPennant, actualSeal = loadArt("PennantScene"), loadArt("SealScene")
 local actualSupper, actualStable = loadArt("SupperScene"), loadArt("StableScene")
 local actualLake, actualMap = loadArt("LakeScene"), loadArt("WinterMap")
 local env: any = {
 	game = { GetService = function(_, key) return assert(services[key], key) end },
 	workspace = world, script = { Parent = { WaitForChild = function(_, key) return key end, FindFirstChild = function(_, key) return key end } },
 	require = function(key)
+		if key == "SealMemory" then return Seal end
+		if key == "SealScene" then return actualSeal end
 		if key == "PennantMemory" then return Pennant end
 		if key == "PennantScene" then return actualPennant end
 		if key == "GuestMemory" then return Guest end
@@ -482,6 +490,41 @@ for _, width in { 268, 292, 338, 432 } do
 		end
 		assert(math.abs(right - width) < 0.01)
 	end
+end
+do
+	local link = node("CountSeal")
+	assert(link.Size.X.Scale == 1 and link.Size.Y.Offset == 48 and link.Position.Y.Offset == 162)
+	assert(link.Position.Y.Offset + link.Size.Y.Offset == link.Parent.Size.Y.Offset)
+	local function holder(name, amount)
+		assert(node("Holder").Text == string.format("%s   ·   %d / %d", name, amount, Seal.ink.maximum))
+		assert(math.abs(node("Strength").Size.X.Scale - amount / Seal.ink.maximum) < 0.00001)
+		assert(node("Holder").Position.Y.Offset + node("Holder").Size.Y.Offset <= node("Hold").Position.Y.Offset)
+		assert(node("Hold").Position.Y.Offset + node("Hold").Size.Y.Offset <= node("SealKeep").Size.Y.Offset)
+	end
+	press("CountSeal")
+	assert(node("Heading").Text == "The Count’s Seal" and not find("rideSoon"))
+	holder("Warden", 1000)
+	local banner = node("Standard").BackgroundColor3
+	press("readSeal")
+	holder("Warden", 500)
+	local stale = node("waitHour")
+	press("rideSoon")
+	holder("Arthur", 300)
+	assert(node("Standard").BackgroundColor3 ~= banner and not find("waitHour"))
+	assert(node("Line").Text:find("hands Arthur the keys"))
+	press("rewindSeal")
+	stale.Activated:fire()
+	holder("Warden", 500)
+	press("waitHour")
+	holder("Warden", 10)
+	assert(node("Standard").BackgroundColor3 == banner and node("Line").Text:find("500 of 510"))
+	assert(node("Prompt").Text:find("1%% an hour"))
+	press("book")
+	assert(node("Line").Text == previous and not find("SealKeep"))
+	press("CountSeal")
+	holder("Warden", 1000)
+	press("book")
+	print("PASS  two Counts, one seal per battle, one minute or one hour, rewind, fresh hold and stale taps")
 end
 do
 	press("SilverPennant")

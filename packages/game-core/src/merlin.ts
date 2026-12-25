@@ -1,3 +1,4 @@
+import { applyRealmOfPower, countSurvivesEscort, REALM_OF_POWER_ON_CAPTURE, realmOfPowerRegen } from "./combat.ts";
 import { emptyArmy, type AttackRoute } from "./contracts.ts";
 import { attackSchedule, distanceBetween, recallSchedule, watchWindow } from "./warfare.ts";
 
@@ -45,3 +46,26 @@ export const MERLIN_BEACON = Object.freeze({
   version: 1,
   moments: Object.freeze([12_000, 11_000, 10_000].map(beaconMoment)),
 });
+
+// The Count's Seal. Two successful field battles with the same surviving
+// escort. Change only the time between them. No village or clock is queried.
+function sealMemory() {
+  const maximum = 1000;
+  const guards = { sent: 3, survived: 2 };
+  const counts = countSurvivesEscort(guards) ? 2 : 0;
+  const first = applyRealmOfPower({ current: maximum, maximum, survivingCounts: counts, seed: "seal:first" });
+  function second(minutes: number) {
+    const before = realmOfPowerRegen({ current: first.value, maximum, hours: minutes / 60 });
+    const claim = applyRealmOfPower({
+      current: before, maximum, survivingCounts: counts - first.countConsumed, seed: "seal:second",
+    });
+    const newHold = claim.value === 0 ? Math.max(1, Math.round(maximum * REALM_OF_POWER_ON_CAPTURE)) : 0;
+    return Object.freeze({ minutes, before, remaining: claim.value, newHold });
+  }
+  return Object.freeze({
+    version: 1, maximum, guards: Object.freeze(guards), counts, spent: first.countConsumed,
+    first: first.value, quick: second(1), late: second(60),
+  });
+}
+
+export const MERLIN_SEAL = sealMemory();

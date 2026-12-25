@@ -147,6 +147,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 	addChapter("EmptySaddle", "The Empty Saddle", "STABLES", "SaddleMemory", "StableScene")
 	addChapter("BridgeGuest", "The Guest at the Bridge", "THE BRIDGE", "GuestMemory", "SupperScene")
 	addChapter("SilverPennant", "The Silver Pennant", "TOURNEY", "PennantMemory", "PennantScene")
+	addChapter("CountSeal", "The Count’s Seal", "RAVEN KEEP", "SealMemory", "SealScene")
 	local frame = box(gui, "MerlinCouncil", ink, 5)
 	frame.Active = true
 	frame.AnchorPoint = Vector2.new(0, 0)
@@ -191,6 +192,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		local saddle = volume and volume.id == "EmptySaddle"
 		local guest = volume and volume.id == "BridgeGuest"
 		local pennant = volume and volume.id == "SilverPennant"
+		local seal = volume and volume.id == "CountSeal"
 		local page: any = if tale then tale.page() elseif reading and chapter then chapter.page() else story.page()
 		local old = frame:FindFirstChild("Leaf")
 		if old then old:Destroy() end
@@ -263,7 +265,12 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 				draw()
 			end
 		end
-		if pennant then
+		if seal then
+			local keep = box(body, "SealKeep", ink, 6)
+			keep.LayoutOrder, keep.Size = 0, UDim2.new(1, -8, 0, 136)
+			local ok = pcall(volume.mount, keep, page.owner, page.hold, page.maximum)
+			if not ok then keep:Destroy() end
+		elseif pennant then
 			local grounds = box(body, "TourneyGrounds", ink, 6)
 			grounds.LayoutOrder, grounds.Size = 0, UDim2.new(1, -8, 0, 142)
 			local ok = pcall(volume.mount, grounds, page.stage, page.hit)
@@ -390,6 +397,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			end
 		end
 		local hint = if carving then "A carving on the old road"
+			elseif seal then "Practice only. No land changes hands."
 			elseif pennant then "Practice only. Borrowed mounts."
 			elseif guest then "A memory of the Round Table."
 			elseif saddle then "Practice only. No real trade."
