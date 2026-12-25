@@ -20,6 +20,7 @@ local shared = ReplicatedStorage:WaitForChild("WorldShared")
 local Buildings = require(shared:WaitForChild("Buildings"))
 local BattleConfig = require(shared:WaitForChild("BattleConfig"))
 local OrderFeedback = require(shared:WaitForChild("OrderFeedback"))
+local PracticeSiegeConfig = require(shared:WaitForChild("PracticeSiegeConfig"))
 local ApiClient = require(script.Parent:WaitForChild("ApiClient"))
 local WorldSession = require(script.Parent:WaitForChild("WorldSession"))
 
@@ -30,6 +31,7 @@ local toastRemote = remotes:WaitForChild("Toast") :: RemoteEvent
 local COPY_RECONNECTING = "Reconnecting to the realm…"
 local COPY_OUTDATED = "The kingdom has been updated — rejoin to get the new version."
 local COPY_KEPT_CHANGING = "The world kept changing — try again."
+local COPY_PRACTICE_RETRY = "Practice result missing. Your city troops are safe. Try the plan again."
 local REPEAT_SECONDS = 2
 
 -- Commands that act on a battle rather than on a village.
@@ -44,16 +46,18 @@ local BATTLE_KINDS: { [string]: boolean } = {
 -- Kinds that act on something other than a village, so the villageId
 -- ownership gate does not apply. marchCancel proves ownership from OUR
 -- snapshot's march list (buildCommand), and the world server re-checks
--- with FORBIDDEN - the same two-layer shape battles use.
+-- with FORBIDDEN - the same two-layer shape battles use. Practice has no
+-- persistent target; it still requires the player's linked online identity.
 local NON_VILLAGE_KINDS: { [string]: boolean } = {
 	marchCancel = true,
+	practiceSiege = true,
 }
 
 local CommandService = {}
 
 type QueueRequest = {
 	kind: string,
-	-- Battle commands act on a battle, not a village, so this is optional.
+	-- Battles, march cancellation, and practice do not require a village.
 	villageId: string?,
 	building: string?,
 	troop: string?,
@@ -73,11 +77,35 @@ type QueueRequest = {
 	x: number?,
 	y: number?,
 	atMs: number?,
+	version: number?,
+	routes: { [string]: { PracticeSiegeConfig.Point } }?,
+	objectives: { [string]: string }?,
+	defensePlan: string?,
 }
-type QueueResult = { ok: boolean, message: string }
+type QueueResult = { ok: boolean, message: string, practiceSiege: { [string]: any }? }
 
 local inFlight: { [Player]: boolean } = {}
-local lastCompleted: { [Player]: { fingerprint: string, at: number, result: QueueResult } } = {}
+type ReceiptCache = { [Player]: { fingerprint: string, at: number, result: QueueResult } }
+-- Practicing between two taps of a live command must not evict its receipt.
+-- Bound both caches to the repeat window, even on long-lived servers.
+local lastCompleted: ReceiptCache = {}
+local lastPractice: ReceiptCache = {}
+local nextSweep = 0
+
+local function recentReceipts(practice: boolean): ReceiptCache
+	local now = os.clock()
+	if now >= nextSweep then
+		nextSweep = now + REPEAT_SECONDS
+		for _, cache in { lastCompleted, lastPractice } do
+			for player, entry in cache do
+				if now - entry.at >= REPEAT_SECONDS then
+					cache[player] = nil
+				end
+			end
+		end
+	end
+	return if practice then lastPractice else lastCompleted
+end
 
 local function findVillage(snapshot: any, villageId: string): any
 	local villages = snapshot and snapshot.world and snapshot.world.villages
@@ -190,9 +218,25 @@ end
 -- that saves a round trip; anything the client cannot know for certain is left
 -- to the world server, whose message is what the player then reads.
 local function buildCommand(request: QueueRequest, snapshot: any, kingdomId: string): ({ [string]: any }?, string?, string?)
-	-- runQueue guarantees a real villageId for every kind below; the battle
-	-- kinds that legitimately have none are handled after them.
+	-- runQueue guarantees a real villageId for village commands. The
+	-- non-village kinds below validate their own request vocabulary.
 	local villageId = request.villageId or ""
+
+	if request.kind == "practiceSiege" then
+		-- Only the versioned practice vocabulary crosses the bridge. There is
+		-- no village, live battle, reward, or client-provided outcome here.
+		local payload = {
+			version = request.version,
+			routes = request.routes,
+			objectives = request.objectives,
+			defensePlan = request.defensePlan,
+		}
+		local valid, reason = PracticeSiegeConfig.validateRequest(payload)
+		if not valid then
+			return nil, nil, reason or "That practice plan made no sense."
+		end
+		return { type = "practice.siege.resolve", payload = payload }, PracticeSiegeConfig.fingerprint(payload), nil
+	end
 
 	if request.kind == "build" and typeof(request.building) == "string" then
 		return { type = "village.build.queue", payload = { villageId = villageId, building = request.building } },
@@ -475,6 +519,38 @@ local function buildCommand(request: QueueRequest, snapshot: any, kingdomId: str
 	return nil, nil, nil
 end
 
+-- Validate the fields the replay consumes, without resolving any combat here.
+-- An accepted envelope for the wrong plan must never repaint the player's draft.
+local function matchesPractice(result: any, fingerprint: string): boolean
+	if typeof(result) ~= "table" or result.mode ~= "practice"
+		or not PracticeSiegeConfig.validateRequest(result.validated)
+		or PracticeSiegeConfig.fingerprint(result.validated) ~= fingerprint
+		or (result.outcome ~= "attackerWin" and result.outcome ~= "defenderWin")
+		or typeof(result.phaseEvents) ~= "table" or #result.phaseEvents == 0
+		or typeof(result.attackerCasualties) ~= "table" then
+		return false
+	end
+	for _, squad in PracticeSiegeConfig.SQUADS do
+		local losses = result.attackerCasualties[squad.id]
+		if typeof(losses) ~= "number" or losses < 0 or losses ~= math.floor(losses) then
+			return false
+		end
+	end
+	for index = 1, #result.phaseEvents do
+		local event = result.phaseEvents[index]
+		if typeof(event) ~= "table" or typeof(event.phase) ~= "string"
+			or typeof(event.text) ~= "string" or event.text == "" or typeof(event.code) ~= "string" then
+			return false
+		end
+		local point = event.position
+		if point ~= nil and (typeof(point) ~= "table" or typeof(point.x) ~= "number" or typeof(point.y) ~= "number") then
+			return false
+		end
+	end
+	local last = result.phaseEvents[#result.phaseEvents]
+	return last.code == (if result.outcome == "attackerWin" then "siegeWon" else "siegeLost")
+end
+
 local function postOnce(robloxUserId: number, expectedWorldVersion: number, command: { [string]: any }): (boolean, any)
 	local commandId = HttpService:GenerateGUID(false)
 	local answered, status, body = ApiClient.postFull("/api/roblox/commands", {
@@ -485,17 +561,20 @@ local function postOnce(robloxUserId: number, expectedWorldVersion: number, comm
 	})
 	-- Only a receipt for this exact order can confirm its outcome or trigger
 	-- a corrective retry. HTTP errors without a receipt reveal no details.
-	-- The rate limiter sends a 429 before the store. The store uses 409
-	-- for all refusals, including stale versions and invalid order sequences.
+	-- The limiter uses 429 and the store uses 409. Only the stateless
+	-- practice validator returns a command refusal with HTTP 400.
 	if not answered or typeof(body) ~= "table" or typeof(body.payload) ~= "table"
 		or body.payload.commandId ~= commandId then
 		return false, nil
 	end
 	local payload = body.payload
+	local practice = command.type == "practice.siege.resolve"
 	local accepted = status == 200 and body.type == "command.accepted" and typeof(payload.worldVersion) == "number"
+		and (practice or payload.practiceSiege == nil)
 	local refused = body.type == "command.rejected" and typeof(payload.code) == "string"
 		and typeof(payload.message) == "string" and typeof(payload.currentWorldVersion) == "number"
-		and (status == 409 or (status == 429 and payload.code == "RATE_LIMITED"))
+		and (status == 409 or (status == 429 and payload.code == "RATE_LIMITED")
+			or (practice and status == 400 and payload.code == "INVALID_PRACTICE_SIEGE"))
 	return accepted or refused, body
 end
 
@@ -574,7 +653,9 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 
 	-- Layer 2: identical intent within the repeat window replays the first
 	-- outcome instead of charging again.
-	local recent = lastCompleted[player]
+	local practice = request.kind == "practiceSiege"
+	local receipts = recentReceipts(practice)
+	local recent = receipts[player]
 	if recent and recent.fingerprint == fingerprint and (os.clock() - recent.at) < REPEAT_SECONDS then
 		return recent.result
 	end
@@ -585,7 +666,21 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 		local confirmed, body = postOnce(identity.robloxUserId, snapshot.world.version, command)
 		if not confirmed then
 			failure = "unconfirmed"
-			result = { ok = false, message = OrderFeedback.UNCERTAIN }
+			result = { ok = false, message = if practice then COPY_PRACTICE_RETRY else OrderFeedback.UNCERTAIN }
+			break
+		end
+		if practice then
+			-- Practice is stateless. Never refresh live state or repair a live
+			-- order sequence, even if the caller attached a battleId.
+			local payload = body.payload
+			if body.type == "command.rejected" then
+				result = { ok = false, message = payload.message }
+			elseif matchesPractice(payload.practiceSiege, fingerprint) then
+				result = { ok = true, message = "Practice siege resolved.", practiceSiege = payload.practiceSiege }
+			else
+				failure = "unconfirmed"
+				result = { ok = false, message = COPY_PRACTICE_RETRY }
+			end
 			break
 		end
 		if body.type == "command.accepted" then
@@ -666,7 +761,11 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 	else
 		print(string.format("[World] accepted %s for %s (village=%s)", tostring(request.kind), player.Name, tostring(request.villageId)))
 	end
-	lastCompleted[player] = { fingerprint = fingerprint, at = os.clock(), result = result }
+	-- A missing practice response is safe to recompute on an immediate
+	-- manual retry. A live order may already have charged the player.
+	if not practice or failure ~= "unconfirmed" then
+		receipts[player] = { fingerprint = fingerprint, at = os.clock(), result = result }
+	end
 	return result
 end
 
@@ -682,7 +781,8 @@ function CommandService.queue(player: Player, request: QueueRequest): QueueResul
 		return result
 	end
 	warn("[World] queue error: " .. tostring(result))
-	return { ok = false, message = OrderFeedback.UNCERTAIN }
+	local practice = typeof(request) == "table" and request.kind == "practiceSiege"
+	return { ok = false, message = if practice then COPY_PRACTICE_RETRY else OrderFeedback.UNCERTAIN }
 end
 
 -- War-table buttons (client-initiated)

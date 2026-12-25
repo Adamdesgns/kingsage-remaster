@@ -14,8 +14,8 @@
 //
 // So: ask the REAL Luau what it builds, hand that answer to the REAL routes.
 //
-// If Lune is not on PATH the test SKIPS loudly rather than passing quietly — a
-// gate that silently disappears is worse than no gate.
+// The legacy muster checks explicitly report a missing Lune. Like the practice
+// vocabulary test, the practice round trip requires Lune and fails without it.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -214,4 +214,38 @@ test("War table estimates match server travel times for every unit and both rout
       assert.equal(preview[i][route] * 1000, attackSchedule(tiles, army, route).travelMs);
     }
   });
+});
+
+test("a real Luau practice order survives the HTTP round trip through CommandService", async () => {
+  const bridge = (...args: string[]) => JSON.parse(execFileSync("lune", [
+    "run", "roblox/scripts/practice-bridge-check.luau", ...args,
+  ], { cwd: REPO_ROOT, encoding: "utf8" }));
+  const envelope = bridge("--envelope");
+  const directory = mkdtempSync(join(tmpdir(), "kingsmarch-practice-roundtrip-"));
+  const store = new SharedWorldStore(join(directory, "realm.sqlite"));
+  const app = createWorldHttpServer({ store, robloxKey: KEY });
+  try {
+    await new Promise<void>((done) => app.server.listen(0, "127.0.0.1", done));
+    const port = (app.server.address() as { port: number }).port;
+    const post = (path: string, body: unknown) => fetch(`http://127.0.0.1:${port}/api/roblox/${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-kingsage-key": KEY },
+      body: JSON.stringify(body),
+    });
+    const session = await post("session", { robloxUserId: envelope.robloxUserId, displayName: "Practitioner" });
+    assert.equal(session.status, 200);
+    const response = await post("commands", envelope);
+    const raw = await response.text();
+    assert.equal(response.status, 200, raw);
+    const replay = bridge("--receipt", raw);
+    const original = JSON.parse(raw).payload.practiceSiege;
+    // Luau has no null-valued object properties. No populated field may change.
+    const omitNulls = (value: unknown) => JSON.parse(JSON.stringify(value, (_, item) => item === null ? undefined : item));
+    assert.deepEqual(omitNulls(replay), omitNulls(original));
+    assert.deepEqual(replay.validated, envelope.command.payload);
+  } finally {
+    await app.close();
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

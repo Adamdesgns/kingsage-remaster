@@ -130,6 +130,26 @@ scene.CurrentCamera.CFrame = roblox.CFrame.new(20 * tile, 6, 4 * tile + 216)
 snapshot.marches = { home }
 columns.update(snapshot, clock)
 assert(moved == 9 and math.abs(lead.X - 20 * tile) < 0.01 and folderCount == 1)
+-- The original home falls. The server keeps the same march ID and
+-- returning status but starts a fresh leg from A to its new home D.
+local previous = columns.activeLegs()[1]
+columns.update(snapshot, clock)
+assert(columns.activeLegs()[1] == previous, "an ordinary heartbeat should reuse the path")
+local detour = table.clone(home)
+detour.fromVillageId, detour.targetVillageId = "D", "A"
+detour.departedAt, detour.arrivesAt = "124", "144"
+snapshot.marches = { detour }
+now = 124
+scene.CurrentCamera.CFrame = roblox.CFrame.new(4 * tile, 6, 4 * tile + 216)
+columns.update(snapshot, clock)
+local nextLeg = columns.activeLegs()[1]
+assert(nextLeg ~= previous and nextLeg.path ~= previous.path, "a captured home invalidates the old path")
+assert(nextLeg.started == 124 and nextLeg.ends == 144 and nextLeg.turn == 1)
+frame()
+assert(moved == 9 and math.abs(lead.X - 4 * tile) < 0.01 and folderCount == 1)
+local xEnd, _, zEnd = Path.sample(nextLeg.path, 0)
+assert(xEnd == 12 * tile and zEnd == 14 * tile + config.WALL_HALF + 16)
+print("PASS  fallen home switches the path and clock under the same march ID")
 columns.update(nil, clock)
 assert(not frame and folderCount == 0 and #columns.activeLegs() == 0)
 print("PASS  private mobile cap, animation, turn-back, survivor return, culling and cleanup")

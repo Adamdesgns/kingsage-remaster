@@ -6,12 +6,16 @@ import { scheduleAiKingdomTick } from "./ai.ts";
 import { createRateLimiter, type RateLimiter } from "./rate-limit.ts";
 import { SharedWorldStore, StoreError, type SessionPlayer } from "./store.ts";
 import { GAME_CONTRACT_VERSION, makeCommandEnvelope, type CommandEnvelope, type GameCommand } from "../../packages/game-core/src/contracts.ts";
+import { PracticeSiegeValidationError, resolvePracticeSiege, type PracticeSiegeRequest } from "../../packages/game-core/src/practice-siege.ts";
 
 type ServerOptions = {
   store: SharedWorldStore;
   staticRoot?: string;
   materializeIntervalMs?: number;
   robloxKey?: string;
+  /** Archived web protocol, for explicit local test harnesses only. The
+   * production entry point never enables this: Roblox owns admission. */
+  legacyWebEnabled?: boolean;
   /** Per-address door for register/login (default 5/min). Injectable for tests. */
   authRateLimit?: RateLimiter;
   /** Per-player door for /api/roblox/commands (default 30/min). The state
@@ -144,6 +148,14 @@ export function createWorldHttpServer(options: ServerOptions): {
       const origin = `http://${request.headers.host ?? "127.0.0.1"}`;
       const url = new URL(request.url ?? "/", origin);
       const path = url.pathname;
+
+      // Deny retired web admission, cookies, streams, commands and static UI
+      // before reading a body or touching the world. A missing Roblox key must
+      // never turn the legacy account flow into an alternative entry point.
+      if (options.legacyWebEnabled !== true && path !== "/api/health" && !path.startsWith("/api/roblox/")) {
+        json(response, 404, { error: { code: "NOT_FOUND", message: "Route not found." } });
+        return;
+      }
 
       // Structural gate: EVERY current and future /api/roblox route is
       // key-authenticated here, so a new route cannot forget the check.
@@ -321,6 +333,36 @@ export function createWorldHttpServer(options: ServerOptions): {
         }
         const linked = store.peekRobloxPlayer(Number(body.robloxUserId));
         if (!linked) throw new StoreError("UNKNOWN_ROBLOX_USER", "Call /api/roblox/session first.", 404);
+        const command = body.command as { type: string; payload?: unknown };
+        if (command.type === "practice.siege.resolve") {
+          // Practice is deliberately outside applyCommand: that path persists
+          // every request in the command inbox and opens a world transaction.
+          // The pure resolver has no rewards or live-world inputs, while this
+          // boundary still supplies the real Roblox key, identity and limiter.
+          const worldVersion = store.getSnapshot(linked, { skipMaterialize: true }).world.version;
+          try {
+            const practiceSiege = resolvePracticeSiege(command.payload as PracticeSiegeRequest);
+            json(response, 200, {
+              type: "command.accepted",
+              payload: { commandId: String(body.commandId), worldVersion, practiceSiege },
+            });
+          } catch (error) {
+            if (error instanceof PracticeSiegeValidationError) {
+              json(response, 400, {
+                type: "command.rejected",
+                payload: {
+                  commandId: String(body.commandId),
+                  code: error.code,
+                  message: error.message,
+                  currentWorldVersion: worldVersion,
+                },
+              });
+              return;
+            }
+            throw error;
+          }
+          return;
+        }
         const envelope = makeCommandEnvelope({
           commandId: String(body.commandId ?? ""),
           worldId: store.worldIdForKingdom(linked.kingdomId),
@@ -334,7 +376,7 @@ export function createWorldHttpServer(options: ServerOptions): {
         return;
       }
 
-      if (request.method === "GET" && staticRoot && serveStatic(response, staticRoot, path)) return;
+      if (options.legacyWebEnabled === true && request.method === "GET" && staticRoot && serveStatic(response, staticRoot, path)) return;
       json(response, 404, { error: { code: "NOT_FOUND", message: "Route not found." } });
     } catch (error) {
       if (error instanceof StoreError) {

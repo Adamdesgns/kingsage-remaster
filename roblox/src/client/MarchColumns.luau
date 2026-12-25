@@ -128,13 +128,22 @@ local function readLeg(march: any, snapshot: any, prior: Leg?): Leg?
 	if march.kind ~= "attack" and not (returning and march.kind == "return") then return nil end
 	if not returning and march.status ~= "outbound" then return nil end
 	if returning and march.kind == "attack" and march.returnFromFraction == nil then return nil end
-	if prior and prior.march.status == march.status then return prior end
+	-- The march keeps its ID and status if its old home fell and it
+	-- must move to another holding. A recall can still reuse the path.
+	local previous = if prior then prior.march else nil
+	local samePath = previous and previous.fromVillageId == march.fromVillageId
+		and previous.targetVillageId == march.targetVillageId and previous.route == march.route
+	if prior and samePath and previous.status == march.status and previous.kind == march.kind
+		and previous.departedAt == march.departedAt and previous.arrivesAt == march.arrivesAt
+		and previous.returnFromFraction == march.returnFromFraction then
+		return prior
+	end
 	local started, ends = TimeUtil.isoToEpoch(march.departedAt), TimeUtil.isoToEpoch(march.arrivesAt)
 	if not started or not ends or ends <= started then return nil end
 	local count = 0
 	for _, amount in (march.army or {}) do count += amount end
 	if count <= 0 then return nil end
-	local path = if prior then prior.path else MarchPath.build(snapshot.world.villages, march, Config)
+	local path = if prior and samePath then prior.path else MarchPath.build(snapshot.world.villages, march, Config)
 	if not path then return nil end
 	return {
 		march = march, path = path, started = started, ends = ends,

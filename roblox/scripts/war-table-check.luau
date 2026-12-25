@@ -48,6 +48,8 @@ local function newInstance(class: string): any
 		end
 		return nil
 	end
+	function obj:SetAttribute(key, value) self[key] = value end
+	function obj:GetAttribute(key) return self[key] end
 	function obj:IsA(name) return self.ClassName == name end
 	function obj:Destroy() table.clear(objects) end
 	table.insert(objects, obj)
@@ -81,7 +83,7 @@ local environment = {
 	Buildings = require("../src/shared/Buildings"), MarchBriefing = require("../src/shared/MarchBriefing"),
 	-- The fixture uses decimal seconds for world timestamps.
 	TimeUtil = { isoToEpoch = tonumber }, nowServerSeconds = function() return now end,
-	MarchMap = { draw = noop },
+	MarchMap = { draw = noop }, practiceSiege = { hide = noop },
 	MerlinStory = require("../src/client/MerlinStory"), OrderFeedback = require("../src/shared/OrderFeedback"),
 	latest = { snapshot = snapshot }, panelRows = {}, resourceBar = { Visible = false },
 	camera = { ViewportSize = rb.Vector2.new(390, 844) },

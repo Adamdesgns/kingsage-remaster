@@ -1,3 +1,17 @@
+# Kingsmarch | Ring Fort integration
+
+**December 25, 2026** · Development branch `feat/merlin-siege-codex` · Saltmarsh `d7990e1` and practice `add2cd2`
+
+War Table → War → Practice siege opens the supplied training squads in an owned village. Scout reports, warnings, route choice and two-tap live orders remain separate. Opening practice cancels a pending attack review. Merlin and the Thirteenth Chair remain in the street. The September planning records describe the earlier practice branch. Use this handback for current branch behavior.
+
+- Gate entry uses the last point before crossing into the courtyard. A squad can follow the wall from a tower to the open gate. Towers only affect fire. Reaching a gate or tower from behind the wall does not qualify. Luau and the external resolver check matching geometry.
+- Try the supplied plan. Then change only Riders by drawing from R to EAST, along the wall to GATE, then toward the keep. Reset and repeat the first plan. See the controlled examples in the core practice tests.
+- The two experimental branches both used migration number 13. Migration tests cover the original, road-only and horse-only histories on disposable databases. Preserve existing saves. The hosting runbook remains at the Saltmarsh revision. Follow the versioned integration tests here for local migration behavior.
+- Run `npm run check:types`, `npm run test:core`, `npm run test:server`, `npm run test:luau`, `npm run check:practice-persistence` and `npm run check:atlas`. Build the development place using `rojo build roblox/default.project.json -o Kingsmarch-dev.rbxlx`. Use the matching local world as described below.
+- G-01 remains open for the matching Studio build, actual touch, capture and five unfamiliar players. The proposed opening, persistent founding grant and shield are still design work. No external alpha, changes to production data, paid service or release. Earlier evidence in this file applies to the named revision only.
+
+---
+
 # Kingsmarch | Merlin and the Thirteenth Chair
 
 **December 25, 2026** · Development branch `feat/road-to-saltmarsh-codex` · Previous checkpoint `61edaee`
