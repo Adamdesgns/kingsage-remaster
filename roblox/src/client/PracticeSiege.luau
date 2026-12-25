@@ -8,6 +8,9 @@ local UserInputService = game:GetService("UserInputService")
 local shared = ReplicatedStorage:WaitForChild("WorldShared")
 local Config = require(shared:WaitForChild("PracticeSiegeConfig"))
 
+local Trial = require(script.Parent:WaitForChild("MerlinTrial"))
+local Effigy = require(script.Parent:WaitForChild("MerlinEffigy"))
+
 local PracticeSiege = {}
 local Controller = {}
 Controller.__index = Controller
@@ -202,6 +205,10 @@ function PracticeSiege.new(submit: Submit, refresh: () -> ()): any
 		routes = routes,
 		objectives = objectives,
 		selectedSquad = Config.SQUADS[1].id,
+		trial = nil,
+		saved = nil,
+		tapMode = false,
+		uiRevision = 0,
 		status = "Choose a squad, then draw from its flag through its target to the keep.",
 		busy = false,
 		visible = false,
@@ -222,6 +229,15 @@ function PracticeSiege.new(submit: Submit, refresh: () -> ()): any
 end
 
 function Controller:_disconnectDrawing()
+	if self.dragBackup then
+		local previous = self.dragBackup
+		self.routes[previous.id] = previous.route
+		self.status, self.result = previous.status, previous.result
+		if self.result then self.revealedEvents = #self.result.phaseEvents end
+		self.dragBackup = nil
+	end
+	self.stroke = nil
+	if self.focusConnection then self.focusConnection:Disconnect(); self.focusConnection = nil end
 	self.drawing = false
 	self.activeInput = nil
 	if self.scroll and self.scroll.Parent then
@@ -241,7 +257,31 @@ function Controller:isDrawing(): boolean
 	return self.drawing
 end
 
+function Controller:beginTrial(source: Model?)
+	-- Keep the player's ordinary draft and results completely independent.
+	if self.trial or self.drawing or self.busy then return false end
+	self.saved = {
+		routes = self.routes, objectives = self.objectives, selectedSquad = self.selectedSquad,
+		status = self.status, result = self.result, tapMode = self.tapMode,
+	}
+	self:reset()
+	self.trial = Trial.new()
+	self.trial.source = source
+	self.status = "A memory of Ring Fort. No city troops or rewards."
+	self.selectedSquad = "riders"
+	return true
+end
+
 function Controller:hide()
+	self.uiRevision += 1
+	if self.trial then
+		local saved = self.saved
+		self.routes, self.objectives = saved.routes, saved.objectives
+		self.selectedSquad, self.status = saved.selectedSquad, saved.status
+		self.result, self.tapMode = saved.result, saved.tapMode
+		self.trial, self.saved = nil, nil
+		self.busy = false
+	end
 	self:_disconnectDrawing()
 	self.visible = false
 	self.requestToken += 1
@@ -262,6 +302,32 @@ function Controller:_showStatus()
 	end
 end
 
+function Controller:_aim(id: string)
+	local trial = self.trial
+	if not trial or not trial.first or self.busy or not self.visible then return end
+	trial.anchor, trial.last = id, nil
+	self.routes, self.objectives = Trial.plan(id)
+	self.result = nil
+	self.replayToken += 1
+	self.status = if id == "eastTower" then "Hold at EAST. The riders keep their first route."
+		else "One new turn. All other orders stay the same."
+	self.refresh()
+end
+
+function Controller:_rewind()
+	local trial = self.trial
+	if not trial or not trial.first or not self.visible then return end
+	self.requestToken += 1
+	self.replayToken += 1
+	self.busy = false
+	trial.anchor, trial.last = nil, nil
+	self.routes, self.objectives = Trial.plan(nil)
+	self.result, self.revealedEvents = trial.first, #trial.first.phaseEvents
+	local event = Trial.wall(trial.first)
+	self.status = "Time unwinds. " .. (if event then event.text else "The first vision returns.")
+	self.refresh()
+end
+
 function Controller:_drawRoutes()
 	local canvas = self.canvas
 	local layer = self.routeLayer
@@ -274,7 +340,8 @@ function Controller:_drawRoutes()
 	if canvas.AbsoluteSize.X < 1 or canvas.AbsoluteSize.Y < 1 then
 		return
 	end
-	if not self.result then
+	-- Reset the board first so stepping backwards restores tower fire and walls.
+	do
 		for _, objective in Config.OBJECTIVES do
 			local structure = canvas:FindFirstChild(objective.id)
 			if structure and structure:IsA("Frame") then
@@ -300,6 +367,20 @@ function Controller:_drawRoutes()
 			corner.Parent = marker
 		end
 	end
+	if self.trial and self.trial.anchor then
+		local anchor = assert(Config.objective(self.trial.anchor)).position
+		local origin = Config.EAST_TOWER
+		local gold = Color3.fromRGB(255, 223, 123)
+		-- A dotted arc keeps the spell legible over an ordinary squad line.
+		for i = 0, 12 do
+			local t = i / 12
+			local spark = feature(layer, "Waylight" .. i, {
+				x = origin.x + (anchor.x - origin.x) * t,
+				y = origin.y + 11 * math.sin(math.pi * t),
+			}, gold, if i % 3 == 0 then 6 else 3, if i % 3 == 0 then 6 else 3)
+			spark.Rotation, spark.ZIndex = 45, 7
+		end
+	end
 	local events = self.result and self.result.phaseEvents
 	if typeof(events) == "table" then
 		for index = 1, math.min(self.revealedEvents, #events) do
@@ -317,8 +398,13 @@ function Controller:_drawRoutes()
 		end
 	end
 	local current = typeof(events) == "table" and events[self.revealedEvents] or nil
+	if self.trial and self.result then current = Trial.wall(self.result) or current end
 	if current and typeof(current.position) == "table" then
-		local marker = feature(layer, "ServerEvent", current.position, Color3.fromRGB(255, 244, 166), 24, 24)
+		local marker = feature(layer, "ServerEvent", current.position, Color3.fromRGB(255, 244, 166), 54, 54)
+		marker.BackgroundTransparency = 1
+		local rim = Instance.new("UIStroke")
+		rim.Color, rim.Thickness = marker.BackgroundColor3, 3
+		rim.Parent = marker
 		marker.ZIndex = 6
 		local corner = Instance.new("UICorner")
 		corner.CornerRadius = UDim.new(1, 0)
@@ -375,6 +461,7 @@ function Controller:_finishRoute()
 			route[#route] = keep
 		end
 	end
+	self.dragBackup = nil
 	self.status = tostring(Config.squad(self.selectedSquad).label) .. " route ends at the keep."
 	self:_disconnectDrawing()
 	self:_showStatus()
@@ -382,52 +469,102 @@ function Controller:_finishRoute()
 	self.refresh()
 end
 
+function Controller:_waypoint(point: Point)
+	local route = self.routes[self.selectedSquad]
+	if #route < 2 then
+		self.status = "Clear this route and try again."
+	elseif point.y <= Config.DEPLOYMENT_MAX_Y then
+		self.status = "Tap above the flags to add a turn."
+	elseif point.y >= Config.KEEP.y then
+		self.status = "The last line already goes to the keep."
+	elseif point.y < route[#route - 1].y then
+		self.status = "That turn goes backwards. Undo the last turn first."
+	elseif pointDistance(point, route[#route - 1]) == 0 then
+		self.status = "That turn is already marked."
+	elseif #route >= Config.MAX_ROUTE_POINTS then
+		self.status = "Six points used. Undo a turn to make room."
+	else
+		table.insert(route, #route, copyPoint(point))
+		self.replayToken += 1
+		self.result = nil
+		self.status = string.format("Turn added. %d of 6 points. Tap again or try the plan.", #route)
+	end
+	self.refresh()
+end
+
 function Controller:_beginDrawing(input: InputObject)
 	if self.busy or self.drawing or not self.visible then
 		return
 	end
-	self:_disconnectDrawing()
-	local squad = assert(Config.squad(self.selectedSquad))
-	self.routes[self.selectedSquad] = { copyPoint(squad.start) }
-	self.stroke = { copyPoint(squad.start) }
-	self.result = nil
-	self.replayToken += 1
-	self.drawing = true
-	self.activeInput = input
-	if self.scroll then
-		self.scroll.ScrollingEnabled = false
-	end
 	local first = self:_pointFromInput(input)
-	if first and first.y > Config.DEPLOYMENT_MAX_Y then
-		self:_recordPoint(first)
+	if not first then return end
+	local tap = self.trial ~= nil or self.tapMode
+	local touch = input.UserInputType == Enum.UserInputType.Touch
+	local squad = assert(Config.squad(self.selectedSquad))
+	if not tap and touch then
+		-- On a phone, swiping the rest of the board scrolls the sheet.
+		-- Only the selected 44px deployment handle captures a drawing.
+		local start = routePointToPixels(self.canvas, squad.start)
+		local at = Vector2.new(input.Position.X, input.Position.Y) - self.canvas.AbsolutePosition
+		if math.abs(at.X - start.X) > 22 or math.abs(at.Y - start.Y) > 22 then return end
+	end
+	self:_disconnectDrawing()
+	self.drawing, self.activeInput = true, input
+	local x0, y0 = input.Position.X, input.Position.Y
+	local moved = false
+	local function track(event: InputObject)
+		if math.abs(event.Position.X - x0) > 9 or math.abs(event.Position.Y - y0) > 9 then moved = true end
+	end
+	local function abort()
+		if self.activeInput ~= input then return end
+		self:_disconnectDrawing()
+		self.refresh()
+	end
+	self.focusConnection = UserInputService.WindowFocusReleased:Connect(abort)
+	if not tap then
+		self.dragBackup = {
+			id = squad.id, route = self.routes[squad.id], result = self.result, status = self.status,
+		}
+		self.routes[squad.id] = { copyPoint(squad.start) }
+		self.stroke = { copyPoint(squad.start) }
+		self.result = nil
+		self.replayToken += 1
+		if self.scroll then self.scroll.ScrollingEnabled = false end
+		if first.y > Config.DEPLOYMENT_MAX_Y then self:_recordPoint(first) end
 	end
 	self.moveConnection = UserInputService.InputChanged:Connect(function(changed)
-		if not self.drawing then
-			return
-		end
-		if input.UserInputType == Enum.UserInputType.Touch then
-			if changed ~= self.activeInput then
-				return
-			end
+		if self.activeInput ~= input then return end
+		if touch then
+			if changed ~= input then return end
 		elseif changed.UserInputType ~= Enum.UserInputType.MouseMovement then
 			return
 		end
+		if changed.UserInputState == Enum.UserInputState.Cancel then abort(); return end
+		track(changed)
+		if tap then return end
 		local point = self:_pointFromInput(changed)
-		if point and point.y > Config.DEPLOYMENT_MAX_Y then
-			self:_recordPoint(point)
-		end
+		if point and point.y > Config.DEPLOYMENT_MAX_Y then self:_recordPoint(point) end
 	end)
 	self.endConnection = UserInputService.InputEnded:Connect(function(ended)
-		local matches = if input.UserInputType == Enum.UserInputType.Touch
-			then ended == self.activeInput
-			else ended.UserInputType == Enum.UserInputType.MouseButton1
-		if matches then
-			local point = self:_pointFromInput(ended)
-			if point and point.y > Config.DEPLOYMENT_MAX_Y then
-				self:_recordPoint(point)
+		local matches = if touch then ended == input else ended.UserInputType == Enum.UserInputType.MouseButton1
+		if not matches or self.activeInput ~= input then return end
+		if ended.UserInputState == Enum.UserInputState.Cancel then abort(); return end
+		track(ended)
+		if tap then
+			self:_disconnectDrawing()
+			if moved then return end
+			if self.trial then
+				local id = Trial.landing(first)
+				if id then self:_aim(id) end
+			else
+				self:_waypoint(first)
 			end
-			self:_finishRoute()
+			return
 		end
+		local point = self:_pointFromInput(ended)
+		if point and point.y > Config.DEPLOYMENT_MAX_Y then self:_recordPoint(point) end
+		if #self.routes[squad.id] == 1 then abort(); return end
+		self:_finishRoute()
 	end)
 end
 
@@ -455,8 +592,15 @@ function Controller:_acceptResult(result: any)
 		self.routes = copyRoutes(self.result.validated.routes)
 		self.objectives = copyObjectives(self.result.validated.objectives)
 	end
+	if self.trial then
+		self.status = Trial.read(self.trial, self.result)
+		self.revealedEvents = #self.result.phaseEvents
+		self.refresh()
+		return
+	end
 	self.status = "The realm accepted the plan. Reading the assault in order…"
 	self.revealedEvents = 0
+	self.manual = false
 	self.replayToken += 1
 	local token = self.replayToken
 	self.refresh()
@@ -471,6 +615,7 @@ function Controller:_acceptResult(result: any)
 				return
 			end
 			self.revealedEvents = index
+			self.status = events[index].text
 			self.refresh()
 		end
 		if self.replayToken == token then
@@ -482,10 +627,22 @@ function Controller:_acceptResult(result: any)
 	end)
 end
 
+function Controller:_seek(index: number)
+	if self.trial or self.busy or self.drawing or not self.result or not self.visible then return end
+	local events = self.result.phaseEvents
+	if #events == 0 then return end
+	self.manual = true
+	self.replayToken += 1
+	self.revealedEvents = math.clamp(index, 1, #events)
+	self.status = events[self.revealedEvents].text
+	self.refresh()
+end
+
 function Controller:_submit()
 	if self.busy or self.drawing or not self.visible then
 		return
 	end
+	if self.trial and self.trial.first and (not self.trial.anchor or self.trial.last) then return end
 	local request = self:_request()
 	local valid, problem = Config.validateRequest({
 		version = request.version,
@@ -500,7 +657,7 @@ function Controller:_submit()
 		return
 	end
 	self.busy = true
-	self.status = "The realm is checking this practice plan…"
+	self.status = if self.trial then "The bell hangs still. Waiting for the vision…" else "The realm is checking this practice plan…"
 	self.result = nil
 	self.replayToken += 1
 	self.requestToken += 1
@@ -526,6 +683,7 @@ end
 function Controller:reset()
 	self:_disconnectDrawing()
 	self.routes, self.objectives = Config.defaults()
+	self.tapMode = false
 	self.selectedSquad = Config.SQUADS[1].id
 	self.status = "Routes reset. Choose a squad and draw another plan."
 	self.busy = false
@@ -541,6 +699,8 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> ())
 	self.routeLayer = nil
 	self.visible = true
 	self.scroll = parent
+	self.uiRevision += 1
+	local revision = self.uiRevision
 
 	local root = Instance.new("Frame")
 	root.Name = "PracticeSiege"
@@ -553,36 +713,66 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> ())
 	rootLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	rootLayout.Parent = root
 
-	label(root, "PRACTICE SIEGE", 17, true)
-	label(root, "Supplied troops. No city losses or rewards. Draw through the target and lift to finish at the keep. Up to six points, always forward.", 14)
-	label(root, "Guard the gate. Clearing a tower stops its fire. Only the open gate lets troops in. Follow the wall to GATE, then dodge the brown barricade.", 13)
-
-	local squadRow = row(root, 44)
-	for index, squad in Config.SQUADS do
-		local item = button(squadRow, squad.label, if squad.id == self.selectedSquad then colorFrom(squad.color) else Color3.fromRGB(48, 48, 58), function()
-			if self.busy or self.drawing then return end
-			self.selectedSquad = squad.id
-			self.status = "Draw " .. squad.label .. " from its flag through " .. tostring(Config.objective(self.objectives[squad.id]).label) .. "."
-			self.refresh()
-		end)
-		item.LayoutOrder = index
-		item.Size = UDim2.new(1 / #Config.SQUADS, -4, 1, 0)
-	end
-
 	local selected = assert(Config.squad(self.selectedSquad))
 	local chosen = assert(Config.objective(self.objectives[self.selectedSquad]))
-	local target = button(root, "Target: " .. chosen.label .. "  ·  Tap to change", Color3.fromRGB(70, 58, 40), function()
-		if self.busy or self.drawing then return end
-		local index = Config.objectiveIndex(self.objectives[self.selectedSquad]) % #Config.OBJECTIVES + 1
-		local nextObjective = Config.OBJECTIVES[index]
-		self.objectives[self.selectedSquad] = nextObjective.id
-		self.routes[self.selectedSquad] = Config.defaultRoute(self.selectedSquad, nextObjective.id)
-		self.result = nil
-		self.replayToken += 1
-		self.status = selected.label .. " now aims for " .. nextObjective.label .. ". Its route was reset through that target."
-		self.refresh()
-	end)
-	target.Name = "ObjectiveButton"
+	local trial = self.trial
+	if trial then
+		label(root, "MERLIN    /    THE GATE THAT STOOD", 15, true)
+		local scene = row(root, 86)
+		local portrait = Instance.new("Frame")
+		portrait.Name, portrait.LayoutOrder = "Caster", 1
+		portrait.Size = UDim2.fromOffset(78, 86)
+		portrait.BackgroundColor3 = Color3.fromRGB(36, 45, 71)
+		portrait.Parent = scene
+		Effigy.mount(portrait, trial.source, self.busy)
+		local prompt = label(scene, Trial.prompt(trial), 14, true)
+		prompt.LayoutOrder = 2
+		prompt.Size = UDim2.new(1, -84, 1, 0)
+		prompt.TextYAlignment = Enum.TextYAlignment.Center
+		label(root, "You are Merlin. Practice only. No real troops spent.", 13)
+	else
+		label(root, "PRACTICE SIEGE", 17, true)
+		label(root, "Practice army. Your city troops are safe.", 14, true)
+		local force = Config.FORCES
+		label(root, string.format("%d Vanguard   ·   %d Archers   ·   %d Riders", force.vanguard, force.archers, force.riders), 14)
+		label(root, if self.tapMode then "Clear a route to start over. Tap each turn. The last line joins the keep."
+			else "Drag from your flag through its target. Lift to reach the keep. Swipe elsewhere to scroll.", 14)
+		label(root, "Guard the gate. Clearing a tower stops its fire. Only the open gate lets troops in. Follow the wall to GATE, then dodge the brown barricade.", 13)
+
+		local squadRow = row(root, 44)
+		for index, squad in Config.SQUADS do
+			local item = button(squadRow, squad.label, if squad.id == self.selectedSquad then colorFrom(squad.color) else Color3.fromRGB(48, 48, 58), function()
+				if self.uiRevision ~= revision or self.busy or self.drawing then return end
+				self.selectedSquad = squad.id
+				self.status = if self.tapMode then "Clear route to start over, then tap each turn." else "Draw " .. squad.label .. " through " .. tostring(Config.objective(self.objectives[squad.id]).label) .. "."
+				self.refresh()
+			end)
+			item.LayoutOrder = index
+			item.Size = UDim2.new(1 / #Config.SQUADS, -4, 1, 0)
+		end
+
+		local target = button(root, "Target: " .. chosen.label .. "  ·  Tap to change", Color3.fromRGB(70, 58, 40), function()
+			if self.uiRevision ~= revision or self.busy or self.drawing then return end
+			local index = Config.objectiveIndex(self.objectives[self.selectedSquad]) % #Config.OBJECTIVES + 1
+			local nextObjective = Config.OBJECTIVES[index]
+			self.objectives[self.selectedSquad] = nextObjective.id
+			self.routes[self.selectedSquad] = Config.defaultRoute(self.selectedSquad, nextObjective.id)
+			self.result = nil
+			self.replayToken += 1
+			self.status = selected.label .. " now aims for " .. nextObjective.label .. ". Its route was reset through that target."
+			self.refresh()
+		end)
+		target.Name = "ObjectiveButton"
+
+		local mode = button(root, if self.tapMode then "Tap turns   /   Switch to drawing" else "Drawing   /   Switch to tap turns", Color3.fromRGB(45, 70, 76), function()
+			if self.busy or self.drawing or self.uiRevision ~= revision then return end
+			self.tapMode = not self.tapMode
+			self.status = if self.tapMode then "Clear route to start over. Tap each turn. The keep is linked for you."
+				else "Draw through your target. Lift to join the keep."
+			self.refresh()
+		end)
+		mode.Name = "ToggleWaypoints"
+	end
 
 	-- Flatten the rotated route segments inside one clipped board. Ordinary
 	-- Frame clipping can let rotated children escape over the scrolling tabs.
@@ -610,9 +800,19 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> ())
 		round.Parent = range
 	end
 
-	local wall = feature(canvas, "FrontWall", { x = 50, y = Config.FRONT_WALL_Y }, Color3.fromRGB(120, 113, 102), 300, 8)
-	wall.Size = UDim2.new(1, -12, 0, 8)
-	wall.ZIndex = 1
+	-- Leave a visible gap only where squads can enter. A cleared tower
+	-- loses its range circle, but its section of stone remains in place.
+	local half = Config.GATE.openingHalfWidth
+	for _, side in { -1, 1 } do
+		local edge = Config.GATE.x + side * half
+		local boundary = if side < 0 then 0 else Config.GRID_SIZE
+		local wall = feature(canvas, if side < 0 then "WestWall" else "EastWall",
+			{ x = (edge + boundary) / 2, y = Config.FRONT_WALL_Y }, Color3.fromRGB(143, 139, 125), 1, 8)
+		wall.Size = UDim2.new(math.abs(boundary - edge) / Config.GRID_SIZE, 0, 0, 8)
+		wall.ZIndex = 1
+		local post = feature(canvas, "GatePost", { x = edge, y = Config.FRONT_WALL_Y }, Color3.fromRGB(250, 222, 149), 4, 36)
+		post.ZIndex = 3
+	end
 	local barricade = Instance.new("Frame")
 	barricade.Name = "Barricade"
 	barricade.Position = UDim2.fromScale(Config.BARRICADE.minimum.x / 100, 1 - Config.BARRICADE.maximum.y / 100)
@@ -627,7 +827,12 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> ())
 			elseif objective.id == "barricade" then Color3.fromRGB(105, 72, 45)
 			else Color3.fromRGB(158, 148, 128)
 		local marker = feature(canvas, objective.id, objective.position, featureColor, 42, 26)
-		marker.ZIndex = 3
+		marker.ZIndex = 5
+		if objective.id == "westTower" or objective.id == "eastTower" then
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(1, 0)
+			corner.Parent = marker
+		end
 		local text = Instance.new("TextLabel")
 		text.Size = UDim2.fromScale(1, 1)
 		text.BackgroundTransparency = 1
@@ -640,6 +845,11 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> ())
 	end
 	for _, squad in Config.SQUADS do
 		local flag = feature(canvas, squad.id .. "Flag", squad.start, colorFrom(squad.color), 22, 22)
+		if squad.id == selected.id and not trial and not self.tapMode then
+			local border = Instance.new("UIStroke")
+			border.Thickness, border.Color = 3, Color3.fromRGB(255, 229, 147)
+			border.Parent = flag
+		end
 		flag.ZIndex = 6
 		local letter = Instance.new("TextLabel")
 		letter.Size = UDim2.fromScale(1, 1)
@@ -665,6 +875,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> ())
 		self:_drawRoutes()
 	end)
 	canvas.InputBegan:Connect(function(input)
+		if self.uiRevision ~= revision then return end
 		if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
 			self:_beginDrawing(input)
 		end
@@ -676,44 +887,108 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> ())
 		end
 	end)
 
-	local editRow = row(root, 44)
-	local undo = button(editRow, "Undo turn", Color3.fromRGB(58, 58, 68), function()
-		if self.busy or self.drawing then return end
-		local route = self.routes[self.selectedSquad]
-		if route and #route > 2 then
-			table.remove(route, #route - 1)
+	if trial then
+		if trial.first then
+			local landings = row(root, 44)
+			for index, id in Trial.anchors do
+				local target = assert(Config.objective(id))
+				local cast = button(landings, target.short, if trial.anchor == id then Color3.fromRGB(135, 87, 34) else Color3.fromRGB(44, 62, 91), function()
+					if self.uiRevision == revision then self:_aim(id) end
+				end)
+				cast.Name, cast.LayoutOrder = "Land_" .. id, index
+				cast.Size = UDim2.new(1 / 3, -4, 1, 0)
+			end
+		end
+	else
+		local editRow = row(root, 44)
+		local undo = button(editRow, "Undo turn", Color3.fromRGB(58, 58, 68), function()
+			if self.uiRevision ~= revision or self.busy or self.drawing then return end
+			local route = self.routes[self.selectedSquad]
+			if route and #route > 2 then
+				table.remove(route, #route - 1)
+				self.result = nil
+				self.status = selected.label .. " lost its last turn."
+				self.replayToken += 1
+				self.refresh()
+			end
+		end)
+		undo.Name = "UndoRoute"
+		undo.LayoutOrder = 1
+		undo.Size = UDim2.new(0.5, -3, 1, 0)
+		local clear = button(editRow, "Clear route", Color3.fromRGB(70, 48, 44), function()
+			if self.uiRevision ~= revision or self.busy or self.drawing then return end
+			self.routes[self.selectedSquad] = { copyPoint(selected.start), { x = Config.KEEP.x, y = Config.KEEP.y } }
 			self.result = nil
-			self.status = selected.label .. " lost its last turn."
+			self.status = "Route cleared. Draw " .. selected.label .. " through " .. chosen.label .. "."
 			self.replayToken += 1
 			self.refresh()
-		end
-	end)
-	undo.Name = "UndoRoute"
-	undo.LayoutOrder = 1
-	undo.Size = UDim2.new(0.5, -3, 1, 0)
-	local clear = button(editRow, "Clear route", Color3.fromRGB(70, 48, 44), function()
-		if self.busy or self.drawing then return end
-		self.routes[self.selectedSquad] = { copyPoint(selected.start), { x = Config.KEEP.x, y = Config.KEEP.y } }
-		self.result = nil
-		self.status = "Route cleared. Draw " .. selected.label .. " through " .. chosen.label .. "."
-		self.replayToken += 1
-		self.refresh()
-	end)
-	clear.Name = "ClearRoute"
-	clear.LayoutOrder = 2
-	clear.Size = UDim2.new(0.5, -3, 1, 0)
+		end)
+		clear.Name = "ClearRoute"
+		clear.LayoutOrder = 2
+		clear.Size = UDim2.new(0.5, -3, 1, 0)
 
+	end
+	if self.result and not trial and #self.result.phaseEvents > 0 then
+		local controls = row(root, 44)
+		local count = #self.result.phaseEvents
+		local here = self.revealedEvents
+		for index, item in {
+			{ "Previous", "Back", here - 1 },
+			{ "Pause", if self.manual then "Next" else "Pause", if self.manual then here + 1 else here },
+			{ "ShowAll", "Show all", count },
+		} do
+			local seek = button(controls, item[2], Color3.fromRGB(54, 66, 82), function()
+				if self.uiRevision == revision then self:_seek(item[3]) end
+			end)
+			seek.Name, seek.LayoutOrder = item[1], index
+			seek.Size = UDim2.new(1 / 3, -4, 1, 0)
+		end
+		if here > 0 then
+			local cue = self.result.phaseEvents[here]
+			label(root, string.format("%d / %d   ·   %s", here, count, string.upper(cue.phase)), 14, true)
+		end
+	end
 	local statusCard = card(root, Color3.fromRGB(29, 35, 43))
 	local status = label(statusCard, self.status, 14, true)
 	status.Name = "PracticeStatus"
 	self.statusLabel = status
 
-	local submit = button(root, if self.busy then "Checking plan…" else "Try this plan", Color3.fromRGB(107, 73, 39), function()
-		self:_submit()
+	if not trial or not trial.first or (trial.anchor and not trial.last) then
+		local action = if not trial then "Try this plan" elseif trial.first then "Cast Waylight" else "Cast Second Sight"
+		local submit = button(root, if self.busy then "Checking plan…" else action, Color3.fromRGB(107, 73, 39), function()
+			if self.uiRevision == revision then self:_submit() end
+		end)
+		submit.Name = "SubmitPracticeSiege"
+		submit.Active = not self.busy
+		submit.AutoButtonColor = not self.busy
+	end
+	if trial and trial.first then
+		local rewind = button(root, "Turn back time", Color3.fromRGB(65, 58, 105), function()
+			if self.uiRevision == revision then self:_rewind() end
+		end)
+		rewind.Name = "Rewind"
+	end
+
+	local bottom = row(root, 44)
+	local reset = button(bottom, if trial then "Start over" else "Reset all routes", Color3.fromRGB(56, 56, 66), function()
+		if self.drawing or self.uiRevision ~= revision then return end
+		self:reset()
+		if trial then
+			self.trial = Trial.new()
+			self.trial.source = trial.source
+			self.selectedSquad, self.status = "riders", "You hold the staff again."
+		end
+		self.refresh()
 	end)
-	submit.Name = "SubmitPracticeSiege"
-	submit.Active = not self.busy
-	submit.AutoButtonColor = not self.busy
+	reset.Name = "ResetPracticeSiege"
+	reset.LayoutOrder = 1
+	reset.Size = UDim2.new(0.5, -3, 1, 0)
+	local back = button(bottom, "Back to War", Color3.fromRGB(65, 42, 35), function()
+		if self.uiRevision == revision and not self.drawing then onBack() end
+	end)
+	back.Name = "BackToWar"
+	back.LayoutOrder = 2
+	back.Size = UDim2.new(0.5, -3, 1, 0)
 
 	if self.result then
 		local outcome = card(root, if self.result.outcome == "attackerWin" then Color3.fromRGB(42, 76, 49) else Color3.fromRGB(85, 47, 43))
@@ -739,23 +1014,12 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> ())
 				label(eventCard, tostring(event.text or "The realm returned no reason for this stage."), 14)
 			end
 			if self.revealedEvents < #events then
-				label(root, "The assault is moving to the next stage…", 13)
+				label(root, if self.manual then "Paused. Choose Next to continue." else "The assault is moving to the next stage…", 13)
 			end
 		end
 	end
 
-	local bottom = row(root, 44)
-	local reset = button(bottom, "Reset all routes", Color3.fromRGB(56, 56, 66), function()
-		self:reset()
-		self.refresh()
-	end)
-	reset.Name = "ResetPracticeSiege"
-	reset.LayoutOrder = 1
-	reset.Size = UDim2.new(0.5, -3, 1, 0)
-	local back = button(bottom, "Back to War", Color3.fromRGB(65, 42, 35), onBack)
-	back.Name = "BackToWar"
-	back.LayoutOrder = 2
-	back.Size = UDim2.new(0.5, -3, 1, 0)
+
 end
 
 return PracticeSiege

@@ -24,6 +24,7 @@ type LuauContract = {
   defensePlans: string[];
   defaultDefense: string;
   defaultRequest: PracticeSiegeRequest;
+  forces: Record<string, number>;
   layout: PracticeSiegeLayout;
   targets: Array<{ id: string; position: { x: number; y: number }; radius: number }>;
   cases: Array<{ name: string; request: unknown; accepted: boolean }>;
@@ -67,6 +68,7 @@ test("the untouched Roblox default routes resolve as an identical JSON-safe prac
   assert.deepEqual(contract.defaultRequest.objectives, { vanguard: "gate", archers: "westTower", riders: "eastTower" });
   const result = resolvePracticeSiege(contract.defaultRequest);
   assert.equal(result.mode, "practice");
+  assert.deepEqual(contract.forces, result.fixedForces.attacker, "the visible practice roster must match the supplied forces");
   assert.deepEqual(result.validated, contract.defaultRequest, "the core accepts the actual Luau defaults without repairing them");
   assert.deepEqual(resolvePracticeSiege(contract.defaultRequest), result);
   assert.deepEqual(JSON.parse(JSON.stringify(result)), result);

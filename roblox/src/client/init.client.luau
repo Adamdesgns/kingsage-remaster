@@ -1553,6 +1553,20 @@ local function scoutPowerText(report: any): string
 	return string.format("Realm of Power: %d / %d (observed)", math.floor(power), math.floor(maximum))
 end
 
+local function openMerlinTrial(villageId: string)
+	if not inTableView or activeTab ~= "war" or practiceOpen or latest.status ~= "online" or latest.outdated
+		or not latest.snapshot or (latest.snapshot.watchReports and latest.snapshot.watchReports[1]) then return end
+	local detail = localDetails[villageId]
+	local model = detail and detail:FindFirstChild("Merlin")
+	if practiceSiege:beginTrial(if model and model:IsA("Model") then model else nil) then
+		disarmAttack()
+		orders.scrollTop = true
+		practiceOpen = true
+		activeTab = "war"
+		buildTablePanel()
+	end
+end
+
 local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: string)
 	local snapshot = latest.snapshot
 	local kingdomId = myKingdomId()
@@ -1567,6 +1581,12 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 		practiceOpen = true
 		buildTablePanel()
 	end)
+
+	if not (snapshot.watchReports and snapshot.watchReports[1]) then
+		actionRow(scroll, nextOrder(), "The Gate That Stood. See the siege ahead and guide Arthur’s riders with magic. Practice only.", "Play as Merlin", Color3.fromRGB(64, 63, 120), function()
+			openMerlinTrial(villageId)
+		end)
+	end
 
 	-- Place warnings first so a defending player doesn't have to find them
 	-- under scout reports. Recall is available even while away from the table.
@@ -2531,12 +2551,17 @@ end
 -- One listener also handles the chair streaming out and back in. Stories
 -- always yield to real orders, sightings, respawns and connection failures.
 local function interruptStory()
-	if latest.status ~= "online" or latest.outdated or battleCall.Visible then
+	local watch = latest.snapshot and latest.snapshot.watchReports
+	if latest.status ~= "online" or latest.outdated or battleCall.Visible or (watch and watch[1]) then
 		MerlinCouncil.close()
+		if inTableView and practiceOpen and practiceSiege.trial then exitTableView() end
 	end
 end
 battleCall:GetPropertyChangedSignal("Visible"):Connect(interruptStory)
-player.CharacterRemoving:Connect(MerlinCouncil.close)
+player.CharacterRemoving:Connect(function()
+	MerlinCouncil.close()
+	if inTableView and practiceOpen then exitTableView() end
+end)
 game:GetService("ProximityPromptService").PromptTriggered:Connect(function(prompt: ProximityPrompt, who: Player)
 	if who ~= player or not prompt.Enabled or inTableView or inBattleView or battleCall.Visible
 		or latest.outdated or latest.status ~= "online" or not latest.snapshot or MerlinCouncil.isOpen() then return end
@@ -2547,7 +2572,24 @@ game:GetService("ProximityPromptService").PromptTriggered:Connect(function(promp
 	else
 		return
 	end
-	if not MerlinCouncil.open(gui, prompt, latest.snapshot.merlinMemory) then
+	local function train()
+		local home = ownerDetailRoot(prompt)
+		if not home or not home:IsDescendantOf(workspace) or inTableView or inBattleView or battleCall.Visible
+			or latest.status ~= "online" or latest.outdated or not latest.snapshot then return end
+		local id = tostring(home:GetAttribute("VillageId"))
+		if not myVillage(id) then return end
+		openTableView({
+			centerX = tonumber(home:GetAttribute("CenterX")) or 0,
+			centerZ = tonumber(home:GetAttribute("CenterZ")) or 0,
+			boundsHalf = tonumber(home:GetAttribute("BoundsHalf")) or 75,
+			villageId = id,
+		})
+		if inTableView then
+			activeTab = "war"
+			openMerlinTrial(id)
+		end
+	end
+	if not MerlinCouncil.open(gui, prompt, latest.snapshot.merlinMemory, train) then
 		toast("Merlin’s pages are missing. Try again after the realm updates.", false)
 	end
 end)

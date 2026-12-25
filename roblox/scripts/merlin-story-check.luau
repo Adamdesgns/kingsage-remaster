@@ -95,6 +95,7 @@ world.CurrentCamera = camera
 local battleCall = { Visible = false, GetPropertyChangedSignal = function() return warning end }
 local latest: any = { status = "online", snapshot = { merlinMemory = memory } }
 local info = {}
+local trials = 0
 local env: any = {
 	game = { GetService = function(_, key) return assert(services[key], key) end },
 	workspace = world, script = { Parent = { WaitForChild = function(_, key) return key end } },
@@ -103,8 +104,26 @@ local env: any = {
 	UDim = rb.UDim, UDim2 = rb.UDim2, latest = latest, player = avatar, gui = gui, localDetails = { root },
 	battleCall = battleCall, toast = function(line) table.insert(info, line) end,
 }
+env.myVillage = function(id) return if id == "home" then root else nil end
+env.openTableView = function(info)
+	assert(info.villageId == "home" and info.centerX == 805 and info.centerZ == 604)
+	env.inTableView = true
+end
+env.openMerlinTrial = function(id)
+	assert(id == "home" and env.inTableView and not env.MerlinCouncil.isOpen())
+	env.practiceOpen, env.practiceSiege = true, { trial = {} }
+	trials += 1
+end
+env.exitTableView = function() env.inTableView, env.practiceOpen = false, false end
 env.MerlinCouncil = luau.load(fs.readFile("roblox/src/client/MerlinCouncil.luau"), { environment = env })()
 local bridge = table.concat({
+	[[
+local inTableView, practiceOpen, practiceSiege = false, false, { trial = {} }
+local enter, launch, leave = openTableView, openMerlinTrial, exitTableView
+local function openTableView(info) enter(info) inTableView = true end
+local function openMerlinTrial(id) launch(id) practiceOpen = true end
+local function exitTableView() leave() inTableView, practiceOpen = false, false end
+]],
 	section("local function ownerDetailRoot(", "local function hookLocalPrompt("),
 	section("local function refreshLocalPromptAvailability(", "local function installPrivateDetail("),
 	section("local function interruptStory()", "battleCall.Activated:Connect("),
@@ -138,13 +157,34 @@ speak()
 assert(#info == 1 and merlin.Enabled)
 closed()
 promptEvent:fire(oar, avatar)
-assert(not oar.Enabled and node("Line").Text:find("fine coat") and not find("road"))
+assert(not oar.Enabled and node("Line").Text:find("fine coat") and not find("road") and not find("MagicLesson"))
 press("leave")
 assert(oar.Enabled)
 closed()
 print("PASS  owner check, no phantom prompt, missing snapshot field and chair first")
 
 latest.snapshot.merlinMemory = memory
+root.VillageId, root.CenterX, root.CenterZ = "home", 805, 604
+speak()
+local train = node("MagicLesson")
+assert(train.Size.Y.Offset >= 44)
+press("MagicLesson")
+closed()
+assert(trials == 1 and env.practiceOpen)
+assert(not battleCall.Visible)
+latest.snapshot.watchReports = { { status = "approaching" } }
+refresh()
+assert(not env.practiceOpen and not env.inTableView, "a hidden warning must interrupt the spell")
+latest.snapshot.watchReports = nil
+train.Activated:fire()
+assert(trials == 1, "late tap reopened training")
+speak()
+root.OwnerUserId = 99
+press("MagicLesson")
+closed()
+assert(trials == 1, "transferred keep opened magic training")
+root.OwnerUserId = avatar.UserId
+print("PASS  the owned wizard alone can open training, a real warning interrupts, stale and transferred prompts cannot reopen")
 speak()
 local opening = node("Line").Text
 local initial = node("woods")

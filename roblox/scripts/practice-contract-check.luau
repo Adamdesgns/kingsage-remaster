@@ -187,6 +187,7 @@ if emit then
 		defensePlans = Config.DEFENSE_PLANS,
 		defaultDefense = Config.DEFENSE_PLAN,
 		defaultRequest = request(),
+		forces = Config.FORCES,
 		layout = {
 			size = Config.GRID_SIZE,
 			deploymentMaxY = Config.DEPLOYMENT_MAX_Y,

@@ -1,3 +1,29 @@
+# Kingsmarch | The Gate That Stood
+
+**December 25, 2026** · `feat/merlin-siege-codex` · Built on integrated checkpoint `8a78ad2`
+
+### Play as Merlin
+
+Walk to Merlin at the keep. Open his book and choose **Play as Merlin**. Alternatively, walk to an owned War Table and choose **War → Play as Merlin**. You control Merlin's magic on the private practice board. The character in the shared world stays at the keep. His portrait uses the local scholar's actual model and a short staff flare.
+
+1. Cast **Second Sight**. The world service plays the original siege. A tower can fall while the stone below still stands. The default fort holds and 23 of the supplied practice soldiers are lost.
+2. Touch WEST, GATE or EAST on the wall or use the named buttons. **Waylight** bends only the Riders' path after EAST. Previewing costs nothing. Cast to ask the service to resolve that exact version. Staying at EAST repeats the first plan. WEST still misses the door. GATE sends riders through and takes the fort with 15 losses.
+3. **Turn back time** revisits the original response locally, even while a new response is pending. No clock, army, reward or server order changes. Start over to ask for a fresh first vision. Back to War restores the ordinary planner draft.
+4. Try the same plan without the spell. In Practice siege select Riders → Switch to tap turns → Clear route. Tap EAST, GATE and then (72,48) above EAST. The keep is joined automatically. The contract test proves that these taps and the spell produce the very same order and outcome. Freehand needs only a legal gate crossing, not the exact coordinate. Watch the ordered reasons or pause and step through them. A highlighted ring marks the current event.
+5. Test interruption. Swipe away from the selected flag to scroll. Leave mid-drag and return. Try a pending spell just as a true watch warning arrives. A warning interrupts the memory even when the table has hidden the banner. An interrupted draw restores the last complete route. Neither mode has an attack launch or city reward.
+
+The ordinary planner's roster, geometry and actual requests are checked against game-core. `server/test/merlin-trial.test.ts` passes the real Luau button output to the TypeScript resolver and the responses back to the same UI harness at 320 and 390 widths. The separate command bridge gate covers real loopback HTTP. The tests exercise code and simulated inputs. No Studio render, actual phone input, tester study, or new gameplay recording yet. G-01 remains open.
+
+### Offline recovery
+
+The world now consumes due work in stored timestamp order. Paid jobs precede arrivals and then battle deadlines at a tie. A scout return, the unattended fight and a commander's expired grace period can all finish before the first reconnect. Battle seeds use the scheduled opening. `server/test/road-offline-recovery.test.ts` forks closed, temporary SQLite saves and compares multiple first readers, late wakeups, simultaneous attacks, reinforcements one millisecond either side and attended disconnects. Generated row IDs and bookkeeping versions need not match between independent database forks. No production throughput or hosting claim.
+
+### Where to continue
+
+Use fresh disposable worlds. Re-run the full checks and build the current development place. Keep the G-01 phone and comprehension protocol in the decision register open. Continue with further stateless memories and offline rehearsals while those human checks and the opening policy review are outstanding. Do not let the rehearsal create real grants, remove protection, change conquest, open public access, or publish a place.
+
+---
+
 # Kingsmarch | Ring Fort integration
 
 **December 25, 2026** · Development branch `feat/merlin-siege-codex` · Saltmarsh `d7990e1` and practice `add2cd2`

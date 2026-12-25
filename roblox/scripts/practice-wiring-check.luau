@@ -135,6 +135,9 @@ local function context(width: number): any
 	local village = { id = "home", kingdomId = "mine", army = { scout = 5 } }
 	local latest = { status = "online", snapshot = { world = { villages = { village } } } }
 	local detail = instance("Model")
+	local merlin = instance("Model")
+	merlin.Name = "Merlin"
+	merlin.Parent = detail
 	local prompt = instance("ProximityPrompt")
 	prompt.Name = "TablePrompt"
 	prompt.Enabled = true
@@ -144,6 +147,11 @@ local function context(width: number): any
 	local nextResponse: any = nil
 	local networkFailure = false
 	local planner = { builds = 0, hides = 0, drawing = false, submit = nil, changed = nil, back = nil }
+	function planner:beginTrial(model)
+		assert(model == detail:FindFirstChild("Merlin"))
+		self.trial = true
+		return true
+	end
 	function planner:isDrawing() return self.drawing end
 	function planner:build(scroll, onBack)
 		self.builds += 1
@@ -153,7 +161,7 @@ local function context(width: number): any
 		marker.Text = "Mounted practice planner"
 		marker.Parent = scroll
 	end
-	function planner:hide() self.hides += 1; self.drawing = false end
+	function planner:hide() self.trial = nil; self.hides += 1; self.drawing = false end
 	local plannerModule = {}
 	function plannerModule.new(submit, changed)
 		assert(planner.submit == nil, "the controller must be created once")
@@ -289,6 +297,20 @@ for _, width in { 320, 390 } do
 	ctx.api.heartbeat()
 	ctx.flush()
 	check(width .. " hidden completion and heartbeat do not reopen the table", ctx.api.state().panel == nil)
+end
+
+for _, width in { 320, 390 } do
+	local ctx = context(width)
+	ctx.api.configure(true, "war")
+	ctx.api.build()
+	local button = assert(findText(ctx.api.state().panel, "Play as Merlin"))
+	check(width .. " wizard entry has a 44px target", button.Size.Y.Offset >= 44)
+	button.Activated:Fire()
+	ctx.flush()
+	check(width .. " wizard entry uses practice without a remote", ctx.api.state().practice and ctx.planner.trial and #ctx.sent == 0)
+	ctx.planner.back()
+	ctx.flush()
+	check(width .. " exit returns to normal War and clears the spell", not ctx.planner.trial and not ctx.api.state().practice and findText(ctx.api.state().panel, "Practice siege") ~= nil)
 end
 
 local transport = context(390)

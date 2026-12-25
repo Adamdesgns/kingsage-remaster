@@ -114,8 +114,9 @@ test("an attack whose owner never comes back still fights, settles, and marches 
     assert.equal(waitingMarch?.status, "awaiting_battle");
     assert.equal(waiting.battleSessions.length, 0, "nothing is fought before the deadline");
 
-    // Deadline passes. NO player command is ever issued from here on.
-    context.advance(AUTO_RESOLVE_MS + 50);
+    // Observe the exact deadline. We polled 20ms after arrival above.
+    // A wake after another 60ms would already include the completed return.
+    context.advance(AUTO_RESOLVE_MS - 20);
     const settled = await context.state(ATTACKER_ID);
     assert.equal(settled.battleSessions.length, 1, "the server fought it");
     const battle = settled.battleSessions[0];

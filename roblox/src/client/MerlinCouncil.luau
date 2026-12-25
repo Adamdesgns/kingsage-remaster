@@ -109,7 +109,7 @@ function Council.close()
 	if prompt and prompt.Parent then prompt.Enabled = true end
 end
 
-function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any): boolean
+function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, train: (() -> ())?): boolean
 	local carving = prompt.Name == "ReadOar"
 	if not carving and prompt.Name ~= "MeetMerlin" then return false end
 	local scene = Story.begin(memory, carving)
@@ -209,6 +209,15 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any): boo
 			chart.Size = UDim2.new(1, -8, 0, 55)
 			bar(chart, "Road", page.road, page.limit, page.scale, 0)
 			bar(chart, "Woods", page.woods, page.limit, page.scale, 28)
+		end
+		if not carving and train then
+			local lesson = button(body, "MagicLesson", "Play as Merlin   /   The Gate That Stood", false, function()
+				if current ~= revision then return end
+				Council.close()
+				train()
+			end)
+			lesson.LayoutOrder = 5
+			lesson.Size = UDim2.new(1, -8, 0, 44)
 		end
 		local foot = label(leaf, "Foot", if carving then "A carving on the old road" else "Practice only. No troops spent.", 13, muted)
 		foot.Size = UDim2.new(1, 0, 0, 24)

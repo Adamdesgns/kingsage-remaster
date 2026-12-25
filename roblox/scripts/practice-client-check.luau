@@ -91,16 +91,25 @@ local function drainTasks()
 end
 
 local Config = luau.load(fs.readFile("roblox/src/shared/PracticeSiegeConfig.luau"))()
-local inputService = { InputChanged = signal(), InputEnded = signal() }
+local inputService = { WindowFocusReleased = signal(), InputChanged = signal(), InputEnded = signal() }
 local shared = { WaitForChild = function(_, name) return name end }
 local storage = { WaitForChild = function() return shared end }
+local trialModule = luau.load(fs.readFile("roblox/src/client/MerlinTrial.luau"), { environment = {
+	game = { GetService = function() return storage end },
+	require = function(name) assert(name == "PracticeSiegeConfig"); return Config end,
+} })()
 local planner = luau.load(fs.readFile("roblox/src/client/PracticeSiege.luau"), { environment = {
 	game = { GetService = function(_, name)
 		if name == "ReplicatedStorage" then return storage end
 		if name == "UserInputService" then return inputService end
 		error("unexpected planner service: " .. name)
 	end },
-	require = function(name) assert(name == "PracticeSiegeConfig"); return Config end,
+	script = { Parent = shared },
+	require = function(name)
+		if name == "MerlinTrial" then return trialModule end
+		if name == "MerlinEffigy" then return { mount = function() end } end
+		assert(name == "PracticeSiegeConfig"); return Config
+	end,
 	Instance = { new = instance }, Enum = enum, UDim = roblox.UDim, UDim2 = roblox.UDim2,
 	Vector2 = roblox.Vector2, Color3 = roblox.Color3, task = fakeTask,
 } })()
@@ -387,5 +396,193 @@ do
 	end
 end
 pass("reset and closing invalidate pending responses and replay work")
+
+do
+	local c, sent, replies = newController()
+	local root = build(c, 320)
+	assert(text(root, "18 Vanguard") and text(root, "Your city troops are safe"))
+	assert(find(root, "EastWall") and find(root, "WestWall") and find(root, "GatePost"))
+	find(root, "SubmitPracticeSiege").Activated:Fire()
+	local reply = accepted(c)
+	local tower = reply.practiceSiege.phaseEvents[2]
+	tower.feature, tower.code = "eastTower", "objectiveWon"
+	replies[1](reply)
+	stepTasks()
+	stepTasks()
+	root = build(c, 320)
+	find(root, "Pause").Activated:Fire()
+	drainTasks()
+	assert(c.revealedEvents == 1 and c.manual and c.status:find("FIRST"))
+	root = build(c, 320)
+	find(root, "Pause").Activated:Fire()
+	root = build(c, 320)
+	drainTasks()
+	assert(c.revealedEvents == 2 and find(root, "eastTowerRange").Visible == false)
+	find(root, "Previous").Activated:Fire()
+	root = build(c, 320)
+	drainTasks()
+	assert(c.revealedEvents == 1 and find(root, "eastTowerRange").Visible == true)
+	find(root, "ShowAll").Activated:Fire()
+	assert(c.revealedEvents == 4 and #sent == 1)
+	c:hide()
+end
+pass("pause, step, reverse tower state and show all replay the original response without resubmission")
+
+local function tap(canvas, x, y)
+	local touch = { UserInputType = enum.UserInputType.Touch,
+		Position = roblox.Vector2.new(x * canvas.AbsoluteSize.X / 100, (1 - y / 100) * canvas.AbsoluteSize.Y) }
+	canvas.InputBegan:Fire(touch)
+	inputService.InputEnded:Fire(touch)
+end
+
+do
+	local c = newController()
+	local root = build(c, 320)
+	local canvas = find(root, "RouteCanvas")
+	local original = fingerprint(c:_request())
+	tap(canvas, 28, 34)
+	assert(not c:isDrawing() and root.ScrollingEnabled and fingerprint(c:_request()) == original)
+	local touch = { UserInputType = enum.UserInputType.Touch, Position = roblox.Vector2.new(140, 272) }
+	for _, cause in { "focus", "cancel", "hide" } do
+		root = build(c, 320)
+		canvas = find(root, "RouteCanvas")
+		touch.UserInputState = nil
+		canvas.InputBegan:Fire(touch)
+		assert(c:isDrawing() and not root.ScrollingEnabled)
+		if cause == "focus" then inputService.WindowFocusReleased:Fire()
+		elseif cause == "cancel" then
+			touch.UserInputState = enum.UserInputState.Cancel
+			inputService.InputEnded:Fire(touch)
+		else c:hide() end
+		assert(not c:isDrawing() and root.ScrollingEnabled and fingerprint(c:_request()) == original)
+	end
+	root = build(c, 320)
+	find(root, "ToggleWaypoints").Activated:Fire()
+	touch.UserInputState = nil
+	local before = fingerprint(c:_request())
+	canvas.InputBegan:Fire(touch)
+	assert(not c:isDrawing(), "a stale canvas captured a finger")
+	canvas = find(root, "RouteCanvas")
+	canvas.InputBegan:Fire(touch)
+	assert(c:isDrawing() and root.ScrollingEnabled)
+	touch.Position = roblox.Vector2.new(126, 150)
+	inputService.InputChanged:Fire(touch)
+	inputService.InputEnded:Fire(touch)
+	assert(fingerprint(c:_request()) == before, "scroll became a turn")
+	tap(canvas, 28, 34)
+	assert(#c.routes.vanguard == 4)
+	c:hide()
+end
+drainTasks()
+pass("scroll, focus loss, cancelled input and leaving mid-stroke preserve the completed route")
+
+-- Use real button callbacks to compose a plan. The server test gets its
+-- fixtures from this same script and feeds the actual resolver answers back.
+local args = require("@lune/process").args
+local collecting = args[1] == "--plans"
+local results = if args[1] == "--replies" then serde.decode("json", args[2]) else nil
+local plans = {}
+for _, width in { 320, 390 } do
+	local c, sent, callbacks = newController()
+	local function screen() return build(c, width) end
+	local function press(name) find(screen(), name).Activated:Fire() end
+	press("ToggleWaypoints")
+	for _, squad in Config.SQUADS do
+		press(squad.label)
+		press("ClearRoute")
+		local route = Config.defaultRoute(squad.id, squad.defaultObjective)
+		for i = 2, #route - 1 do tap(find(screen(), "RouteCanvas"), route[i].x, route[i].y) end
+		assert(fingerprint(c.routes[squad.id]) == fingerprint(route))
+	end
+	assert(c.tapMode and not c:isDrawing() and #sent == 0)
+	local saved = fingerprint(c:_request())
+	tap(find(screen(), "RouteCanvas"), 50, 34)
+	assert(c.status:find("backwards") and fingerprint(c:_request()) == saved)
+	press("UndoRoute")
+	tap(find(screen(), "RouteCanvas"), 50, 34)
+	tap(find(screen(), "RouteCanvas"), 72, 48)
+	press("SubmitPracticeSiege")
+	assert(sent[1].routes.riders[3].x == 50 and sent[1].routes.riders[3].y == 34)
+	if width == 320 then plans.tapPlan = sent[1] end
+	drainTasks()
+	assert(not c.busy and c.status:find("too long"))
+	callbacks[1](accepted(c))
+	assert(not c.result, "a late timeout reply replaced the draft")
+	local freeDraft = fingerprint(c:_request())
+	c:hide()
+	assert(c:beginTrial(nil))
+	assert(not c:beginTrial(nil), "second trial overwrote the free draft")
+	local first = screen()
+	assert(text(first, "Cast Second Sight") and text(first, "No real troops spent"))
+	assert(not text(first, "Try this plan") and not text(first, "Waylight"))
+	tap(find(first, "RouteCanvas"), 50, 34)
+	assert(not c.trial.anchor and #sent == 1)
+	press("SubmitPracticeSiege")
+	assert(#sent == 2 and c.busy)
+	callbacks[2]({ok = false, message = "Realm asleep."})
+	assert(not c.trial.first and c.status == "Realm asleep.")
+	press("SubmitPracticeSiege")
+	assert(fingerprint(sent[2]) == fingerprint(sent[3]))
+	if width == 320 then plans.first = sent[3] end
+	local function answer(index, key)
+		if results then
+			callbacks[index]({ ok = true, practiceSiege = results[key] })
+		else
+			-- Only the input collection pass uses a stand-in receipt.
+			local stub = accepted(c)
+			stub.practiceSiege.outcome = "defenderWin"
+			callbacks[index](stub)
+		end
+	end
+	answer(3, "first")
+	local memory = c.trial.first
+	assert(memory and #sent == 3)
+	local old = find(screen(), "Land_gate")
+	for _, id in { "westTower", "eastTower", "gate" } do
+		local before = #sent
+		if id == "gate" then tap(find(screen(), "RouteCanvas"), 50, 34)
+		else press("Land_" .. id) end
+		assert(c.trial.anchor == id and #sent == before and not c.result)
+		local nextView = screen()
+		assert(text(nextView, "Cast Waylight"))
+		find(nextView, "SubmitPracticeSiege").Activated:Fire()
+		assert(#sent == before + 1)
+		if width == 320 then plans[id] = sent[#sent] end
+		answer(#sent, id)
+		assert(c.trial.last and c.trial.first == memory)
+		if results then
+			assert(c.status:find(trialModule.wall(results[id]).text, 1, true))
+			if id == "gate" then
+				assert(c.status:find("Held, 23 lost") and c.status:find("Taken, 15 lost"))
+				assert(text(screen(), "gate bolt"))
+			else
+				assert(text(screen(), "different landing"))
+			end
+		end
+		press("Rewind")
+		assert(c.result == memory and not c.trial.last and not c.trial.anchor and #sent == before + 1)
+	end
+	old.Activated:Fire()
+	assert(not c.trial.anchor)
+	press("Land_gate")
+	press("SubmitPracticeSiege")
+	local pending = #sent
+	press("Rewind")
+	callbacks[pending](accepted(c))
+	assert(not c.busy and c.result == memory)
+	press("ResetPracticeSiege")
+	assert(not c.trial.first and not c.result)
+	press("SubmitPracticeSiege")
+	local last = #sent
+	press("BackToWar")
+	callbacks[last](accepted(c))
+	drainTasks()
+	assert(not c.trial and not c.visible and not c.busy and c.tapMode)
+	assert(fingerprint(c:_request()) == freeDraft, "trial overwrote the ordinary plan")
+	for _, request in sent do assert(request.kind == "practiceSiege") end
+end
+pass("tap-by-tap routes, timeout, spell targeting, rewind, lost reply, retry, stale controls and preserved free draft")
+if collecting then print("PLANS " .. serde.encode("json", plans)) end
+if results then print("ACTUAL REPLIES VERIFIED") end
 
 print("---- " .. scenarios .. " practice client scenarios passed (runtime stubs, not Studio or phone proof) ----")

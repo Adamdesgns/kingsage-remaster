@@ -13,6 +13,7 @@ PracticeSiegeConfig.MAX_ROUTE_POINTS = 6
 PracticeSiegeConfig.DEPLOYMENT_MAX_Y = 12
 PracticeSiegeConfig.FRONT_WALL_Y = 34
 PracticeSiegeConfig.SNAP_RADIUS = 7
+PracticeSiegeConfig.FORCES = { vanguard = 18, archers = 14, riders = 10 }
 PracticeSiegeConfig.DEFENSE_PLAN = "guardGate"
 PracticeSiegeConfig.DEFENSE_PLANS = { "guardGate", "towerCrossfire", "holdKeep" }
 

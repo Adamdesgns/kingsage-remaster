@@ -1954,11 +1954,14 @@ export class SharedWorldStore {
    * battle they are attending and by the server fighting one they are not, so
    * an unattended battle can never be scored off different numbers.
    */
-  private openBattleSession(worldId: string, marchId: string, marchRow: DbRow, attackerKingdomId: string, plan: BattlePlan): string {
+  private openBattleSession(
+    worldId: string, marchId: string, marchRow: DbRow, attackerKingdomId: string, plan: BattlePlan,
+    at: Date = this.now(),
+  ): string {
     const attackerKingdom = this.db.prepare("SELECT troop_levels_json FROM local_kingdoms WHERE id = ?").get(attackerKingdomId) as DbRow;
     const defenderKingdom = this.db.prepare("SELECT troop_levels_json FROM local_kingdoms WHERE id = ?").get(String(marchRow.defender_kingdom_id)) as DbRow;
     const defenderBuildings = parseJson<BuildingLevels>(marchRow.defender_buildings_json);
-    const openedAt = this.now().toISOString();
+    const openedAt = at.toISOString();
     const battleId = `battle-${randomUUID()}`;
     const seed = createHash("sha256").update(`${worldId}:${marchId}:${openedAt}`).digest("hex").slice(0, 24);
     this.db.prepare(`
@@ -1991,7 +1994,7 @@ export class SharedWorldStore {
    */
   private materializeDueBattles(now: Date, published: StoredWorldEvent[]): void {
     const due = this.db.prepare(`
-      SELECT m.id AS march_id, m.world_id, m.kingdom_id, m.battle_id, p.plan_json
+      SELECT m.id AS march_id, m.world_id, m.kingdom_id, m.battle_id, m.target_village_id, p.plan_json
       FROM local_marches m JOIN local_march_plans p ON p.march_id = m.id
       WHERE m.status = 'awaiting_battle' AND p.auto_resolve_at IS NOT NULL AND p.auto_resolve_at <= ?
       ORDER BY p.auto_resolve_at, m.id
@@ -2003,6 +2006,7 @@ export class SharedWorldStore {
       const storedPlan = parseJson<BattlePlan>(entry.plan_json);
       const plan = isValidBattlePlan(storedPlan) ? storedPlan : UNPLANNED_ATTACK_PLAN;
       let battleId = entry.battle_id ? String(entry.battle_id) : null;
+      this.accrueVillage(String(entry.target_village_id), now);
       if (!battleId) {
         const marchRow = this.attackMarchRow(marchId, worldId, kingdomId);
         if (!marchRow) continue;
@@ -2016,7 +2020,7 @@ export class SharedWorldStore {
             .run(new Date(now.getTime() + SIEGE_RETRY_MS).toISOString(), marchId);
           continue;
         }
-        battleId = this.openBattleSession(worldId, marchId, marchRow, kingdomId, plan);
+        battleId = this.openBattleSession(worldId, marchId, marchRow, kingdomId, plan, now);
         const worldVersion = this.incrementWorldVersion(worldId);
         published.push(this.insertEvent(worldId, worldVersion, "battle.started", { battle: this.readBattle(battleId) }));
       }
@@ -2033,7 +2037,7 @@ export class SharedWorldStore {
         acceptedOrders: Number(row.order_count),
         seed: String(row.seed),
       });
-      this.settleBattle(worldId, row, outcome, "resolved", published);
+      this.settleBattle(worldId, row, outcome, "resolved", published, now);
     }
   }
 
@@ -2050,8 +2054,8 @@ export class SharedWorldStore {
     outcome: BattleOutcome,
     status: "resolved" | "retreated",
     published: StoredWorldEvent[],
+    resolvedAt: Date = this.now(),
   ): { battle: BattleSessionState; march: MarchState; worldVersion: number } {
-    const resolvedAt = this.now();
     const loot = outcome.loot;
     const yieldedCount = armyUnitCount(outcome.yielded);
     let conquest: { captured: boolean; nobleConsumed: number; villageName: string } =
@@ -2395,21 +2399,45 @@ export class SharedWorldStore {
   }
 
   materializeDueJobs(): StoredWorldEvent[] {
-    // Repeats, because finishing a job starts the next one - and if the village
-    // was left alone long enough, that one is already due too. Without the
-    // outer pass a queue only ever advances one job per look.
+    // Capture one horizon. A pending arrival can schedule a battle, and that
+    // battle can schedule a return, all before the first poll after an outage.
+    // Resolve the earliest timestamp first. Do not let tomorrow's recruits
+    // defend yesterday's battle or let a reader change its seed or deadline.
+    const horizon = this.now();
+    const next = this.db.prepare(`
+      SELECT MIN(due) AS due FROM (
+        SELECT MIN(completes_at) AS due FROM local_construction_jobs WHERE status = 'queued'
+        UNION ALL SELECT MIN(completes_at) FROM local_recruitment_jobs WHERE status = 'queued'
+        UNION ALL SELECT MIN(completes_at) FROM local_research_jobs WHERE status = 'queued'
+        UNION ALL SELECT MIN(arrives_at) FROM local_marches WHERE status IN ('outbound', 'returning')
+        UNION ALL SELECT MIN(p.auto_resolve_at) FROM local_march_plans p
+          JOIN local_marches m ON m.id = p.march_id WHERE m.status = 'awaiting_battle'
+      )
+    `);
     const allPublished: StoredWorldEvent[] = [];
-    for (let pass = 0; pass < BUILD_QUEUE_LIMIT + 2; pass += 1) {
-      const batch = this.materializeDuePass();
-      if (batch.length === 0) break;
+    let stalledAt: string | undefined;
+    while (true) {
+      const due = next.get()?.due;
+      if (typeof due !== "string" || due > horizon.toISOString()) break;
+      // A deferred siege moves its deadline without publishing an event.
+      // Detect an invalid row that neither advances nor publishes, so it
+      // cannot spin forever or incorrectly admit a command past a deadline.
+      if (stalledAt === due) throw new StoreError("STALLED_DEADLINE", "A queued world event did not advance.", 500);
+      const batch = this.materializeDuePass(new Date(due));
+      stalledAt = batch.length === 0 ? due : undefined;
       allPublished.push(...batch);
     }
+    this.withTransaction(() => {
+      const villages = this.db.prepare("SELECT id FROM local_villages").all() as DbRow[];
+      for (const village of villages) this.accrueVillage(String(village.id), horizon);
+    });
     this.drainConstructionQueues();
     return allPublished;
   }
 
-  private materializeDuePass(): StoredWorldEvent[] {
-    const now = this.now();
+  // Equal timestamps retain the existing order: paid work, arrivals, then
+  // battle deadlines. Persisted IDs resolve ties within each group.
+  private materializeDuePass(now: Date): StoredWorldEvent[] {
     const due = [
       ...(this.db.prepare(`
         SELECT id, world_id, village_id, building AS item, target_level AS amount, completes_at, 'construction' AS kind
@@ -2474,11 +2502,7 @@ export class SharedWorldStore {
         }));
       }
       this.materializeDueMarches(now, published);
-      // After marches, so an attack that arrives already past its deadline
-      // (a long server outage) settles in the very same pass.
       this.materializeDueBattles(now, published);
-      const villages = this.db.prepare("SELECT id FROM local_villages").all() as DbRow[];
-      for (const village of villages) this.accrueVillage(String(village.id), now);
     });
     this.publish(published);
     return published;
@@ -2497,6 +2521,7 @@ export class SharedWorldStore {
       const status = String(row.status);
       const kind = String(row.kind);
       if (status === "returning") {
+        this.accrueVillage(String(row.from_village_id), now);
         const village = this.db.prepare("SELECT kingdom_id, army_json, resources_json, x, y FROM local_villages WHERE id = ?")
           .get(String(row.from_village_id)) as DbRow;
         if (String(village.kingdom_id) !== kingdomId) {
@@ -2567,6 +2592,7 @@ export class SharedWorldStore {
       }
 
       if (kind === "scout") {
+        this.accrueVillage(String(row.target_village_id), now);
         const target = this.db.prepare(`
           SELECT v.*, k.name AS kingdom_name, e.layout_json
           FROM local_villages v
@@ -2610,8 +2636,8 @@ export class SharedWorldStore {
         // Spies ride home at their own pace, like every other column.
         const returnMs = this.returnDurationMs
           ?? marchDurationSeconds(distance, "return", parseJson<Army>(String(row.army_json))) * 1000;
-        this.db.prepare("UPDATE local_marches SET status = 'returning', arrives_at = ? WHERE id = ?")
-          .run(new Date(now.getTime() + returnMs).toISOString(), marchId);
+        this.db.prepare("UPDATE local_marches SET status = 'returning', departed_at = ?, arrives_at = ? WHERE id = ?")
+          .run(report.createdAt, new Date(Date.parse(report.createdAt) + returnMs).toISOString(), marchId);
         this.insertNotification(worldId, kingdomId, "scout", `Scout report ready: ${report.targetVillageName}.`, report.createdAt);
         const worldVersion = this.incrementWorldVersion(worldId);
         published.push(this.insertEvent(worldId, worldVersion, "scout.report.ready", { report, march: this.readMarch(marchId) }));
