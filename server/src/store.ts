@@ -2311,15 +2311,17 @@ export class SharedWorldStore {
     const seed = String(row.seed ?? row.id);
     const villageName = String(village.name);
 
-    // The Count only presses a claim if he survived the wall. [CONFIRMED] he
-    // dies when 50% of the attacking army dies, and a Count sent alone never
-    // arrives - the escort is the mechanic, not the Count.
-    const escortSent = armyUnitCount(parseJson<Army>(String(row.attacker_army_json))) - nobles;
+    // The field result already decided who survived. The escort check
+    // determines whether a surviving Count can press a claim.
+    const sent = parseJson<Army>(String(row.attacker_army_json));
+    const escortSent = armyUnitCount(sent) - sent.noble;
     const escortHome = armyUnitCount(outcome.attackerSurvivors) - nobles;
     if (!countSurvivesEscort({ sent: escortSent, survived: escortHome })) {
+      const reason = escortSent === 0 ? "no_escort" : "escort_lost";
+      const detail = reason === "no_escort" ? "A Count needs an escort." : "Too few guards survived.";
       this.insertNotification(worldId, attackerKingdomId, "battle",
-        `Your Count fell at ${villageName}. Too much of the escort died with him.`, resolvedAt.toISOString());
-      return idle;
+        `No claim at ${villageName}. ${detail}`, resolvedAt.toISOString());
+      return { kind: "held", countsSpent: 0, reason };
     }
 
     // Realm of Power. The settlement's own point score is the maximum, so a

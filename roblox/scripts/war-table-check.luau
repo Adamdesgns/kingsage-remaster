@@ -367,6 +367,14 @@ report.settlement.claim = { kind = "held", countsSpent = 0 }
 report.settlement.wallLevelsLost = 0
 refresh()
 assert(hasText("Ownership held") and not hasText("2 wall levels lost"))
+assert(not hasText("needs an escort"))
+report.settlement.claim.reason = "no_escort"
+refresh()
+assert(hasText("needs an escort") and not hasText("Count fell"))
+report.settlement.claim.reason = "escort_lost"
+refresh()
+assert(hasText("Too few guards") and not hasText("needs an escort"))
+report.settlement.claim.reason = nil
 report.status, result.loot, result.yielded = "retreated", {}, {}
 refresh()
 assert(hasText("They withdrew") and hasText("1 min ago") and not hasText("+6%"))

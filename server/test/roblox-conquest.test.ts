@@ -261,6 +261,66 @@ test("a surviving Count shakes the Realm of Power by a deterministic amount", as
   });
 });
 
+test("a lone Count can win the field and ride home without pressing a claim", async () => {
+  await withServer(async (context) => {
+    const army = { ...emptyArmy(), noble: 1 };
+    const { home, target, targetMax, defenderKingdomId } = await posedForConquest(context, {
+      share: 1, attackerHome: army, defenderGarrison: emptyArmy(),
+    });
+    const { settled, battle } = await attackAndSettle(context, "unescorted", home, target, army);
+    assert.equal(battle.outcome.winner, "attacker");
+    assert.equal(battle.outcome.attackerSurvivors.noble, 1);
+    assert.equal(settled.marches.find((m: any) => m.id === battle.marchId).army.noble, 1);
+    assert.equal(villageRow(context, target.id).kingdom_id, defenderKingdomId);
+    assert.equal(villageRow(context, target.id).realm_of_power, targetMax);
+    assert.ok(settled.notifications.some((n: any) => n.message.includes("needs an escort")));
+    assert.ok(!settled.notifications.some((n: any) => n.message.includes("Count fell")));
+    assert.deepEqual(battle.settlement.claim, { kind: "held", countsSpent: 0, reason: "no_escort" });
+    assert.deepEqual((await context.state(DEFENDER_ID)).battleSessions[0].settlement, battle.settlement);
+    context.advance(RETURN_MS);
+    const delivered = await context.state(ATTACKER_ID);
+    assert.equal(delivered.world.villages.find((v: any) => v.id === home.id).army.noble, 1);
+  });
+});
+
+test("losing half the escort prevents a claim even on a field victory", async () => {
+  await withServer(async (context) => {
+    const army = { ...emptyArmy(), noble: 2, spear: 2 };
+    const { home, target, targetMax } = await posedForConquest(context, {
+      share: 1, attackerHome: army, defenderGarrison: { ...emptyArmy(), spear: 2 },
+    });
+    const { settled, battle } = await attackAndSettle(context, "half-escort", home, target, army);
+    assert.equal(battle.outcome.winner, "attacker");
+    assert.equal(battle.outcome.attackerSurvivors.spear, 1);
+    assert.ok(battle.outcome.attackerSurvivors.noble > 0);
+    assert.deepEqual(battle.settlement.claim, { kind: "held", countsSpent: 0, reason: "escort_lost" });
+    assert.equal(villageRow(context, target.id).realm_of_power, targetMax);
+    const returning = settled.marches.find((m: any) => m.id === battle.marchId);
+    assert.equal(returning.army.noble, battle.outcome.attackerSurvivors.noble);
+    assert.ok(settled.notifications.some((n: any) => n.message.includes("Too few guards survived")));
+  });
+});
+
+test("a fallen Count never counts against the surviving escort", async () => {
+  await withServer(async (context) => {
+    const army = { ...emptyArmy(), noble: 2, spear: 3 };
+    const { home, target, targetMax } = await posedForConquest(context, {
+      share: 1, attackerHome: army, defenderGarrison: { ...emptyArmy(), spear: 2 },
+    });
+    const { settled, battle } = await attackAndSettle(context, "two-of-three", home, target, army);
+    assert.equal(battle.outcome.winner, "attacker");
+    assert.equal(battle.outcome.attackerSurvivors.spear, 2);
+    assert.equal(battle.outcome.attackerSurvivors.noble, 1);
+    assert.equal(battle.settlement.claim.kind, "shaken");
+    assert.equal(battle.settlement.claim.countsSpent, 1);
+    assert.equal(battle.settlement.claim.remaining, Number(villageRow(context, target.id).realm_of_power));
+    assert.ok(battle.settlement.claim.remaining < targetMax);
+    const returning = settled.marches.find((m: any) => m.id === battle.marchId);
+    assert.equal(returning.army.noble, 0);
+    assert.equal(returning.army.spear, 2);
+  });
+});
+
 test("a battle from before settlement receipts keeps its replay without an invented claim", async () => {
   await withServer(async (context) => {
     const { home, target } = await posedForConquest(context, {

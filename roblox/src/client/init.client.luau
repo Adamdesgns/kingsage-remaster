@@ -1843,7 +1843,7 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 	sectionHeader(scroll, nextOrder(), string.format("NOBLEMEN  ·  %d on hand", noblesOnHand))
 	if noblesOnHand < 1 then
 		noteRow(scroll, nextOrder(),
-			"Only a surviving Count can break a settlement's hold on itself. He needs an Academy standing, costs a fortune, and dies if half his escort does.", 56)
+			"Train a Count at the Academy. To press a claim, he must survive with more than half his escort.", 56)
 		actionRow(scroll, nextOrder(), Buildings.NOBLE_PRESET.label, "Recruit", Color3.fromRGB(85, 70, 30), function()
 			invokeQueue({
 				kind = "recruit",
@@ -2062,6 +2062,11 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 				table.insert(lines, string.format("Hold after battle · %d → %d / %d", claim.before, claim.remaining, claim.maximum))
 			elseif claim.kind == "held" then
 				table.insert(lines, "Ownership held")
+				if claim.reason == "no_escort" then
+					table.insert(lines, "A Count needs an escort to claim land.")
+				elseif claim.reason == "escort_lost" then
+					table.insert(lines, "Too few guards survived to press a claim.")
+				end
 			end
 			if claim.countsSpent == 1 then table.insert(lines, "One Count used") end
 			local wall = settlement.wallLevelsLost
@@ -2096,7 +2101,7 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 	end
 
 	-- --- the herald: the realm's notifications, finally shown to the player
-	-- who earned them. Every "X reached level N" / "Your Count fell" line was
+	-- who earned them. Every "X reached level N" / "No claim" line was
 	-- written to the database and never rendered anywhere (audit matrix M).
 	sectionHeader(scroll, nextOrder(), "THE HERALD")
 	local notices = (snapshot and snapshot.notifications) or {}

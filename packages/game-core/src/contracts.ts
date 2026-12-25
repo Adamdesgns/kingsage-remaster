@@ -205,7 +205,7 @@ export type BattleOutcome = {
 /** Historical facts from the settlement transaction. A hold here means
  * ownership at this battle, never a prediction about the current ruler. */
 export type BattleClaim =
-  | { kind: "held"; countsSpent: 0 }
+  | { kind: "held"; countsSpent: 0; reason?: "no_escort" | "escort_lost" }
   | { kind: "shaken"; before: number; remaining: number; maximum: number; countsSpent: number }
   | { kind: "captured"; before: number; remaining: 0; maximum: number; countsSpent: number; newHold: number };
 
