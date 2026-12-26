@@ -21,6 +21,7 @@ type Rig = {
 	still: {BasePart}, parts: {BasePart}, rest: {CFrame}, localPose: {CFrame}, poses: {CFrame},
 	shoulder: Vector3, elbow: Vector3, hand: Vector3, joint: Vector3, wrist: Vector3,
 	offer: number, alert: number, yaw: number, pitch: number, near: boolean,
+	asked: boolean?, returnedAt: number?, lean: number?,
 	gallery: any?, display: {BasePart}?, offsets: {[number]: CFrame}?,
 }
 
@@ -78,14 +79,42 @@ local function pivot(center: Vector3, rotation: CFrame): CFrame
 	return cf(center) * rotation * cf(-center)
 end
 
-local function perform(rig: Rig, world: Workspace, eye: Vector3, danger: boolean, dt: number)
+-- One prompt-bound answer per return. Check only after the owner, costume
+-- and camera gates. A closed table may re-enable this same installed prompt.
+type Welcome = (ProximityPrompt) -> boolean
+local function acknowledge(rig: Rig, root: BasePart, look: boolean, t: number, welcome: Welcome): number?
+	if not look or (root.CFrame.Position-rig.anchor.Position).Magnitude > rig.prompt.MaxActivationDistance then
+		rig.returnedAt = nil
+		return nil
+	end
+	if not rig.asked then
+		rig.asked = true
+		local ok, accepted = pcall(welcome, rig.prompt)
+		if ok and accepted == true then rig.returnedAt = t end
+	end
+	local start = rig.returnedAt
+	if not start then return nil end
+	local age = t - start
+	if age >= 0 and age < 1.9 then return age end
+	rig.returnedAt = nil
+	return nil
+end
+
+local function perform(rig: Rig, world: Workspace, eye: Vector3, danger: boolean, dt: number,
+	root: BasePart, welcome: Welcome?)
 	local t = world:GetServerTimeNow()
 	local point = rig.anchor:PointToObjectSpace(eye)
 	local range = math.sqrt(point.X^2 + point.Z^2)
 	rig.near = point.Z > (if rig.near then 0.4 else 1.0) and range < (if rig.near then 13.5 else 12)
 	local look = rig.near and rig.prompt.Enabled and not danger
 	local step = math.min(dt,0.10)
-	local target = if look then 1 else 0
+	local age: number? = nil
+	if welcome then
+		if rig.asked and not rig.prompt.Enabled then rig.asked = nil end
+		if rig.returnedAt or (look and not rig.asked) then age = acknowledge(rig, root, look, t, welcome) end
+	end
+	-- The eyes lead the original arm movement. No extra reach or new grip.
+	local target = if look and (not age or age >= 0.18) then 1 else 0
 	rig.offer += math.clamp(target-rig.offer, -step*1.7, step*1.45)
 	rig.alert += math.clamp((if danger then 1 else 0)-rig.alert, -step*1.1, step*1.84)
 	-- Clear the bent ironwork to her right before the shield rises.
@@ -102,11 +131,30 @@ local function perform(rig: Rig, world: Workspace, eye: Vector3, danger: boolean
 	elseif look then
 		yaw = math.clamp(math.atan2(point.X,point.Z),-0.64,0.64)
 		pitch = math.clamp(math.atan2(1.39-point.Y,range),-0.12,0.18)
+		if age then
+			-- Study the brass pin as it comes up, meet the visitor's
+			-- gaze again, then give one small nod with the iron still held.
+			local study = 1 - ease((age - 0.73)/0.27)
+			yaw += (0.17 - yaw) * study
+			pitch += (0.26 - pitch) * study
+			local nod = ease((age - 1.25)/0.20) * (1 - ease((age - 1.54)/0.24))
+			pitch += (0.22 - pitch) * nod
+		end
 	end
 	local blend = 1-math.exp(-6*step)
 	rig.yaw += math.clamp((yaw-rig.yaw)*blend,-2.35*step,2.35*step)
 	rig.pitch += (pitch-rig.pitch)*blend
-	local head = pivot(v(0,0.83,0.03), turn(0,rig.yaw,0)*turn(rig.pitch,0,0))
+	-- Lift the plait off the shoulder when she turns toward her free
+	-- hand. A small forward lean keeps it clear during the deeper dip.
+	local tilt = if rig.yaw > 0.13 then math.min((rig.yaw-0.13)*0.8, 0.21) else 0
+	local head = pivot(v(0,0.83,0.03), turn(0,rig.yaw,0)*turn(rig.pitch,0,tilt))
+	if age or rig.lean then
+		local before = rig.lean or 0
+		local lean = math.clamp(if age then math.max(0,rig.pitch)*0.80 else 0,
+			before - step*0.90, before + step*1.35)
+		rig.lean = if lean > 0 then lean else nil
+		head = cf(0,0,lean) * head
+	end
 
 	-- The elbow moves with the shoulder. Give the forearm and wrist their
 	-- own rotations about the two new joint positions, never a sliding hand.
@@ -151,7 +199,7 @@ local function intact(rig: Rig): boolean
 end
 
 function Acting.start(run: RunService, world: Workspace, details: {[string]: Model}, player: Player,
-	current: () -> any, warning: (any, string) -> boolean)
+	current: () -> any, warning: (any, string) -> boolean, welcome: Welcome?)
 	local gallery: any = nil
 	if run.IsStudio and run:IsStudio() then
 		local module = script.Parent:FindFirstChild("ElinGallery")
@@ -228,7 +276,7 @@ function Acting.start(run: RunService, world: Workspace, details: {[string]: Mod
 			end
 			local head = character:FindFirstChild("Head")
 			local eye = if head and head:IsA("BasePart") then head.CFrame.Position else root.CFrame.Position + v(0,1.5,0)
-			perform(active, world, eye, danger, dt)
+			perform(active, world, eye, danger, dt, root, welcome)
 			return
 		end
 		if rig or seen then clear() end

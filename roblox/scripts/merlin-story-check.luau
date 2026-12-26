@@ -281,6 +281,11 @@ local selection: any = { GetGuiInset = function() return rb.Vector2.new(0, 36), 
 local promptEvent, shown, warning, resize = signal(), signal(), signal(), signal()
 local services = { GuiService = selection, UserInputService = input, ProximityPromptService = { PromptTriggered = promptEvent, PromptShown = shown } }
 local camera = { ViewportSize = rb.Vector2.new(360, 780), GetPropertyChangedSignal = function() return resize end }
+local replaced = signal()
+function world:GetPropertyChangedSignal(key)
+	assert(key == "CurrentCamera")
+	return replaced
+end
 world.CurrentCamera = camera
 local battleCall = { Visible = false, GetPropertyChangedSignal = function() return warning end }
 local latest: any = { status = "online", snapshot = { merlinMemory = memory } }
@@ -372,6 +377,13 @@ local env: any = {
 	UDim = rb.UDim, UDim2 = rb.UDim2, latest = latest, player = avatar, gui = gui, localDetails = { home = root },
 	battleCall = battleCall, toast = function(line) table.insert(info, line) end,
 }
+local expires, now = {}, 0
+env.GuiService = selection
+env.os = { clock = function() return now end }
+env.task = { delay = function(duration, callback)
+	assert(duration == 1.5)
+	table.insert(expires, callback)
+end }
 local holdings = { home = root }
 env.myVillage = function(id) return holdings[id] end
 env.openTableView = function(info)
@@ -402,9 +414,9 @@ local function exitTableView() leave() inTableView, practiceOpen = false, false 
 	section("invitation.ready = function()", "battleCall.Activated:Connect("),
 	"return function() interruptStory() refreshLocalPromptAvailability() end, function()",
 	section("if MerlinCouncil.isOpen() or (practiceOpen", "local now = nowServerSeconds()"),
-	"end, installPrivateDetail",
+	"end, installPrivateDetail, returnToElin, takeDawn",
 }, "\n")
-local refresh, quarterTick, installDetail = luau.load(bridge, { environment = env })()
+local refresh, quarterTick, installDetail, returnAtDawn, greet = luau.load(bridge, { environment = env })()
 local function find(name: string): any return gui:FindFirstChild(name, true) end
 local function node(name: string): any return assert(find(name), "Missing " .. name) end
 local function press(name: string)
@@ -415,7 +427,7 @@ end
 local function speak() promptEvent:fire(merlin, avatar) end
 local function closed()
 	assert(not find("MerlinCouncil") and not env.MerlinCouncil.isOpen())
-	assert(next(resize.listeners) == nil and next(input.InputBegan.listeners) == nil)
+	assert(next(resize.listeners) == nil and next(replaced.listeners) == nil and next(input.InputBegan.listeners) == nil)
 end
 root.VisibilityLayer, root.OwnerUserId, root.VillageId = "OwnerDetail", 99, "home"
 merlin.Enabled, oar.Enabled = true, true
@@ -617,6 +629,51 @@ avatar.CharacterRemoving:fire()
 assert(not env.practiceOpen and not env.inTableView)
 refresh()
 print("PASS  Captain Elin checks model, current owner and warning before practice and exits on respawn")
+do
+	local function atGate()
+		refresh()
+		promptEvent:fire(drill, avatar)
+		assert(env.practiceOpen)
+		returnAtDawn(drill)
+		assert(not env.inTableView and not env.practiceOpen)
+	end
+	-- The binding lasts only for this real local copy of the prompt.
+	atGate()
+	assert(greet(drill) and not greet(drill))
+	atGate()
+	assert(not greet(duplicate) and not greet(drill))
+	atGate()
+	now += 1.51
+	assert(not greet(drill))
+	atGate()
+	for i = 1, #expires - 1 do expires[i]() end
+	assert(greet(drill), "old dawn stole the next nod")
+	atGate()
+	expires[#expires]()
+	assert(not greet(drill))
+	atGate()
+	latest.snapshot.watchReports = {{status = "approaching"}}
+	refresh()
+	latest.snapshot.watchReports = nil
+	refresh()
+	assert(not greet(drill))
+	atGate()
+	root.OwnerUserId = 99
+	assert(not greet(drill))
+	root.OwnerUserId = avatar.UserId
+	atGate()
+	stand(11)
+	assert(not greet(drill))
+	stand(4)
+	selection.ReducedMotionEnabled = true
+	atGate()
+	selection.ReducedMotionEnabled = false
+	assert(not greet(drill))
+	atGate()
+	avatar.CharacterRemoving:fire()
+	assert(not greet(drill))
+end
+print("PASS  returning at dawn is local, brief and cancelled by a warning, lost ground, owner, motion or respawn")
 speak()
 local train = node("MagicLesson")
 assert(train.Parent.Size.Y.Offset >= 44 and train.Size.Y.Scale == 1 and train.Size.X.Scale == 1)
@@ -1253,6 +1310,50 @@ for _, dim in { {320, 568}, {568, 320}, {390, 844}, {1024, 768} } do
 	assert(node("Prompt").LayoutOrder < node("Line").LayoutOrder)
 end
 print("PASS  story and verdict before optional art and side tales, fixed Ring Fort and Last Light on four displays")
+-- Studio can replace the camera as well as rotate it in place. The
+-- reader keeps the current page, its two choices and a reachable exit.
+do
+	local originalSize = camera.ViewportSize
+	local frame, leaf, close, road = node("MerlinCouncil"), node("Leaf"), node("CloseStory"), node("road")
+	local viewport = signal()
+	local nextCamera = { ViewportSize = rb.Vector2.new(320,568), GetPropertyChangedSignal = function(_, key)
+		assert(key == "ViewportSize")
+		return viewport
+	end }
+	local function onScreen(view)
+		assert(frame == node("MerlinCouncil") and close == node("CloseStory") and road == node("road"))
+		local side = frame.Position.X.Offset + leaf.Position.X.Offset + frame.Size.X.Offset + leaf.Size.X.Offset
+		local bottom = frame.Position.Y.Offset + leaf.Position.Y.Offset + frame.Size.Y.Offset + leaf.Size.Y.Offset
+		local x = side + close.Position.X.Offset
+		local y = bottom + road.Position.Y.Offset
+		assert(x >= 0 and x + close.Size.X.Offset <= view.X, "Close is outside the active viewport")
+		assert(y >= 36 and y + road.Size.Y.Offset <= view.Y - 12, "Choices are outside the active viewport")
+	end
+	world.CurrentCamera = nextCamera
+	replaced:fire()
+	onScreen(nextCamera.ViewportSize)
+	assert(next(resize.listeners) == nil)
+	camera.ViewportSize = rb.Vector2.new(568,320)
+	resize:fire()
+	onScreen(nextCamera.ViewportSize)
+	nextCamera.ViewportSize = camera.ViewportSize
+	viewport:fire()
+	onScreen(nextCamera.ViewportSize)
+	nextCamera.ViewportSize = rb.Vector2.new(320,568)
+	viewport:fire()
+	world.CurrentCamera = nil
+	replaced:fire()
+	assert(next(viewport.listeners) == nil)
+	world.CurrentCamera = camera
+	replaced:fire()
+	onScreen(camera.ViewportSize)
+	press("CloseStory")
+	closed()
+	assert(merlin.Enabled)
+	camera.ViewportSize = originalSize
+end
+print("PASS  new camera, old viewport ignored, both phone directions, transient gap, one-tap close")
+speak()
 local stale = node("CloseStory")
 battleCall.Visible = true
 warning:fire()

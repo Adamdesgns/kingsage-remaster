@@ -157,11 +157,11 @@ local function newController()
 	end, function() table.insert(refreshes, true) end)
 	return controller, sent, callbacks, refreshes
 end
-local function build(controller, width, board)
+local function build(controller, width, board, returnToElin)
 	local root = instance("ScrollingFrame")
 	root.Parent = instance("Frame")
 	root.AbsoluteSize = roblox.Vector2.new(width, 700)
-	controller:build(root, function() controller:hide() end, board)
+	controller:build(root, function() controller:hide() end, board, returnToElin)
 	return root
 end
 -- Slow regression sweep, run once per full offline verification. For each
@@ -1415,6 +1415,13 @@ for _, width in { 320, 390 } do
 		local count = #sent
 		local oldReports = fingerprint(c.trial.waves)
 		local firstScout = if width == 320 then 1 else 2
+		local captain, visits = { Name = "TrainDefense" }, 0
+		if width == 320 then c.originPrompt = captain end
+		local function returnToElin(prompt)
+			assert(prompt == captain)
+			visits += 1
+			c:hide()
+		end
 		local watch = find(build(c, width), "NightWatch")
 		watch.Activated:Fire()
 		for call = 1, 2 do
@@ -1441,7 +1448,8 @@ for _, width in { 320, 390 } do
 			assert(not c.busy and #sent == count)
 			if width == 320 then
 				old.Activated:Fire()
-				local retry = build(c, width)
+				local retry = build(c, width, nil, returnToElin)
+				assert(not text(retry, "Return to Elin"))
 				assert(text(retry, "Try the other post") and text(retry, "FORT TAKEN"))
 				assert(not text(retry, "The practice fort is yours.") and not text(retry, "Hear the second scout"))
 				assert(c.result == results[lose .. wave] and not text(retry, "DAWN AT RING FORT"))
@@ -1452,7 +1460,8 @@ for _, width in { 320, 390 } do
 			find(rejoin, win).Activated:Fire()
 			assert(rejoin.CanvasPosition.Y == 0, "the old report scroll hid the scout's verdict")
 			omitArt = width == 390
-			local review = build(c, 232)
+			local review = build(c, 232, nil, returnToElin)
+			assert((text(review, "Return to Elin") ~= nil) == (call == 2 and width == 320))
 			old.Activated:Fire()
 			assert(c.result == results[win .. wave] and text(review, "FORT HELD"))
 			assert(text(review, if wave == 1 then "last line" else "No one got through"))
@@ -1464,10 +1473,22 @@ for _, width in { 320, 390 } do
 			if call == 1 then press("NextScout") end
 		end
 		if width == 390 then
+			press("ResetPracticeSiege")
+			assert(c.trial.drill.wave == 1 and not c.result and not c.trial.waves[2] and not c.trial.drill.watch)
 			press("BackToWar")
-			assert(not c.trial and not c.result and fingerprint(c:_request()) == original)
-			assert(c:beginDefense())
+			assert(visits == 0)
+		else
+			local old = find(build(c, width, nil, returnToElin), "ReturnToElin")
+			local fresh = find(build(c, width, nil, returnToElin), "ReturnToElin")
+			assert(dimension(fresh, "Y", 700) >= 44)
+			old.Activated:Fire()
+			assert(visits == 0)
+			fresh.Activated:Fire()
+			fresh.Activated:Fire()
+			assert(visits == 1)
 		end
+		assert(#sent == count and not c.trial and not c.result and not c.originPrompt and fingerprint(c:_request()) == original)
+		assert(c:beginDefense())
 		pass("Elin's night watch, " .. width .. "px, two scouts from the original reports, no extra dispatch")
 	else
 		assert(not text(build(c, width), "Take the night watch"), "inconclusive reports opened the watch")

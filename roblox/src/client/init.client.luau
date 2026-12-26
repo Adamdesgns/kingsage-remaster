@@ -177,7 +177,7 @@ end
 -- Owner copies can arrive before the HUD and the first valid snapshot.
 -- Keep story prompts unavailable until the real warning checks are bound.
 local invitation = { ready = function(): boolean return false end, oar = nil :: ProximityPrompt?,
-	bell = nil :: ProximityPrompt? }
+	bell = nil :: ProximityPrompt?, dawn = nil :: { prompt: ProximityPrompt, expires: number }? }
 
 local function hookLocalPrompt(prompt: ProximityPrompt)
 	prompt.Enabled = latest.status == "online" and not latest.outdated and not inTableView
@@ -249,6 +249,7 @@ end
 local function refreshLocalPromptAvailability()
 	local enabled = latest.status == "online" and not latest.outdated and not inTableView
 	local offered = invitation.ready()
+	if not offered then invitation.dawn = nil end
 	for _, detail in localDetails do
 		for _, descendant in detail:GetDescendants() do
 			if descendant:IsA("ProximityPrompt") then
@@ -1695,6 +1696,27 @@ local function inStoryRange(prompt: ProximityPrompt): boolean
 	return ((rest or anchor.Position) - root.Position).Magnitude <= prompt.MaxActivationDistance
 end
 
+-- An optional greeting on the very same owner's copy. Leaving the table
+-- is complete even when the actor, the prompt or the motion is unavailable.
+local function returnToElin(prompt: ProximityPrompt)
+	if not inTableView or not practiceOpen or practiceSiege.originPrompt ~= prompt or prompt.Name ~= "TrainDefense" then return end
+	exitTableView()
+	if not invitation.ready() or not prompt.Enabled or not inStoryRange(prompt)
+		or GuiService.ReducedMotionEnabled or not prompt:FindFirstAncestor("CaptainElin") then return end
+	local cue = { prompt = prompt, expires = os.clock() + 1.5 }
+	invitation.dawn = cue
+	task.delay(1.5, function()
+		if invitation.dawn == cue then invitation.dawn = nil end
+	end)
+end
+
+local function takeDawn(prompt: ProximityPrompt): boolean
+	local cue = invitation.dawn
+	invitation.dawn = nil
+	return cue ~= nil and cue.prompt == prompt and os.clock() < cue.expires and invitation.ready()
+		and not GuiService.ReducedMotionEnabled and prompt.Enabled and inStoryRange(prompt)
+end
+
 local function openTableTraining(villageId: string, defend: boolean)
 	if not inTableView or activeTab ~= "war" or practiceOpen or latest.status ~= "online" or latest.outdated
 		or not latest.snapshot or dangerPending() then return end
@@ -2454,7 +2476,7 @@ function buildTablePanel()
 			practiceOpen = false
 			practiceSiege:hide()
 			buildTablePanel()
-		end, board)
+		end, board, returnToElin)
 	elseif activeTab == "war" then
 		buildWarTab(scroll, village, villageId)
 	elseif activeTab == "map" then
@@ -2993,6 +3015,7 @@ game:GetService("ProximityPromptService").PromptShown:Connect(function(prompt: P
 	end
 end)
 player.CharacterRemoving:Connect(function()
+	invitation.dawn = nil
 	MerlinCouncil.close()
 	if inTableView and practiceOpen then exitTableView() end
 	if inBattleView then
@@ -3011,6 +3034,7 @@ game:GetService("ProximityPromptService").PromptTriggered:Connect(function(promp
 		return
 	end
 	if not invitation.ready() or not inStoryRange(prompt) then return end
+	invitation.dawn = nil
 	local function train()
 		if not invitation.ready() or not inStoryRange(prompt) then return end
 		local home = ownerDetailRoot(prompt)
@@ -3428,7 +3452,7 @@ do
 		if not keeper then return function() end end
 		return module.start(RunService, workspace, localDetails, player, function()
 			return if viewingMarsh() and not MerlinCouncil.isOpen() then actingSnapshot else nil
-		end, require(keeper).warning)
+		end, require(keeper).warning, takeDawn)
 	end)
 	attach("SaltmarshCurrent", function(module)
 		local ledger = gui:FindFirstChild("Herald")

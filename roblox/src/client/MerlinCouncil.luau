@@ -37,6 +37,7 @@ local muted = Color3.fromRGB(192, 201, 220)
 local selected: ProximityPrompt? = nil
 local container: Frame? = nil
 local cleanup: { RBXScriptConnection } = {}
+local viewport: RBXScriptConnection? = nil
 local originalSelection: GuiObject? = nil
 local revision = 0
 
@@ -127,6 +128,7 @@ function Council.close()
 	selected, container = nil, nil
 	for _, connection in cleanup do connection:Disconnect() end
 	table.clear(cleanup)
+	if viewport then viewport:Disconnect(); viewport = nil end
 	local current = GuiService.SelectedObject
 	if current and current:IsDescendantOf(frame) then
 		GuiService.SelectedObject = if originalSelection and originalSelection.Parent then originalSelection else nil
@@ -151,8 +153,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 	end
 	local rack = prompt.Name == "ReadBell"
 	if not carving and not rack and prompt.Name ~= "MeetMerlin" then return false end
-	local camera = workspace.CurrentCamera
-	if not camera or container then return false end
+	if not workspace.CurrentCamera or container then return false end
 	local story = if rack then nil else Story.begin(memory, carving)
 	if not rack and not story then return false end
 	local chapter = if carving or rack then nil else Beacon.begin(lantern, Story.time)
@@ -202,6 +203,8 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		relief.Size = UDim2.new(1, -8, 0, math.clamp(math.floor(width * 0.43), 76, cap))
 	end
 	local function resize()
+		local camera = workspace.CurrentCamera
+		if not camera or container ~= frame then return end
 		local a, b = GuiService:GetGuiInset()
 		local size = camera.ViewportSize - a - b
 		local width = math.clamp(math.floor(size.X) - 20, 1, 464)
@@ -212,8 +215,18 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		local relief = frame:FindFirstChild("Crossing", true) or frame:FindFirstChild("ChairRelief", true)
 		if relief and relief:IsA("Frame") then fitRelief(relief) end
 	end
-	resize()
-	table.insert(cleanup, camera:GetPropertyChangedSignal("ViewportSize"):Connect(resize))
+	-- Respawn and device changes may replace the Camera without resizing
+	-- its predecessor. Keep the page, focus and scroll while it changes.
+	local function trackCamera()
+		if container ~= frame then return end
+		if viewport then viewport:Disconnect(); viewport = nil end
+		local camera = workspace.CurrentCamera
+		if not camera then return end
+		viewport = camera:GetPropertyChangedSignal("ViewportSize"):Connect(resize)
+		resize()
+	end
+	table.insert(cleanup, workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(trackCamera))
+	trackCamera()
 	table.insert(cleanup, prompt.Destroying:Connect(function()
 		if selected == prompt then Council.close() end
 	end))

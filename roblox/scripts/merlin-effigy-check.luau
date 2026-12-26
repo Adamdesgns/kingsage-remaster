@@ -8,6 +8,7 @@ local new, cf, v = r.Instance.new, r.CFrame.new, r.Vector3.new
 local tweens, modules = {}, {}
 local services = {
 	Lighting = {},
+	GuiService = { ReducedMotionEnabled = false },
 	TweenService = { Create = function(_, item, info, goal)
 		return { Play = function()
 			table.insert(tweens, { item = item, info = info, goal = goal })
@@ -96,9 +97,17 @@ for _, origin in { cf(), cf(-810, 15, 725) * r.CFrame.Angles(0, math.rad(133), 0
 	checkView(idle, source, false)
 	assert(#tweens == 0 and not idle:FindFirstChild("AmberPulse"))
 	local rest = idle.Ambient
+	-- The preference can change between casts without reloading the module.
+	services.GuiService.ReducedMotionEnabled = true
+	effigy.mount(frame, source, true)
+	local still = assert(frame:FindFirstChild("MerlinPortrait"))
+	assert(#tweens == 0 and not still:FindFirstChild("AmberPulse"), "Pulse during reduced motion")
+	assert(still.Ambient == rest and still:FindFirstChild("Face"))
+	checkView(still, source, false)
+	services.GuiService.ReducedMotionEnabled = false
 	effigy.mount(frame, source, true)
 	local cast = assert(frame:FindFirstChild("MerlinPortrait"))
-	assert(cast ~= idle and #frame:GetChildren() == 2 and border.Parent == frame)
+	assert(cast ~= idle and cast ~= still and #frame:GetChildren() == 2 and border.Parent == frame)
 	checkView(cast, source, true)
 	assert(#tweens == 2 and cast.Ambient.R > rest.R and cast.Ambient.B < rest.B)
 	local halo = cast.AmberPulse
@@ -110,5 +119,5 @@ for _, origin in { cf(), cf(-810, 15, 725) * r.CFrame.Angles(0, math.rad(133), 0
 	effigy.mount(frame, nil, false)
 	assert(#frame:GetChildren() == 1 and border.Parent == frame)
 	table.clear(tweens)
-	print("PASS  private Merlin portrait, projected face and staff, finite amber pulse, remount and removal")
+	print("PASS  private Merlin portrait, projected face and staff, reduced and regular casts, remount and removal")
 end

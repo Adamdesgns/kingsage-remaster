@@ -1,18 +1,26 @@
 # Field test • The Thirteenth Chair
 
-**Build target** — `feat/road-to-saltmarsh-codex` after `61edaee`. Use [the handback](../../HANDBACK.md) for a disposable start. [The roadmap](2026-12-25-kingsmarch-living-world.md) distinguishes this exercise from the separate fixed-fort branch.
+**Build target** · Use the reviewed revision of `feat/merlin-siege-codex` from the [private Studio handback](saltmarsh/HANDBACK.md). Follow [The Watch at Saltmarsh](2026-12-25-the-watch-at-saltmarsh.md) for the current build order. This branch contains both the crossing and Ring Fort. Score them separately.
 
 **Question** — After hearing Merlin, can an unfamiliar player explain when to choose the woods, keep troops home and recognize the difference between an old story and a real march?
 
 ## Preparation
 
-- Record checkout SHA, server build, world seed, place file, local or hosted environment, device, resolution, input, poll settings, clock overrides and whether AI is active. Use test identities only.
-- Use an isolated development world and the normal player-controlled place. The Windows dev launcher can stop a local process on port 4178. Give any existing session time to finish. The self-driving demo can mask a bad interaction.
+- Record checkout SHA, server build, local seed, place, device class, resolution, input, poll settings, clock overrides and whether AI is active. Use only the unpublished loopback drill and synthetic Studio seats.
+- Use **Multiplayer Test.cmd** from the reviewed kit. Let the launcher reserve the shared Studio turn. If a Studio session, reservation or loopback port is busy, leave it alone. The self-driving demo can mask a bad interaction.
 - Capture actual gameplay, server receipts and only the participant views relevant to the exercise. Never publish a local configuration, private roster, chat, real identity or credential.
 - The default dev seed is a powerful starting army for testing. Do not cite its gameplay as evidence that the planned beginner city is balanced or protected. Use the first keep to test its authored road.
 - Use the same starting state for each comparison. Capture observations before evaluating them. A visible prompt proves only that a prompt appeared.
 
-## Uncoached pass
+## Separate Ring Fort check
+
+Keep the [G-01 requirements](2026-09-07-player-first-decisions.md) separate from the chair story below. For an approved uncoached session, begin with five unfamiliar participants on the same revision. Use a fresh synthetic seat for each. Do not show the walkthrough, the answer key or someone else's attempt. Ask each person to try the fort, change one route, predict what will change and explain what happened. Ask how their city army was affected.
+
+Record one anonymous row per session. Include input, screen size, elapsed time, invalid submissions, help requests, whether anyone coached them, completion or abandonment, prediction, observed change, explanation and city troop answer. Retain only sanitized evidence. Four of the five must each complete the exercise without coaching **and** explain the changed route. All five must know the drill spends no city troops. A simulated seat or an automated run cannot act as a person.
+
+For the controlled follow-up, inspect the three squad routes, a rejected plan, a failed attempt, reset, a successful retry and a pair differing at just one bend. Verify that an open gate allows entry and a downed tower alone does not. Collect the physical phone, interruption and native Studio checks separately. The headcount alone cannot clear this gate.
+
+## Uncoached chair pass
 
 Read only this instruction to the participant.
 
@@ -35,7 +43,7 @@ The first proposed usability target is four of five unfamiliar players explainin
 | M07 | Turn away, respawn, unload a landmark, lose the session, then reconnect | No stranded panel or stuck selection. When eligible, interact again from the first page. A missing memory never gives fabricated times |
 | M08 | Receive a legitimate watch warning while the story is open | Story closes. The warning is actionable if a lawful recall is still possible. No alert is silently consumed by the book |
 | M09 | Scout in the test world, review All, then Half. Switch between Road and Woods | Guard warning changes to the actual difference in seconds where applicable. No commitment from Review. A new owner or scout report invalidates confirmation |
-| M10 | Drop the response after the test world accepts a launch | The player sees an unconfirmed action if all receipt attempts fail. Check actual march count and roster before pressing anything again. Preserve the original ID in the test log |
+| M10 | Use the [isolated lost-reply regression](2026-12-25-saltmarsh-studio-drill.md) for a committed order. Leave the native session connected | The player sees an unconfirmed action if all receipt attempts fail. Check actual march count and roster before pressing anything again. Preserve the original ID in the test log |
 | M11 | Repeat a request with the original ID, separately simulate a version conflict and change the home guard by one | One recorded effect for the repeated ID. A changed guard that leaves the rounded attack identical still requires review |
 | M12 | Bring the book up just as a building finishes and the owner detail refreshes | At most one scholar, one available prompt, a usable close path and the actual completed building after republish |
 
@@ -54,7 +62,7 @@ Arrange an attacker, defender and uninvolved observer across independent session
 
 | Field | Record |
 |---|---|
-| Date, revision, device and reviewer | Pending actual session |
+| Date, revision, device class and anonymous run number | Pending actual session |
 | Scenario and prediction | Write before pressing the button |
 | First observed divergence and timestamp | Include adjacent control and no-input run |
 | Evidence | Participant view, server receipt, return or reconnect view |

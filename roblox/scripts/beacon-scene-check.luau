@@ -4,6 +4,7 @@
 local fs, luau = require("@lune/fs"), require("@lune/luau")
 local r = require("@lune/roblox")
 local tweens = {}
+local gui = { ReducedMotionEnabled = false }
 local tweenService = { Create = function(_, item, duration, goal)
 	return { Play = function()
 		assert(duration > 0 and duration < 1, "Expected a short, finite spell")
@@ -11,7 +12,11 @@ local tweenService = { Create = function(_, item, duration, goal)
 	end }
 end }
 local scene = luau.load(fs.readFile("roblox/src/client/BeaconScene.luau"), { environment = {
-	game = { GetService = function(_, name) assert(name == "TweenService"); return tweenService end },
+	game = { GetService = function(_, name)
+		if name == "GuiService" then return gui end
+		assert(name == "TweenService")
+		return tweenService
+	end },
 	Instance = r.Instance, CFrame = r.CFrame, Vector3 = r.Vector3, Vector2 = r.Vector2,
 	UDim = r.UDim, UDim2 = r.UDim2, Color3 = r.Color3, Enum = r.Enum,
 	ColorSequence = r.ColorSequence, ColorSequenceKeypoint = r.ColorSequenceKeypoint,
@@ -28,7 +33,13 @@ local function check(width: number)
 	border.Parent = parent
 	local maxParts = 0
 	local idle
-	for _, trial in { "unlit", "oak", "ash", "unknown", "unlit" } do
+	-- A player may change motion settings without leaving the chapter.
+	for _, cast in {
+		{ id = "unlit" }, { id = "oak" }, { id = "oak", still = true },
+		{ id = "ash", still = true }, { id = "ash" }, { id = "unknown" }, { id = "unlit" },
+	} do
+		local trial = cast.id
+		gui.ReducedMotionEnabled = cast.still == true
 		table.clear(tweens)
 		local lit = if trial == "unlit" then nil else trial
 		local points = scene.mount(parent, lit)
@@ -57,12 +68,13 @@ local function check(width: number)
 				end
 			end
 		end
-		local parts, flames = 0, 0
+		local parts, flames, effects = 0, 0, 0
 		for _, item in view:GetDescendants() do
 			if item == camera then continue end
 			assert(item:IsA("BasePart") and item.Parent == view and item.Anchored)
 			assert(not item.CanCollide and not item.CanTouch and not item.CanQuery)
 			parts += 1
+			if item.Name:find("Spark") or item.Name:find("Glow") then effects += 1 end
 			if item.Name:find("Flame") then
 				flames += 1
 				assert(item.Name == trial .. "Flame" and item.Material == r.Enum.Material.Neon)
@@ -87,7 +99,9 @@ local function check(width: number)
 			assert(u >= 32 and u + 32 < width and w >= 32 and w + 62 <= 136, "Tap zone clipped")
 		end
 		local active = trial == "oak" or trial == "ash"
-		assert(#tweens == (if active then 4 else 0) and flames == (if active then 4 else 0))
+		local expected = if active and not gui.ReducedMotionEnabled then 4 else 0
+		assert(#tweens == expected and effects == expected, "Flare must follow the current motion setting")
+		assert(flames == (if active then 4 else 0), "A lit beacon must keep its four static flames")
 		for _, name in { "oak", "ash" } do
 			assert((view[name .. "Rim"].Material == r.Enum.Material.Neon) == (name == trial))
 		end
@@ -106,7 +120,7 @@ local function check(width: number)
 			assert(xml == idle, "Unlit scene retained a previous cast")
 		end
 	end
-	print(string.format("PASS  Pendragon %dx136, both beacons projected, clean reset, %d parts at peak", width, maxParts))
+	print(string.format("PASS  Pendragon %dx136, both beacons projected, reduced and regular casts, clean reset, %d parts at peak", width, maxParts))
 end
 
 -- Narrow and wide phones with 52px total frame margins, plus the widest card.

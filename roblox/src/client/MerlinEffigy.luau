@@ -68,6 +68,9 @@ function Effigy.mount(parent: Frame, source: Model?, casting: boolean)
 	view.Parent = parent
 
 	if casting and amber then
+		-- Check each cast, after the still portrait is ready.
+		local ok, reduced = pcall(function() return game:GetService("GuiService").ReducedMotionEnabled end)
+		if ok and reduced then return end
 		local halo = amber:Clone()
 		halo.Name = "AmberPulse"
 		halo.Transparency = 0.32

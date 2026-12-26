@@ -4,6 +4,15 @@
 
 [Production plan](2026-12-25-the-watch-at-saltmarsh.md) · [Practice playtest](kingsmarch-merlin-playtest.md) · [Gate register](2026-09-07-player-first-decisions.md)
 
+## Checkpoint after `cb170a3`
+
+**From the book to the gate.** A replacement camera left the open page bound to the previous viewport. In the 320-pixel portrait reproduction, the left edge of Close was already at x=438. In the other direction, both choices began below the 320-pixel screen. The panel now keeps the current leaf and tracks the new camera, including a gap with no camera. The old resize subscription retires on replacement and on exit.
+
+* Run `lune run roblox/scripts/merlin-story-check.luau` for replacements, rotated screens, a one-tap close and the return to Elin. Run `lune run roblox/scripts/merlin-effigy-check.luau` and `lune run roblox/scripts/beacon-scene-check.luau` for reduced motion. Recheck the next cast with the preference off. The portrait and lit flames carry the same information in either mode.
+* Run `node --experimental-strip-types --test server/test/merlin-trial.test.ts` for both scout calls, a wrong post, an old control, one return and the preserved free-practice draft. **Return to Elin** only appears after successfully answering both scouts in a lesson started with the captain. **Back to War** still works. No new order, account field, item, timer in the campaign or remote.
+* Run `lune run roblox/scripts/elin-acting-check.luau` for the physical greeting. The owner-side actor has 1.5 seconds to accept the cue on the original enabled prompt. The look, lift and nod use the existing batch. The normal pose and story remain available without optional motion. A warning always wins.
+* These are simulated controls, camera events and poses with the actual game modules. Record the [native repeat](saltmarsh/HANDBACK.md) separately. Phone reach, recognition of the gesture and the five unfamiliar players remain open.
+
 ## Checkpoint after `a7b739e`
 
 **Lost scout reply.** A stale second tap could spend the last spy. In an isolated two-spy world, the first launch committed, all three answers were withheld, and a tap after the two-second receipt window hit a version conflict. The old correction generated a fresh launch. Five HTTP posts produced two departures. With the correction guard the fourth post receives the conflict, the player sees the changed roster and the server refuses to dispatch a second party. The first scout is on the road, one remains at home, and the other seat's private march list is empty.

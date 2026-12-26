@@ -236,6 +236,107 @@ near(localPoint(actor.ShieldRim.CFrame.Position),low,"settled shield")
 assert((localPoint(actor.HingePin.CFrame.Position)-idle).Magnitude < .08)
 print("PASS  "..checked.." poses, connected shoulders, grip, braid and ironwork, two visitor sides, targeted warning, battle and reversal")
 
+-- The two scouts are already resolved. Only the exact local prompt can
+-- consume a short-lived invitation. A delayed callback has no say in poses.
+do
+	stop()
+	local calls = 0
+	local outcome: any = true
+	local function welcome(from)
+		calls += 1
+		assert(from == prompt and prompt.Enabled)
+		if outcome == "broken" then error("no welcome") end
+		return outcome
+	end
+	local function startVisit()
+		table.clear(previous)
+		stop = captain.start(run,world,details,player,current,warning,welcome)
+		advance(0.41)
+		connected()
+	end
+	local function facing()
+		return base:VectorToObjectSpace(actor.Face.CFrame.ZVector)
+	end
+	local function pin() return localPoint(actor.HingePin.CFrame.Position) end
+	stand(-4,6)
+	startVisit()
+	frames(2)
+	assert(calls == 1 and pin().Y < idle.Y+0.06 and facing().Y < -0.17, "lift preceded the glance")
+	frames(9)
+	local face = actor.Face.CFrame
+	assert(face.ZVector:Dot((actor.HingePin.CFrame.Position-face.Position).Unit) > 0.975, "missed the pin")
+	assert(pin().Y > idle.Y+0.53 and pin().Z > idle.Z+0.36)
+	frames(8)
+	assert(facing().X < -0.45 and facing().Y > -0.065, "did not meet the visitor's eye")
+	local heldAt = pin()
+	frames(5)
+	assert(facing().Y < -0.15 and (pin()-heldAt).Magnitude < 0.03, "no nod or hinge released")
+	frames(10)
+	assert(facing().Y > -0.04 and calls == 1)
+	-- Newest input wins, including cancellation a beat into the nod.
+	prompt.Enabled = false
+	frames(10)
+	prompt.Enabled = true
+	stand(8,3)
+	frames(23)
+	assert(calls == 2 and facing().X > .50 and facing().Y < -.11)
+	local dipped = facing().Y
+	snapshot = state("approaching","home")
+	frames(1)
+	assert(facing().Y > dipped+0.035 and facing().X < .51, "warning waited for nod")
+	frames(10)
+	near(localPoint(actor.ShieldRim.CFrame.Position),up,"warning interrupted nod")
+	snapshot = state()
+	frames(30)
+	assert(calls == 2 and math.abs(facing().Y) < .05 and pin().Y > idle.Y+.53)
+	stop()
+	untouched(rest)
+
+	-- No callback on a disabled prompt, an out-of-sphere visitor, the
+	-- back of the post, or during alert. Normal acting survives bad input.
+	stand(0,10.5)
+	startVisit()
+	stand(0,-4)
+	frames(1)
+	stand(-4,6)
+	snapshot = state("at_walls","home")
+	frames(2)
+	prompt.Enabled = false
+	snapshot = state()
+	frames(6)
+	assert(calls == 2)
+	outcome = "broken"
+	prompt.Enabled = true
+	frames(5)
+	assert(calls == 3 and facing().X < -0.3)
+	stop()
+	outcome = 1
+	startVisit()
+	frames(6)
+	assert(calls == 4 and facing().X < -.4, "truthy value accepted")
+	stop()
+	outcome = true
+	startVisit()
+	frames(4)
+	stand(-4,10)
+	frames(1)
+	stand(-4,6)
+	frames(19)
+	assert(calls == 5 and facing().Y > -.05, "replayed nod after leaving range")
+	settings.ReducedMotionEnabled = true
+	advance(0.1)
+	untouched(rest)
+	advance(0.41)
+	assert(calls == 5)
+	settings.ReducedMotionEnabled = false
+	stop()
+	untouched(sourceRest)
+	untouched(awayRest)
+	stop = captain.start(run,world,details,player,current,warning)
+	advance(.41)
+	print("PASS  guarded greeting, pin gaze, offer and single nod, immediate warning and range cancellation")
+end
+
 -- The copy, not its badge, controls the pose. Lose one gate at a time.
 local function resume()
 	advance(0.41)

@@ -153,11 +153,6 @@ function Scene.mount(parent: Frame, lit: string?)
 		piece(name .. "Banner", v(1.15, 1.96, 0.14), at(x, 1.48, z + 1.94), if side < 0 then rgb(50, 137, 132) else red)
 		if not hot then return end
 
-		-- The core stays alight after the short flare. Only the three cinders
-		-- and the expanding halo fade. Replacing the frame drops all of them.
-		local glow = piece(name .. "Glow", v(2, 2, 2), at(x, 5.4, z), rgb(255, 143, 47), neon) :: Part
-		glow.Shape, glow.Transparency = Enum.PartType.Ball, 0.48
-		TweenService:Create(glow, TweenInfo.new(0.62), { Size = v(6, 6, 6), Transparency = 1 }):Play()
 		local hearth = at(x, 4.42, z)
 		for _, half in { -1, 1 } do
 			local facing = turn(0, -half * quarter, 0)
@@ -166,6 +161,13 @@ function Scene.mount(parent: Frame, lit: string?)
 			local sideFire = hearth * turn(0, 0, -half * 0.46) * at(half * 0.42, 0.78, -0.06)
 			piece(name .. "Flame", v(0.96, 1.56, 0.89), sideFire * facing, rgb(255, 112, 25), neon, true)
 		end
+
+		-- Keep the lit rim and flames even when the moving flare is disabled.
+		local ok, reduced = pcall(function() return game:GetService("GuiService").ReducedMotionEnabled end)
+		if ok and reduced then return end
+		local glow = piece(name .. "Glow", v(2, 2, 2), at(x, 5.4, z), rgb(255, 143, 47), neon) :: Part
+		glow.Shape, glow.Transparency = Enum.PartType.Ball, 0.48
+		TweenService:Create(glow, TweenInfo.new(0.62), { Size = v(6, 6, 6), Transparency = 1 }):Play()
 		for i = -1, 1 do
 			local pose = hearth * at(i * 0.76, if i == 0 then 2.47 else 1.52, 0)
 			local spark = piece(name .. "Spark", v(0.17, 0.17, 0.17), pose, rgb(255, 221, 124), neon)

@@ -910,7 +910,7 @@ function Controller:reset()
 	self.requestToken += 1
 end
 
-function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame?)
+function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame?, returnToElin: ((ProximityPrompt) -> ())?)
 	self:_disconnectDrawing()
 	self.canvas = nil
 	self.routeLayer = nil
@@ -947,7 +947,14 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 			note.Name, self.statusLabel = "PracticeStatus", note
 			if self.result and self.result.outcome == "defenderWin" and drill.watch == 2 then
 				label(report, "DAWN AT RING FORT", 16, true).TextColor3 = Color3.fromRGB(255, 215, 145)
-				label(report, "Elin closes your hand around the bent hinge. “I kept it to remember the night I chose wrong. You read them both. The next watch is yours.”", 14)
+				label(report, "Elin turns the bent hinge in her palm. “I kept it to remember the night I chose wrong. You read them both. The next watch is yours.”", 14)
+				local origin = self.originPrompt
+				if origin and origin.Name == "TrainDefense" and returnToElin then
+					local leave = button(report, "Return to Elin", Color3.fromRGB(43, 94, 83), function()
+						if self.uiRevision == revision and self.originPrompt == origin and not self.drawing then returnToElin(origin) end
+					end)
+					leave.Name, leave.LayoutOrder = "ReturnToElin", 1
+				end
 			end
 		end
 	elseif trial then
