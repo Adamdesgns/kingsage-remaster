@@ -56,7 +56,7 @@ local function reject(code, message, status)
 end
 local attack = { kind = "attack", villageId = "home", targetVillageId = "salt",
 	route = "woods", musterDivisor = 2, expectedArmy = Buildings.musterFrom(army, false, 2) }
-local function send(request, responses, outcome, message, pulls)
+local function send(request, responses, outcome, message, pulls, localOnly: boolean?)
 	local player = { Name = "Warden" }
 	table.clear(posts)
 	table.clear(logs)
@@ -64,6 +64,7 @@ local function send(request, responses, outcome, message, pulls)
 	local result = service.queue(player, request)
 	assert(#posts == #responses and refetches == pulls, "unexpected retry or state pull")
 	assert(result.ok == (outcome == "accepted") and result.message == message, result.message)
+	if localOnly then assert(#logs == 0 and #posts == 0); return end
 	assert(#logs == 1 and logs[1]:find("[World] " .. outcome .. " ", 1, true), tostring(logs[1]))
 	for _, private in { player.Name, "home", "salt", message } do
 		assert(not logs[1]:find(private, 1, true), "the diagnostic included private order detail")
@@ -93,10 +94,53 @@ send(attack, { reject("SCOUT_REQUIRED", "Scout first.") }, "refused", "Scout fir
 send(attack, { reject("RATE_LIMITED", "Slow down.", 429) }, "refused", "Slow down.", 0)
 send(attack, { reject("WORLD_VERSION_CONFLICT", "World changed."), accept }, "accepted", "The army marches.", 2)
 assert(posts[1].commandId ~= posts[2].commandId)
-send({ kind = "battleOrder", battleId = "field", squad = "vanguard" },
-	{ reject("INVALID_ORDER", "The next valid battle order is sequence 2."), accept }, "accepted", "Order carried.", 1)
-assert(posts[1].command.payload.sequence == 1 and posts[2].command.payload.sequence == 2)
-print("PASS  confirmed acceptance, refusals, rate limit, version and field sequence retries")
+print("PASS  confirmed acceptance, refusals, rate limit and unrelated world version retry")
+
+local fieldChanged = "Field order refused. Review the order count before trying again."
+do
+	local open = state.battleSessions[1]
+	local current = { id = "bridge", status = "open", acceptedOrders = 0 }
+	state.battleSessions = { current }
+	local point = { kind = "battleOrder", battleId = "bridge", squad = "vanguard", expectedOrders = 0 }
+	local retreat = { kind = "battleRetreat", battleId = "bridge", expectedOrders = 0 }
+	for _, request in { point, retreat } do
+		send(request, { reject("INVALID_ORDER", "The next valid battle order is sequence 2.") }, "refused", fieldChanged, 1)
+		assert(posts[1].command.payload.sequence == 1 and posts[1].command.payload.expectedOrders == nil)
+		send(request, { reject("INVALID_ORDER", "Changed.") }, "refused", fieldChanged, 1)
+		assert(posts[1].command.payload.sequence == 1, "refusal advanced the field count")
+	end
+	current.acceptedOrders = 1
+	send(point, {}, "refused", fieldChanged, 0, true)
+	send(retreat, {}, "refused", fieldChanged, 0, true)
+	for _, forged in { -1, 0.5, 0/0, "1", false, 2, 9 } do
+		send({ kind = "battleOrder", battleId = "bridge", squad = "vanguard", expectedOrders = forged },
+			{}, "refused", fieldChanged, 0, true)
+	end
+	local fresh = table.clone(point)
+	fresh.expectedOrders = 1
+	send(fresh, { accept }, "accepted", "Order carried.", 1)
+	assert(posts[1].command.payload.sequence == 2)
+	send(fresh, {}, "refused", fieldChanged, 0, true) -- known receipt leads the last snapshot
+	-- The same player can review a newly confirmed count immediately.
+	-- Do not replay the previous retreat refusal on this new decision.
+	local player = { Name = "Warden" }
+	state.battleSessions = { { id = "ford", status = "open", acceptedOrders = 0 } }
+	local originalPull = modules.WorldSession.refetch
+	modules.WorldSession.refetch = function() state.battleSessions[1].acceptedOrders = 1 end
+	table.clear(posts)
+	replies = { reject("INVALID_ORDER", "The retreat must use sequence 2."), accept }
+	local leave = { kind = "battleRetreat", battleId = "ford", expectedOrders = 0 }
+	assert(not service.queue(player, leave).ok and #posts == 1)
+	assert(not service.queue(player, leave).ok and #posts == 1)
+	local reviewed = table.clone(leave)
+	reviewed.expectedOrders = 1
+	assert(service.queue(player, reviewed).ok and #posts == 2, "fresh retreat replayed the stale refusal")
+	assert(posts[1].command.payload.sequence == 1 and posts[2].command.payload.sequence == 2)
+	assert(not service.queue(player, reviewed).ok and #posts == 2)
+	modules.WorldSession.refetch = originalPull
+	state.battleSessions = { open }
+	print("PASS  stale taps, forged counts and retreat refusals never advance a slot. A fresh tap can.")
+end
 
 state.marches = { { id = "at-gate", targetVillageId = "salt", status = "awaiting_battle" } }
 local takeField = { kind = "battleOpen", marchId = "at-gate" }
@@ -305,8 +349,15 @@ local function recall()
 	return service.queue({ Name = "Warden" }, order)
 end
 column.army = { spear = 2, axe = 8 }
-replies = { accept }
-assert(recall().ok and #posts == 1 and posts[1].command.type == "march.cancel")
+local function recalled(id)
+	local turned = table.clone(column)
+	turned.status = "returning"
+	return true, 200, { type = "command.accepted", payload = { commandId = id, worldVersion = state.world.version + 1, march = turned } }
+end
+replies = { recalled }
+local acceptedRecall = recall()
+assert(acceptedRecall.ok and #posts == 1 and posts[1].command.type == "march.cancel")
+assert(acceptedRecall.message == "Recall accepted. The column turned back.")
 assert(posts[1].command.payload.expectedRecallKey == nil)
 column.army = { axe = 7, spear = 3 }
 assert(not recall().ok and #posts == 0, "an equal-sized change of roster reached the world")
@@ -319,7 +370,86 @@ column.kingdomId = "ours"
 replies = { reject("WORLD_VERSION_CONFLICT", "The watch has changed."), accept }
 local changed = recall()
 assert(not changed.ok and changed.message:find("Review") and #posts == 1, "a recall retried without renewed consent")
+table.clear(posts)
+local legacy = service.queue({ Name = "Warden" }, { kind = "marchCancel", marchId = column.id })
+assert(not legacy.ok and legacy.message:find("Review") and #posts == 1, "legacy recall auto-retried")
 print("PASS  a recall is bound to the actual column and never retried on a version conflict")
+
+-- A receipt proves that this column turned, never that it got home.
+-- A matching command ID alone cannot rescue a malformed result.
+do
+	local original = modules.WorldSession.refetch
+	for _, bad in { "absent", "other id", "other owner", "outbound", "old version", "identity changed", "rejoined" } do
+		local player = { Name = "Warden" }
+		local pulls = 0
+		modules.WorldSession.refetch = function()
+			pulls += 1
+			if bad == "rejoined" then modules.WorldSession.getIdentity = function() return table.clone(owner) end end
+		end
+		table.clear(posts)
+		replies = { function(id)
+			local answered, status, body = recalled(id)
+			local march = body.payload.march
+			if bad == "absent" then body.payload.march = nil
+			elseif bad == "other id" then march.id = "another"
+			elseif bad == "other owner" then march.kingdomId = "rival"
+			elseif bad == "identity changed" then modules.WorldSession.getIdentity = function() return nil end
+			elseif bad == "old version" then body.payload.worldVersion = state.world.version
+			elseif bad == "outbound" then march.status = "outbound" end
+			return answered, status, body
+		end }
+		local result = service.queue(player, order)
+		assert(not result.ok and result.message == OrderFeedback.UNCERTAIN and #posts == 1, bad)
+		assert(pulls == (if bad == "rejoined" then 1 else 0), bad)
+		modules.WorldSession.getIdentity = function() return owner end
+	end
+
+	-- Same outbound row, lost reply, fresh command after the short repeat
+	-- window, then a definitive version refusal. A refresh can show where
+	-- the column went without proving which command made it turn.
+	local player = { Name = "Warden" }
+	table.clear(posts)
+	local pulls = 0
+	local returning = table.clone(column)
+	returning.status = "returning"
+	modules.WorldSession.refetch = function()
+		pulls += 1
+		state.marches = { returning }
+		state.world.version += 1
+	end
+	replies = { function() return false, nil, "UNREACHABLE" end, reject("WORLD_VERSION_CONFLICT", "Changed.") }
+	local lost = service.queue(player, order)
+	assert(not lost.ok and lost.message == OrderFeedback.UNCERTAIN and pulls == 0)
+	assert(service.queue(player, order) == lost and #posts == 1)
+	now += 2.1
+	local retry = service.queue(player, order)
+	assert(not retry.ok and retry.message:find("returning") and #posts == 2 and pulls == 1, retry.message)
+	assert(posts[1].commandId ~= posts[2].commandId)
+
+	for _, phase in { "returning", "diverted", "complete", "awaiting_battle", "missing", "foreign" } do
+		local march = table.clone(column)
+		march.status = phase
+		if phase == "diverted" then
+			march.status, march.kind, march.fromVillageId, march.targetVillageId = "returning", "return", "elsewhere", "home"
+		elseif phase == "foreign" then march.status, march.kingdomId = "returning", "theirs" end
+		local journeys = if phase == "missing" then {} else { march }
+		state.marches = journeys
+		local localResult = recall()
+		assert(not localResult.ok and #posts == 0)
+		local expected = if phase == "awaiting_battle" then "walls" elseif phase == "complete" then "ended"
+			elseif phase == "returning" or phase == "diverted" then "returning" else "unavailable"
+		assert(localResult.message:find(expected) and not localResult.message:find("home")
+			and not localResult.message:find("accepted"), phase .. ": " .. localResult.message)
+		state.marches = { column }
+		modules.WorldSession.refetch = function() state.world.version += 1 state.marches = journeys end
+		replies = { reject("WORLD_VERSION_CONFLICT", "Changed.") }
+		local refreshed = recall()
+		assert(not refreshed.ok and refreshed.message == localResult.message and #posts == 1, phase)
+	end
+	state.marches = { column }
+	modules.WorldSession.refetch = original
+	print("PASS  recall receipts prove the turn only, and late recalls report the owner's latest phase without resubmission")
+end
 
 -- These retries get a NEW commandId. The player can leave during either
 -- the original HTTP request or the refresh after a version conflict.
@@ -409,9 +539,9 @@ assert(service.queue(knight, rally).ok and #posts == 1 and tracked == knight.Cha
 assert(sequence == posts[1].command.payload.sequence)
 print("PASS  an accepted rally requires a live commander to resume and never spends a second order")
 
--- A version or sequence correction creates a fresh command ID. A body
+-- A version correction creates a fresh command ID. A body
 -- that left or was replaced during HTTP cannot authorize a new rally.
-for _, boundary in { "left", "respawn", "sequence", "present" } do
+for _, boundary in { "left", "respawn", "sequence", "stale", "present" } do
 	local commander: any = { Character = {} }
 	atGate = true
 	sequence = nil
@@ -421,8 +551,8 @@ for _, boundary in { "left", "respawn", "sequence", "present" } do
 		elseif boundary == "respawn" then commander.Character = {} end
 	end
 	local function correction(id)
-		if boundary == "sequence" then
-			atGate = false
+		if boundary == "sequence" or boundary == "stale" then
+			atGate = boundary == "stale"
 			return reject("INVALID_ORDER", "The next valid battle order is sequence 5.")(id)
 		end
 		return reject("WORLD_VERSION_CONFLICT", "Refresh.")(id)
@@ -431,6 +561,7 @@ for _, boundary in { "left", "respawn", "sequence", "present" } do
 	table.clear(posts)
 	local response = service.queue(commander, rally)
 	if boundary == "present" then assert(response.ok and #posts == 2)
+	elseif boundary == "stale" then assert(not response.ok and #posts == 1 and response.message == fieldChanged)
 	else assert(not response.ok and #posts == 1, boundary .. " corrected a rally without a present commander") end
 end
 print("PASS  only the original commander on the battlefield can retry a refused rally")

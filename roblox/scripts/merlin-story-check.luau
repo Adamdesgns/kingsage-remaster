@@ -310,13 +310,17 @@ local function loadCarving(name)
 	environment = {
 		game = { GetService = function(_, name)
 			if name == "GuiService" then return { ReducedMotionEnabled = true } end
+			if name == "TweenService" then return {} end
 			assert(name == "RunService") return {}
 		end },
 		Instance = { new = create }, Color3 = rb.Color3, Vector3 = rb.Vector3, CFrame = rb.CFrame,
-		Enum = rb.Enum, UDim2 = rb.UDim2,
+		Enum = rb.Enum, UDim2 = rb.UDim2, UDim = rb.UDim, Vector2 = rb.Vector2,
+		ColorSequence = rb.ColorSequence, ColorSequenceKeypoint = rb.ColorSequenceKeypoint,
 	},
 })()
 end
+local darkVision = false
+local beaconArt, beaconFault = loadCarving("BeaconScene"), nil :: string?
 local crossing, chairArt = loadCarving("CrossingVision"),loadCarving("ChairVision")
 local env: any = {
 	game = { GetService = function(_, key) return assert(services[key], key) end },
@@ -366,10 +370,22 @@ local env: any = {
 			if mapFault then error("Missing optional map") end
 			return actualMap
 		end
+		if key == "AfterlightVision" then return { mount = function(parent,page,width,onPage)
+			assert(page.afterlight and width >= 268)
+			parent.stage, parent.check = page.afterlight, onPage
+			if darkVision then error("missing lamps") end
+			return true
+		end } end
 		if key == "BeaconMemory" then return BeaconMemory end
 		if key == "BeaconScene" then return { mount = function(parent, lit)
 			parent.lit = lit
-			return {oak = rb.Vector2.new(-80, 69), ash = rb.Vector2.new(80, 69)}
+			local points = beaconArt.mount(parent, lit)
+			if beaconFault == "partial" then error("Failed after creating the scene") end
+			if beaconFault == "missing" then points.ash = nil end
+			if beaconFault == "overlap" then points.ash = points.oak end
+			if beaconFault == "nan" then points.oak = rb.Vector2.new(0/0,69) end
+			if beaconFault == "outside" then points.oak = rb.Vector2.new(-100,200) end
+			return points
 		end } end
 		assert(key == "MerlinStory") return Story
 	end,
@@ -1184,6 +1200,56 @@ local staleAsh, oldTarget = node("ash"), node("Cast_ash")
 local oakTarget = node("Cast_oak")
 assert(oakTarget.Position.X.Offset < oldTarget.Position.X.Offset)
 assert(oakTarget.Size.X.Offset >= 44 and oldTarget.Size.X.Offset >= 44)
+-- Reuse the real projected target centres. On the short screen the
+-- illustration ends the scroll, so the furthest scroll exposes both names.
+local function lastLightLayout(lit: boolean)
+	local original = camera.ViewportSize
+	local leaf, hill = node("Leaf"), node("Pendragon")
+	for _, dim in { {320,568}, {568,320}, {320,568} } do
+		camera.ViewportSize = rb.Vector2.new(dim[1],dim[2])
+		resize:fire()
+		assert(leaf == node("Leaf") and hill == node("Pendragon") and hill.Visible ~= false)
+		local frame, body = node("MerlinCouncil"), node("Story")
+		local width = frame.Size.X.Offset + leaf.Size.X.Offset
+		local height = frame.Size.Y.Offset + leaf.Size.Y.Offset
+		local short = dim[2] == 320
+		if short or lit then
+			assert(node("Line").LayoutOrder < node("Prompt").LayoutOrder)
+			assert(node("Prompt").LayoutOrder < hill.LayoutOrder, "Towers hid the question or verdict")
+		end
+		if short then
+			assert(not node("Heading").Visible and node("Speaker").Text:find("LAST LIGHT"))
+			assert(hill.LayoutOrder > node("RaceHome").LayoutOrder)
+		end
+		local right = 0
+		for _, id in (if lit then {"retry","earlier","book"} else {"oak","ash","earlier"}) do
+			local action = node(id)
+			local x = action.Position.X.Scale*width + action.Position.X.Offset
+			local w = action.Size.X.Scale*width + action.Size.X.Offset
+			assert(action.Parent == leaf and w >= 44 and action.Size.Y.Offset >= 44 and x >= right and x+w <= width+.01)
+			right = x+w
+		end
+		if lit then continue end
+		local top = math.max(0, hill.Size.Y.Offset - (height + body.Size.Y.Offset))
+		local span = width + hill.Size.X.Offset
+		right = 0
+		for _, id in {"oak","ash"} do
+			local target = node("Cast_"..id)
+			local text = assert(target:FindFirstChild("TowerName"))
+			local x = target.Position.X.Scale*span + target.Position.X.Offset
+			local y = target.Position.Y.Offset
+			local w,h = target.Size.X.Offset, target.Size.Y.Offset
+			local nameY = y + h*text.Position.Y.Scale + text.Position.Y.Offset
+			assert(target.Parent == hill and x >= right and x+w <= span and w >= 44 and h >= 44)
+			assert(y >= top and y+h <= hill.Size.Y.Offset and nameY >= top and nameY+text.Size.Y.Offset <= y+h)
+			assert(text.Text == string.upper(id))
+			right = x+w
+		end
+	end
+	camera.ViewportSize = original
+	resize:fire()
+end
+lastLightLayout(false)
 local function race()
 	local track = node("Ash"):FindFirstChild("Track", true)
 	return track:FindFirstChild("Elapsed").Size.X.Scale - track:FindFirstChild("Deadline").Position.X.Scale
@@ -1192,6 +1258,7 @@ assert(race() > 0 and node("BeatBell").Text:find("13s"))
 press("Cast_ash")
 assert(not find("Cast_ash") and not find("Cast_oak"), "Casting twice would overwrite the result")
 assert(node("Line").Text:find("2s before") and node("Pendragon").lit == "ash")
+lastLightLayout(true)
 press("earlier")
 staleAsh.Activated:fire()
 oldTarget.Activated:fire()
@@ -1209,6 +1276,59 @@ assert(node("Line").Text:find("smaller party"))
 press("retry")
 press("ash")
 assert(node("Line").Text:find("All 12 home with 2s") and not find("earlier"))
+do
+	local oldCast = node("afterlight")
+	assert(node("retry").LayoutOrder < node("BeatBell").LayoutOrder and node("BeatBell").LayoutOrder < node("RaceHome").LayoutOrder)
+	assert(node("retry") and node("resetBell") and node("book"))
+	press("afterlight")
+	assert(node("Speaker").Text:find("AFTERLIGHT") and node("Bell").Text:find("unanswered"))
+	assert(node("Line").Text:find("No answer") and node("Foot").Text:find("Practice only"))
+	assert(not find("RaceHome") and not find("Cast_ash") and not find("Pendragon"))
+	local body, panel = node("Story"), node("AfterlightPanel")
+	assert(panel.stage == "silence" and node("Prompt").LayoutOrder < panel.LayoutOrder)
+	body.AbsoluteSize, body.AbsolutePosition = rb.Vector2.new(268,150), rb.Vector2.new(0,50)
+	panel.AbsoluteSize, panel.AbsolutePosition = rb.Vector2.new(268,136), rb.Vector2.new(0,180)
+	assert(not panel.check())
+	panel.AbsolutePosition = rb.Vector2.new(0,60)
+	assert(panel.check())
+	panel.Visible = false
+	assert(not panel.check())
+	panel.Visible = true
+	local old = node("assumeLoss")
+	press("assumeTurn")
+	assert(not panel.check() and node("Prompt").Text:find("silence"))
+	press("tracks")
+	old.Activated:fire()
+	oldCast.Activated:fire()
+	assert(node("Line").Text:find("11s") and node("AfterlightPanel").stage == "turn")
+	press("countHome")
+	assert(node("Prompt").Text:find("still riding"))
+	press("readHome")
+	assert(node("Line").Text:find("2s to spare"))
+	press("otherNight")
+	assert(node("Line").Text:find("riding out") and node("Prompt").Text:find("13s"))
+	darkVision = true
+	press("chooseAsh")
+	assert(not find("AfterlightPanel") and node("Line").Text:find("could beat Ash"))
+	press("retrySpark")
+	assert(not find("AfterlightPanel"))
+	darkVision = false
+	press("chooseOak")
+	assert(node("AfterlightPanel").stage == "oak" and node("Prompt").Text:find("lamp hooks"))
+	local original, art = camera.ViewportSize, node("AfterlightPanel")
+	for _, size in {{320,568},{568,320},{320,568}} do
+		camera.ViewportSize = rb.Vector2.new(size[1],size[2])
+		resize:fire()
+		local window = node("MerlinCouncil").Size.Y.Offset + node("Leaf").Size.Y.Offset + node("Story").Size.Y.Offset
+		assert(art == node("AfterlightPanel") and art.Visible and art.LayoutOrder > node("Prompt").LayoutOrder)
+		assert(art.Size.Y.Offset == math.min(136,window), "The final scroll cropped the lamp hooks")
+		assert(art.Size.Y.Offset >= 105)
+	end
+	camera.ViewportSize = original
+	resize:fire()
+	press("againLight")
+	assert(node("afterlight") and node("retry") and not find("AfterlightPanel"))
+end
 press("resetBell")
 press("oak")
 assert(node("Line").Text:find("7 home with 2s"))
@@ -1222,6 +1342,74 @@ interrupted.Activated:fire()
 closed()
 latest.snapshot.watchReports = nil
 refresh()
+do
+	local function firstSpark()
+		refresh()
+		speak()
+		press("LastLight")
+	end
+	firstSpark()
+	stand(15)
+	press("Cast_ash") -- release before the quarter-second range check
+	closed()
+	stand(4)
+	for _, hazard in {"distance","watch","owner","offline"} do
+		firstSpark()
+		press("earlier")
+		press("earlier")
+		press("ash")
+		press("afterlight")
+		local suspended = node("tracks")
+		if hazard == "distance" then stand(15)
+		elseif hazard == "watch" then latest.snapshot.watchReports = {{ status = "approaching" }}
+		elseif hazard == "owner" then root.OwnerUserId = 99
+		else latest.status = "reconnecting" end
+		suspended.Activated:fire()
+		closed()
+		stand(4)
+		latest.snapshot.watchReports = nil
+		latest.status, root.OwnerUserId = "online", avatar.UserId
+		refresh()
+		suspended.Activated:fire()
+		closed()
+	end
+	firstSpark()
+	assert(node("Bell").Text:find("0s earlier") and not find("AfterlightPanel"))
+	press("CloseStory")
+	closed()
+end
+print("PASS  Afterlight, dark lamp, stale answers, missing art, two futures, immediate danger and range checks")
+-- Missing art, a failed render and unsafe target coordinates must all
+-- leave the independent footer, clock, rewind and original story usable.
+do
+	local controller = env.MerlinCouncil
+	local findModule = env.script.Parent.FindFirstChild
+	for _, fault in {"absent","partial","missing","overlap","nan","outside"} do
+		beaconFault = fault
+		env.script.Parent.FindFirstChild = function(self,key)
+			if key == "BeaconScene" and fault == "absent" then return nil end
+			return findModule(self,key)
+		end
+		local council = luau.load(fs.readFile("roblox/src/client/MerlinCouncil.luau"), {environment = env})()
+		env.MerlinCouncil = council
+		assert(council.open(gui,merlin,memory,nil,beacon))
+		press("LastLight")
+		assert(not find("Cast_oak") and not find("Cast_ash") and not find("Pendragon") and not find("TheMarches"),fault)
+		assert(not node("Foot").Text:find("Tap a tower") and node("RaceHome"))
+		press("ash")
+		assert(node("Line").Text:find("2s before"))
+		press("earlier")
+		press("oak")
+		assert(node("Line").Text:find("4s to spare"))
+		press("book")
+		assert(node("road"))
+		press("CloseStory")
+		assert(not council.isOpen() and merlin.Enabled)
+		closed()
+	end
+	env.MerlinCouncil, env.script.Parent.FindFirstChild, beaconFault = controller, findModule, nil
+end
+print("PASS  Last Light landscape and portrait, complete tower targets, malformed or missing scene, footer and return")
 print("PASS  two beacons, one-bell tie, rewind, alternate landings, reset, real watch and preserved story")
 speak()
 local opening = node("Line").Text

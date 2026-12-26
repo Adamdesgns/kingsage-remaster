@@ -2569,6 +2569,7 @@ end
 local restoreFieldCall: (() -> ())? = nil
 local battleViewId: string? = nil
 local battlePanel: Frame? = nil
+local shownFieldOrders: number? = nil
 local selectedSquad: string = BattleConfig.SQUADS[1].id
 local orderInput: (() -> ())? = nil
 -- Attend-on-foot (slice 1): presentation only. The view NEVER gates a lever —
@@ -2598,6 +2599,7 @@ local function exitBattle()
 		battlePanel:Destroy()
 		battlePanel = nil
 	end
+	shownFieldOrders = nil
 	-- Walking the field moved the real character; put them back where they
 	-- stood before the battle so leaving is the existing exit path, not a
 	-- stranding on a battlefield that is about to be torn down.
@@ -2668,6 +2670,8 @@ end
 local function beginFieldTap(position: Vector2): (() -> ())?
 	if not canDirectField() or not gui.Enabled or GuiService.MenuIsOpen or UserInputService:GetFocusedTextBox()
 		or workspace.CurrentCamera ~= camera then return nil end
+	local orders = shownFieldOrders
+	if orders == nil or battleById(battleViewId).acceptedOrders ~= orders then return nil end
 	local point = fieldPointFrom(position)
 	if not point then return nil end
 	local view, subject, seat = camera, player.Character, orderInput
@@ -2676,6 +2680,7 @@ local function beginFieldTap(position: Vector2): (() -> ())?
 	return function()
 		if not canDirectField() or not gui.Enabled or GuiService.MenuIsOpen or UserInputService:GetFocusedTextBox()
 			or orderInput ~= seat or battleViewId ~= id or selectedSquad ~= squad or onFoot ~= foot
+			or shownFieldOrders ~= orders or battleById(id).acceptedOrders ~= orders
 			or revision ~= connectionRevision or subject ~= player.Character or workspace.CurrentCamera ~= view
 			or view.ViewportSize ~= size or view.FieldOfView ~= fov
 			or (view.CFrame.Position - frame.Position).Magnitude > 2.5 or view.CFrame.LookVector:Dot(frame.LookVector) < 0.9999 then return end
@@ -2684,7 +2689,7 @@ local function beginFieldTap(position: Vector2): (() -> ())?
 		-- Converting a point must not move a soldier. Wait for a positive
 		-- receipt and ignore it if the scene has since closed or reopened.
 		invokeQueue({
-			kind = "battleOrder", battleId = id, squad = squad,
+			kind = "battleOrder", battleId = id, squad = squad, expectedOrders = orders,
 			x = x, y = y, atMs = battleAtMs(battleById(id)),
 		}, function()
 			if orderInput == seat and battleViewId == id and canDirectField() then
@@ -2728,6 +2733,7 @@ function enterBattle(battle: any): boolean
 end
 
 function buildBattlePanel()
+	shownFieldOrders = nil
 	if battlePanel then
 		battlePanel:Destroy()
 		battlePanel = nil
@@ -2773,6 +2779,7 @@ function buildBattlePanel()
 	heading.TextSize, heading.TextTruncate = if compact then 14 else 16, Enum.TextTruncate.AtEnd
 	heading.TextColor3 = Color3.fromRGB(250, 222, 158)
 	local orders = observed or math.floor(tonumber(battle.acceptedOrders) or 0)
+	shownFieldOrders = if directs then orders else nil
 	local left = math.max(0, BattleConfig.ORDER_CAP - orders)
 	local village = villageLabel(tostring(battle.defenderVillageId))
 	if directs then
@@ -2839,7 +2846,7 @@ function buildBattlePanel()
 				if not onFoot then return end
 				local squad, seat = selectedSquad, orderInput
 				invokeQueue({
-					kind = "battleRally",
+					kind = "battleRally", expectedOrders = orders,
 					battleId = tostring(battle.id),
 					squad = squad,
 					atMs = battleAtMs(battle),
@@ -2854,7 +2861,7 @@ function buildBattlePanel()
 			invokeQueue({ kind = "battleResolve", battleId = tostring(battle.id) })
 		end)
 		barButton("Fall back", Color3.fromRGB(60, 50, 45), function()
-			invokeQueue({ kind = "battleRetreat", battleId = tostring(battle.id), atMs = battleAtMs(battle) })
+			invokeQueue({ kind = "battleRetreat", battleId = tostring(battle.id), expectedOrders = orders })
 		end)
 	end
 
@@ -3059,11 +3066,11 @@ game:GetService("ProximityPromptService").PromptTriggered:Connect(function(promp
 		return
 	end
 	herald.close()
+	local function stillHere()
+		return invitation.ready() and inStoryRange(prompt)
+	end
 	if prompt.Name == "ReadBell" then
-		local function atRack()
-			return invitation.ready() and inStoryRange(prompt)
-		end
-		if MerlinCouncil.open(gui, prompt, nil, nil, nil, { atRack = atRack }) then
+		if MerlinCouncil.open(gui, prompt, nil, nil, nil, { atRack = stillHere }) then
 			invitation.bell = prompt
 		else
 			toast("The baker’s memory is missing.", false)
@@ -3079,7 +3086,7 @@ game:GetService("ProximityPromptService").PromptTriggered:Connect(function(promp
 			invitation.bell = nil
 		end
 	end
-	if not MerlinCouncil.open(gui, prompt, latest.snapshot.merlinMemory, train, latest.snapshot.merlinBeacon, echo) then
+	if not MerlinCouncil.open(gui, prompt, latest.snapshot.merlinMemory, train, latest.snapshot.merlinBeacon, echo, stillHere) then
 		toast("Merlin’s pages are missing. Try again after the realm updates.", false)
 	end
 end)

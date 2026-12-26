@@ -468,6 +468,10 @@ local function renderShellWalls(model: Model, origin: CFrame, detailed: boolean)
 			local offset = -along / 2 + actualStep / 2 + index * actualStep
 			local x = if spanX > spanZ then centreX + offset else centreX
 			local z = if spanX > spanZ then centreZ else centreZ + offset
+			-- On these five detailed wall runs, both end blocks are
+			-- completely inside solid towers. Leave the wider shell spacing
+			-- alone. The ten recovered slots pay for the old signal rail.
+			if detailed and (index == 0 or index == count-1) then continue end
 			local merlon = WorldStyle.part("Merlon", Vector3.new(
 					if spanX > spanZ then math.min(5, actualStep * 0.5) else wallThickness,
 					3,
@@ -578,6 +582,29 @@ local function renderShellWalls(model: Model, origin: CFrame, detailed: boolean)
 				origin * CFrame.new(towerX, wallHeight + 7, WALL_HALF + 8.35), model, PALETTE.banner, MATERIAL.cloth)
 			decorative(towerBanner)
 		end
+		-- The horsemen in Merlin's book recognize these two irons. One
+		-- still bears the bright wear of a ring, the other burned through.
+		-- A permanent detail of this gate, independent of anyone's answers.
+		local rail = origin * CFrame.new(gateGap/2 + 4.7, 7.65, WALL_HALF - 8.12)
+		local function fit(name: string, size: Vector3, offset: CFrame, color: Color3, material: Enum.Material?)
+			local part = decorative(WorldStyle.part(name, size, rail * offset, model, color, material or MATERIAL.iron))
+			part:SetAttribute("LampHook", true)
+		end
+		fit("LampRail", Vector3.new(6.4,0.90,0.32), CFrame.new(), PALETTE.timberLight, MATERIAL.timber)
+		fit("Scorch", Vector3.new(1.06,0.78,0.10), CFrame.new(1.56,0,-0.17), PALETTE.timberDark, MATERIAL.timber)
+		for _, side in {-1,1} do
+			fit("LampRivet", Vector3.new(0.26,0.26,0.18), CFrame.new(side*2.82,0,-0.20)
+				* CFrame.Angles(0,0,math.pi/4), PALETTE.bannerGold)
+			fit(if side < 0 then "OakArm" else "AshArm", Vector3.new(0.27,0.25,1.20),
+				CFrame.new(side*1.56,0,-0.62), PALETTE.iron)
+		end
+		fit("WholeHook", Vector3.new(0.23,1.47,0.27), CFrame.new(-1.56,-0.64,-1.11), PALETTE.iron)
+		fit("HookBend", Vector3.new(0.91,0.23,0.27), CFrame.new(-1.22,-1.30,-1.11), PALETTE.iron)
+		fit("PolishedTip", Vector3.new(0.23,0.54,0.27), CFrame.new(-0.86,-1.10,-1.11)
+			* CFrame.Angles(0,0,-0.19), PALETTE.bannerGold)
+		fit("BurnedHook", Vector3.new(0.23,0.66,0.27), CFrame.new(1.62,-0.29,-1.11)
+			* CFrame.Angles(0,0,0.21), PALETTE.window)
+
 		-- Hang the lantern from the underside of the keystone, above the lane.
 		local hook = origin * CFrame.new(0, 0, WALL_HALF + 1.65)
 		decorative(WorldStyle.part("LanternChain", Vector3.new(0.24, 4.4, 0.24),

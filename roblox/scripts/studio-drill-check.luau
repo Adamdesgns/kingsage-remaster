@@ -5,14 +5,15 @@
 local fs, luau, net = require("@lune/fs"), require("@lune/luau"), require("@lune/net")
 local serde, date = require("@lune/serde"), require("@lune/datetime")
 local base, phase, drill = table.unpack(require("@lune/process").args)
-assert(base:match("^http://127%.0%.0%.1:%d+$") and table.find({ "scout", "attack", "contact", "recover" }, phase))
+assert(base:match("^http://127%.0%.0%.1:%d+$") and table.find({ "scout", "attack", "contact", "recover", "recall", "rejoin", "settled", "field" }, phase))
 local function signal()
 	return { Connect = function(self, callback) self.fire = callback end }
 end
 local players = { PlayerAdded = signal(), PlayerRemoving = signal(), GetPlayers = function() return {} end }
 local remotes, delivered, posts = {}, {}, {}
 local receipt
-local lost, clock = drill == "lost", 0
+local inspecting = phase == "rejoin" or phase == "settled"
+local lost, clock = drill == "lost" or phase == "recall" or phase == "field" or (drill == "switch" and phase == "scout"), 0
 local firstBody: string? = nil
 local withheld = 0
 local function instance()
@@ -40,6 +41,7 @@ local services = {
 		end }
 	end },
 	HttpService = {
+		-- Each fresh process has a distinct phase and command ID namespace.
 		GenerateGUID = function() return "drill-" .. phase .. "-" .. tostring(#posts + 1) end,
 		JSONEncode = function(_, v) return serde.encode("json", v) end,
 		JSONDecode = function(_, v) return serde.decode("json", v) end,
@@ -108,7 +110,29 @@ if phase == "scout" then a, b = join(-1), join(-2) else b, a = join(-2), join(-1
 if lost then assert(modules.WorldSession.refetch(a)) end
 local here, there = delivered[a].kingdom.capitalVillageId, delivered[b].kingdom.capitalVillageId
 assert(here ~= there)
-assert(not queue(a, { kind = "scout", villageId = there, targetVillageId = here, robloxUserId = -2 }).ok and #posts == 0)
+if not inspecting then
+	assert(not queue(a, { kind = "scout", villageId = there, targetVillageId = here, robloxUserId = -2 }).ok and #posts == 0)
+end
+if phase == "field" then
+	local battle = delivered[a].battleSessions[1]
+	assert(battle.status == "open" and battle.acceptedOrders == 1)
+	local tap = { kind = "battleOrder", battleId = battle.id, squad = "vanguard",
+		x = 3017, y = 1473, atMs = 0, expectedOrders = 1 }
+	local missing = queue(a, tap)
+	assert(not missing.ok and missing.message == modules.OrderFeedback.UNCERTAIN)
+	assert(withheld == 3 and #posts == 3 and posts[1].command.payload.sequence == 2)
+	assert(not queue(a, tap).ok and #posts == 3)
+	clock += 2.1 -- Past local receipt reuse, before the next poll.
+	local stale = queue(a, tap)
+	assert(not stale.ok and #posts == 4,
+		string.format("stale field tap sent %d posts, last sequence %d", #posts, posts[#posts].command.payload.sequence))
+	assert(posts[4].commandId ~= posts[1].commandId and posts[4].command.payload.sequence == 2)
+	assert(receipt.payload.code == "INVALID_ORDER" and stale.message:find("Review"))
+	assert(delivered[a].battleSessions[1].acceptedOrders == 2)
+	assert(not queue(a, tap).ok and #posts == 4, "old control spent a third order after refresh")
+	print("PASS  two simulated clients, a lost field receipt and a stale tap spent one order")
+	return
+end
 -- Drive the real War tab. Only the widget tree, layout and input are stubs.
 local rb = require("@lune/roblox")
 local source = fs.readFile("roblox/src/client/init.client.luau")
@@ -184,7 +208,56 @@ local refresh = luau.load(scriptText, { debugName = "DrillWarTable", environment
 	end },
 } })()
 refresh()
-if phase == "contact" or phase == "recover" then
+if inspecting then
+	local trip = snapshot.marches[1]
+	assert(#snapshot.marches == 1 and trip.kind == "scout" and trip.kingdomId == snapshot.kingdom.id)
+	assert(trip.fromVillageId == here and trip.targetVillageId == there)
+	if phase == "rejoin" then
+		assert(trip.status == "outbound" and hasText("Scout party on the road"))
+	else
+		assert(trip.status == "complete" and not hasText("Scout party on the road"))
+		assert(#snapshot.scoutReports == 1 and snapshot.scoutReports[1].marchId == trip.id and hasText("Scout saw"))
+	end
+	assert(#delivered[b].marches == 0 and #delivered[b].scoutReports == 0)
+	assert(not serde.encode("json", delivered[b]):find(trip.id, 1, true))
+	assert(#posts == 0 and result == nil and receipt == nil)
+	print("PASS  private state only, no new command")
+	return
+elseif phase == "recall" then
+	local wave
+	for _, march in snapshot.marches do
+		if march.kind == "attack" and march.status == "outbound" then wave = march end
+	end
+	assert(wave and #delivered[b].watchReports == 1)
+	local function recall()
+		press("Recall")
+		press("RECALL - sure?")
+	end
+	recall()
+	assert(withheld == 3 and clock == 3 and #posts == 3)
+	assert(posts[1].command.type == "march.cancel" and posts[1].command.payload.marchId == wave.id)
+	assert(posts[1].robloxUserId == -1 and receipt.payload.commandId == posts[1].commandId)
+	assert(receipt.payload.march.id == wave.id and receipt.payload.march.status == "returning")
+	assert(not result.ok and feedback.message == modules.OrderFeedback.UNCERTAIN)
+	assert(delivered[a] == snapshot and wave.status == "outbound")
+	recall()
+	assert(#posts == 3 and feedback.message == modules.OrderFeedback.UNCERTAIN)
+	clock += 2.1
+	recall()
+	assert(#posts == 4 and posts[4].commandId ~= posts[1].commandId)
+	assert(posts[4].command.type == "march.cancel" and posts[4].command.payload.marchId == wave.id)
+	assert(receipt.payload.code == "WORLD_VERSION_CONFLICT" and not result.ok and not feedback.ok)
+	assert(feedback.message:find("returning") and not feedback.message:find("walls")
+		and not feedback.message:find("home") and not feedback.message:find("accepted"), feedback.message)
+	latest.snapshot = delivered[a]
+	refresh()
+	assert(hasText("Recalled before"))
+	for _, obj in objects do
+		assert(obj.Text ~= "Recall" and obj.Text ~= "RECALL - sure?", "returning party still offered a recall")
+	end
+	assert(modules.WorldSession.refetch(b))
+	assert(#delivered[b].watchReports == 0 and #delivered[b].marches == 0)
+elseif phase == "contact" or phase == "recover" then
 	-- A tap queued on a previous panel must not spend an order after a
 	-- rebuild. The current menu remains usable without leaving the table.
 	local stale
@@ -221,6 +294,10 @@ else
 		assert(withheld == 3 and receipt.type == "command.accepted", tostring(receipt.payload.code))
 		assert(posts[1].command.payload.targetVillageId == there, "wrong scout target")
 		assert(#posts == 3 and #delivered[a].marches == 0 and #delivered[b].marches == 0)
+		if drill == "switch" then
+			print("PASS  three lost receipts, one departure, close before refresh")
+			return
+		end
 		again()
 		assert(#posts == 3 and not result.ok)
 		clock += 2.1 -- Beyond receipt reuse, still before the normal poll.

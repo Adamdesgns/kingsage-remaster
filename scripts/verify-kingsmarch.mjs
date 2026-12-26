@@ -22,7 +22,7 @@ try {
     assert.ok(xml.includes("<roblox"), "Missing place root");
     if (project === "spike") continue;
     for (const name of ["ElinVision", "ElinActing", "ElinSculpt", "ElinGallery", "FieldTap", "MerlinActing", "MerlinGallery", "WayfarerSculpt", "SaltmarshWatch", "MooredPunt", "SaltmarshCurrent", "CrossingVision", "ChairVision", "MarshGulls", "SaltmarshLens", "ShoulderView", "PrivateDelivery", "SaltmarshBanks", "SaltmarshHills", "SaltmarshWoodland", "SaltmarshOutcrops", "Paddock", "PaddockSpec", "PaddockGallery", "BakerGallery", "BakerSculpt", "BakerBell", "Courser", "RingFortVision", "EmberSky", "Heraldry", "MerlinWayfarer", "MerlinCouncil", "MerlinTrial", "MerlinEffigy", "BeaconMemory",
-      "BeaconScene", "WinterMap", "WinterMemory", "LakeMemory", "LakeScene", "SupperMemory", "SupperScene", "GuestMemory", "PennantMemory", "PennantScene", "SealMemory", "SealScene", "BakerMemory", "BakerScene", "SmithyWork", "SaddleMemory", "StableScene", "CaptainElin", "DefenseDrill", "Herald", "PracticeSiege", "PracticeSiegeConfig", "CommandService", "MarchColumns", "WarTable"]) {
+      "BeaconScene", "AfterlightVision", "WinterMap", "WinterMemory", "LakeMemory", "LakeScene", "SupperMemory", "SupperScene", "GuestMemory", "PennantMemory", "PennantScene", "SealMemory", "SealScene", "BakerMemory", "BakerScene", "SmithyWork", "SaddleMemory", "StableScene", "CaptainElin", "DefenseDrill", "Herald", "PracticeSiege", "PracticeSiegeConfig", "CommandService", "MarchColumns", "WarTable"]) {
       assert.ok(xml.includes('name="Name">' + name + '</string>'), project + " omitted " + name);
     }
   }

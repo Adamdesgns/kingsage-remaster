@@ -70,7 +70,9 @@ test("drill refuses missing keys, occupied ports, real IDs, invalid IDs and lega
   assert.equal(new Set(Object.values(views).map(view => view.player.id)).size, 3);
 });
 
-test("a lost scout reply and stale tap send one spy even with a second available", async t => {
+for (const drill of ["lost", "switch"]) test(drill === "switch"
+  ? "a fresh client recovers private scout state after lost replies without issuing an order"
+  : "a lost scout reply and stale tap send one spy even with a second available", async t => {
   // Local fixture only. The public server still rejects every negative ID.
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-25T08:00:00.413Z") });
   class TwoScouts extends SharedWorldStore {
@@ -82,10 +84,15 @@ test("a lost scout reply and stale tap send one spy even with a second available
   try {
     const address = app.server.address();
     assert.ok(address && typeof address !== "string");
-    const { stdout } = await promisify(execFile)("lune", [
-      "run", "roblox/scripts/studio-drill-check.luau", "http://127.0.0.1:" + address.port, "scout", "lost",
-    ], { cwd: ROOT, timeout: 60_000 });
-    assert.match(stdout, /PASS  three lost receipts, one departure/);
+    let commands = 0;
+    app.server.on("request", req => { if (req.url?.endsWith("/api/roblox/commands")) commands++; });
+    const run = async (phase: "scout" | "rejoin" | "settled") => {
+      const { stdout } = await promisify(execFile)("lune", [
+        "run", "roblox/scripts/studio-drill-check.luau", "http://127.0.0.1:" + address.port, phase, drill,
+      ], { cwd: ROOT, timeout: 60_000 });
+      assert.match(stdout, phase === "scout" ? /PASS  three lost receipts, one departure/ : /PASS  private state only/);
+    };
+    await run("scout");
     const own = store.getSnapshot(store.peekRobloxPlayer(-1)!);
     const other = store.getSnapshot(store.peekRobloxPlayer(-2)!);
     assert.equal(own.marches.length, 1);
@@ -93,15 +100,34 @@ test("a lost scout reply and stale tap send one spy even with a second available
     assert.equal(own.marches[0].army.scout, 1);
     assert.equal(own.world.villages.find(v => v.id === own.kingdom.capitalVillageId)?.army.scout, 1);
     assert.deepEqual(other.marches, []);
+    if (drill === "switch") {
+      // Separate Lune processes receive no command ID or envelope. This
+      // checks the owner view, not durable recovery of a pending receipt.
+      const read = () => store.getSnapshot(store.peekRobloxPlayer(-1)!);
+      const trip = own.marches[0];
+      t.mock.timers.setTime(Date.parse(trip.departedAt) + 5_100);
+      await run("rejoin");
+      assert.deepEqual(read().marches, [trip]);
+      t.mock.timers.setTime(Date.parse(trip.arrivesAt));
+      t.mock.timers.setTime(Date.parse(read().marches[0].arrivesAt));
+      await run("settled");
+      const end = read();
+      assert.equal(end.player.id, own.player.id);
+      assert.deepEqual(end.marches.map(m => [m.id, m.status]), [[trip.id, "complete"]]);
+      assert.equal(end.world.villages.find(v => v.id === trip.fromVillageId)?.army.scout, 2);
+      assert.equal(commands, 3, "a fresh client resubmitted an order");
+    }
   } finally { await app.close(); store.close(); }
 });
 
-for (const drill of ["steady", "levy"]) test(`simulated War tab, reversed rejoin and Take field with ${drill === "levy" ? "stale" : "current"} intel`, async t => {
+for (const drill of ["steady", "levy", "recall"]) test(drill === "recall"
+  ? "lost recall reply turns one army, clears the watch and returns every fighter once"
+  : `simulated War tab, reversed rejoin and Take field with ${drill === "levy" ? "stale" : "current"} intel`, async t => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-25T08:00:00.413Z") });
   const app = await startStudioDrill(KEY, 0);
   try {
     const base = app.baseUrl;
-    const exercise = async (phase: "scout" | "attack" | "contact" | "recover") => {
+    const exercise = async (phase: "scout" | "attack" | "contact" | "recover" | "recall" | "field") => {
       const { stdout } = await promisify(execFile)("lune", [
         "run", "roblox/scripts/studio-drill-check.luau", base, phase, drill,
       ], { cwd: ROOT, timeout: 60_000 });
@@ -133,6 +159,29 @@ for (const drill of ["steady", "levy"]) test(`simulated War tab, reversed rejoin
     assert.deepEqual(seen[-1].watchReports, []);
     assert.deepEqual(seen[-3].watchReports, []);
     assert.ok(!JSON.stringify([seen[-2], seen[-3]]).includes(march.id));
+    if (drill === "recall") {
+      // As in the lost-scout case, advance only the transport clock during
+      // retries. The world turns the column at precisely t+24.999s.
+      await exercise("recall");
+      const homeAt = Date.now() + (Date.now() - Date.parse(march.departedAt));
+      const origin = (view: SharedWorldSnapshot) => view.world.villages.find(v => v.id === march.fromVillageId)!;
+      for (const ms of [homeAt - 1, homeAt, homeAt + 1]) {
+        t.mock.timers.setTime(ms);
+        const views = await state(base);
+        const [trip, ...others] = views[-1].marches.filter(m => m.kind === "attack");
+        assert.equal(others.length, 0);
+        assert.equal(trip.id, march.id);
+        assert.equal(Date.parse(trip.arrivesAt), homeAt);
+        assert.equal(trip.status, ms < homeAt ? "returning" : "complete");
+        assert.equal(origin(views[-1]).army.axe, ms < homeAt ? 0 : 24);
+        for (const seat of [-2, -3]) {
+          assert.deepEqual(views[seat].watchReports, []);
+          assert.deepEqual(views[seat].battleSessions, []);
+          assert.ok(!JSON.stringify(views[seat]).includes(march.id));
+        }
+      }
+      return;
+    }
     // A scout observes the garrison at t+12s. Elin's optional militia joins
     // later, before contact. The same button must now reject the stale report.
     t.mock.timers.setTime(Date.parse(march.arrivesAt));
@@ -164,6 +213,15 @@ for (const drill of ["steady", "levy"]) test(`simulated War tab, reversed rejoin
       }
       assert.deepEqual(orders[-3].battleSessions, []);
       assert.ok(!JSON.stringify(orders[-3]).includes(battle.id));
+      // Lose all three replies to the next order. A stale tap must never
+      // spend another slot merely because the authority names it.
+      await exercise("field");
+      const afterLoss = await state(base);
+      for (const actor of [-1, -2]) {
+        assert.deepEqual(afterLoss[actor].battleSessions, [{ ...battle, acceptedOrders: 2 }]);
+      }
+      assert.deepEqual(afterLoss[-3].battleSessions, []);
+      assert.ok(!JSON.stringify(afterLoss[-3]).includes(battle.id));
     }
     assert.deepEqual(gate[-3].battleSessions, []);
     if (drill === "levy") {

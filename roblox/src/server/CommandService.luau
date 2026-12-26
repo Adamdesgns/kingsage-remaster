@@ -29,6 +29,7 @@ local queueCommandRemote = remotes:WaitForChild("QueueCommand") :: RemoteFunctio
 local toastRemote = remotes:WaitForChild("Toast") :: RemoteEvent
 
 local COPY_RECONNECTING = "Reconnecting to the realm…"
+local COPY_FIELD_CHANGED = "Field order refused. Review the order count before trying again."
 local COPY_CONNECTION_CHANGED = "Connection changed. Review the order again."
 local COPY_RALLY_FIELD = "Stand on the field to rally a squad."
 local COPY_OUTDATED = "The kingdom has been updated — rejoin to get the new version."
@@ -77,6 +78,7 @@ type QueueRequest = {
 	expectedGuard: number?,
 	expectedTravelSeconds: number?,
 	expectedRecallKey: string?,
+	expectedOrders: number?,
 	battleId: string?,
 	marchId: string?,
 	squad: string?,
@@ -175,9 +177,8 @@ end
 
 -- Battle-order sequence per battle. The world server refuses anything but the
 -- next number, and the snapshot it comes from can be up to a heartbeat stale,
--- so this Roblox server counts its own accepted orders. Every order for a
--- battle passes through here, so the count is authoritative between syncs; a
--- refusal still carries the real number and corrects it (see runQueue).
+-- so remember accepted orders between syncs. A different server can also
+-- carry an order. Never advance the sequence from a refusal or client hint.
 local orderSequence: { [string]: number } = {}
 
 local function findBattle(snapshot: any, battleId: string): any
@@ -200,6 +201,18 @@ local function findMarch(snapshot: any, marchId: string): any
 		end
 	end
 	return nil
+end
+
+-- A lost reply may arrive after a turn, diversion, battle or settlement.
+-- Report only this owner's observed phase. Even completion can mean loss.
+local function recallUnavailable(march: any, kingdomId: string): string?
+	if march and march.kingdomId == kingdomId then
+		if tostring(march.status) == "outbound" then return nil end
+		if march.status == "returning" then return "Last report showed the column returning. Check On the March." end
+		if march.status == "complete" then return "This march ended. Check your garrison and reports." end
+		if march.status == "awaiting_battle" then return "The column reached the walls. Recall is closed." end
+	end
+	return "That march is unavailable. Check your latest orders."
 end
 
 -- The optional panel view can only veto an order. It never replaces the
@@ -303,18 +316,11 @@ local function buildCommand(request: QueueRequest, snapshot: any, kingdomId: str
 			return nil, nil, "No march to recall."
 		end
 		local marchId = request.marchId :: string
-		local mine = false
-		for _, march in ipairs(snapshot.marches or {}) do
-			if tostring(march.id) == marchId and tostring(march.status) == "outbound" and march.kingdomId == kingdomId then
-				if request.expectedRecallKey ~= nil and request.expectedRecallKey ~= MarchBriefing.recallKey(march) then
-					return nil, nil, "The column changed. Review the recall again."
-				end
-				mine = true
-				break
-			end
-		end
-		if not mine then
-			return nil, nil, "They can see the walls — there is no turning back now."
+		local march = findMarch(snapshot, marchId)
+		local unavailable = recallUnavailable(march, kingdomId)
+		if unavailable then return nil, nil, unavailable end
+		if request.expectedRecallKey ~= nil and request.expectedRecallKey ~= MarchBriefing.recallKey(march) then
+			return nil, nil, "The column changed. Review the recall again."
 		end
 		return { type = "march.cancel", payload = { marchId = marchId } },
 			"marchCancel:" .. marchId, nil
@@ -505,6 +511,9 @@ local function buildCommand(request: QueueRequest, snapshot: any, kingdomId: str
 			return nil, nil, "No such squad."
 		end
 		local sequence = nextSequence(battleId, battle)
+		if request.expectedOrders ~= nil and request.expectedOrders ~= sequence - 1 then
+			return nil, nil, COPY_FIELD_CHANGED
+		end
 		if sequence > BattleConfig.ORDER_CAP then
 			-- Mirror of the world server's ORDER_CAP_REACHED refusal: same
 			-- number (parity-tested), friendlier failure - no round trip.
@@ -540,15 +549,19 @@ local function buildCommand(request: QueueRequest, snapshot: any, kingdomId: str
 		if not battle or tostring(battle.status) ~= "open" then
 			return nil, nil, "That battle is already decided."
 		end
+		local sequence = nextSequence(battleId, battle)
+		if request.expectedOrders ~= nil and request.expectedOrders ~= sequence - 1 then
+			return nil, nil, COPY_FIELD_CHANGED
+		end
 		-- No atMs: the world server derives exposure from the battle's own
 		-- opened_at. A client-supplied clock bought survivors (audit 8.4).
 		return {
 			type = "battle.retreat",
 			payload = {
 				battleId = battleId,
-				sequence = nextSequence(battleId, battle),
+				sequence = sequence,
 			},
-		}, "battleRetreat:" .. battleId, nil
+		}, string.format("battleRetreat:%s:%d", battleId, sequence), nil
 	end
 
 	return nil, nil, nil
@@ -686,11 +699,11 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 			x = fieldX,
 			y = fieldY,
 			atMs = request.atMs,
+			expectedOrders = request.expectedOrders,
 		} :: QueueRequest
 	end
 
 	local command, fingerprint, refusal = buildCommand(request, snapshot, identity.kingdomId)
-	-- reassigned by the INVALID_ORDER correction below
 	if refusal then
 		return { ok = false, message = refusal }
 	end
@@ -732,6 +745,14 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 			break
 		end
 		local confirmed, body = postOnce(identity.robloxUserId, snapshot.world.version, command)
+		if confirmed and request.kind == "marchCancel" and body.type == "command.accepted" then
+			-- Only the exact owner's returned movement proves that this
+			-- command turned the column. Never promise a successful arrival.
+			local turned = body.payload.march
+			confirmed = stillConnected() and body.payload.worldVersion > snapshot.world.version
+				and typeof(turned) == "table" and turned.id == request.marchId
+				and turned.kingdomId == identity.kingdomId and turned.status == "returning"
+		end
 		if not confirmed then
 			failure = "unconfirmed"
 			result = { ok = false, message = if practice then COPY_PRACTICE_RETRY else OrderFeedback.UNCERTAIN }
@@ -754,7 +775,15 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 		if body.type == "command.accepted" then
 			WorldSession.refetch(player)
 			local success = "By your order."
-			if request.kind == "scout" then
+			if request.kind == "marchCancel" then
+				-- The state pull can itself outlive the issuing connection.
+				if not stillConnected() then
+					failure = "unconfirmed"
+					result = { ok = false, message = OrderFeedback.UNCERTAIN }
+					break
+				end
+				success = "Recall accepted. The column turned back."
+			elseif request.kind == "scout" then
 				success = "Scouts are away."
 			elseif request.kind == "attack" then
 				success = "The army marches."
@@ -798,8 +827,10 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 				end
 				-- An unrelated version bump is safe to retry. A changed muster
 				-- requires fresh consent, even when the old force still fits.
-				if request.kind == "marchCancel" and request.expectedRecallKey ~= nil then
-					result = { ok = false, message = "The world changed. Review the recall again." }
+				if request.kind == "marchCancel" then
+					local march = findMarch(snapshot, request.marchId :: string)
+					result = { ok = false, message = recallUnavailable(march, identity.kingdomId)
+						or "The world changed. Review the recall again." }
 					break
 				end
 				if request.kind == "attack" or request.kind == "scout" then
@@ -827,25 +858,13 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 				-- The army still waits at the walls. A new scout is a separate player order.
 				result = { ok = false, message = OrderFeedback.STALE_SCOUT_REPORT }
 				break
-			elseif code == "INVALID_ORDER" and attempt == 1 and typeof(request.battleId) == "string" then
-				-- The realm names the sequence it wants. Take it and try once
-				-- more, rather than making the player tap again for a number
-				-- they cannot see.
-				local told = tonumber(string.match(body.payload.message, "sequence (%d+)"))
-				if told then
-					if not stillConnected() then
-						result = { ok = false, message = COPY_CONNECTION_CHANGED }
-						break
-					end
-					orderSequence[request.battleId] = told - 1
-					local rebuilt, _rebuiltFingerprint = buildCommand(request, snapshot, identity.kingdomId)
-					if rebuilt then
-						command = rebuilt
-					end
-				else
-					result = { ok = false, message = body.payload.message }
-					break
-				end
+			elseif code == "INVALID_ORDER" and (request.kind == "battleOrder" or request.kind == "battleRetreat") then
+				-- A lost reply can leave a paid order off this screen. A new
+				-- sequence spends a new slot and needs a new decision, even
+				-- when the stale order was a rally or a retreat.
+				if stillConnected() then WorldSession.refetch(player) end
+				result = { ok = false, message = if stillConnected() then COPY_FIELD_CHANGED else COPY_CONNECTION_CHANGED }
+				break
 			else
 				result = { ok = false, message = body.payload.message }
 				break

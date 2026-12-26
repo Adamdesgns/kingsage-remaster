@@ -44,6 +44,58 @@ local function bounds(part)
 	return at.Position - radius, at.Position + radius
 end
 
+-- The scorched pair in Afterlight hangs above the street-side course.
+-- Collision, the public shell and the original detail budget stay fixed.
+local function checkHooks(detail, center)
+	local rail = assert(detail:FindFirstChild("LampRail"), "missing Afterlight rail")
+	local tower, cost = nil, 0
+	for _, part in detail:GetChildren() do
+		if part.Name == "GateTower" and part.CFrame.X > center.X then tower = part end
+		if part.Name == "Merlon" then cost += 1 end
+		if not part:GetAttribute("LampHook") then continue end
+		cost += 1
+		local a, b = bounds(part)
+		assert(part.Anchored and part:GetAttribute("Decorative") and not part.CanCollide
+			and not part.CanTouch and not part.CanQuery and not part.CastShadow)
+		assert(a.X - center.X > 11 and a.Y > 5.45 and b.Y < 9 and #part:GetChildren() == 0)
+	end
+	assert(cost == 129, "owner hook and merlon budget changed")
+	assert(tower and not world:FindFirstChild("LampRail", true))
+	local near = bounds(tower)
+	local _, back = bounds(rail)
+	assert(back.Z >= near.Z and back.Z - near.Z < .1)
+	local function joined(part, other)
+		local a, b = bounds(part)
+		local lo, hi = bounds(other)
+		assert(a.X <= hi.X and a.Y <= hi.Y and a.Z <= hi.Z and b.X >= lo.X and b.Y >= lo.Y and b.Z >= lo.Z, part.Name)
+	end
+	joined(detail.OakArm, rail)
+	joined(detail.AshArm, rail)
+	joined(detail.WholeHook, detail.OakArm)
+	joined(detail.HookBend, detail.WholeHook)
+	joined(detail.PolishedTip, detail.HookBend)
+	joined(detail.BurnedHook, detail.AshArm)
+	joined(detail.Scorch, rail)
+	assert(detail.BurnedHook.Size.Y < detail.WholeHook.Size.Y * .6)
+	assert(detail.BurnedHook.CFrame.X > detail.WholeHook.CFrame.X + 2)
+	assert(detail.BurnedHook.Color ~= detail.WholeHook.Color)
+	-- Sightlines from the lane. Decorative parts cannot be raycast in
+	-- Roblox, so also test their visible boxes between the eye and each iron.
+	local eye = center + v(0, 4.5, modules.Config.WALL_HALF - 26)
+	local targets = { detail.WholeHook, detail.BurnedHook, detail.PolishedTip }
+	return function(part, a, b)
+		if b.Z < eye.Z or b.Y < eye.Y or b.X < eye.X or part.Transparency == 1 then return end
+		for _, target in targets do
+			local stop = target.CFrame.Position
+			if part == target or a.Z > stop.Z or a.Y > stop.Y or a.X > stop.X then continue end
+			-- The three sightlines run in the positive direction on every axis.
+			local enter, leave = (a-eye)/(stop-eye), (b-eye)/(stop-eye)
+			assert(math.max(0, enter.X, enter.Y, enter.Z) > math.min(1, leave.X, leave.Y, leave.Z),
+				part.Name .. " obscures " .. target.Name .. " from the gate court")
+		end
+	end
+end
+
 local function check()
 	local detail = assert(gui:FindFirstChild("SettlementDetail_home", true))
 	assert(detail:GetAttribute("OwnerUserId") == player.UserId and detail:GetAttribute("VisibilityLayer") == "OwnerDetail")
@@ -59,6 +111,7 @@ local function check()
 	local street = detail.StreetMain
 	local paving = street.CFrame.Y + street.Size.Y / 2
 	local center = v(street.CFrame.X, 0, street.CFrame.Z)
+	local sightline = checkHooks(detail, center)
 	local lane = v(center.X, paving + 3, anchor.Z)
 	local arrival = center + v(0, 6, modules.Config.WALL_HALF - 40)
 	assert((lane - anchor).Magnitude + 1 < reach, "A straight walk down the road missed Elin")
@@ -104,6 +157,7 @@ local function check()
 			end
 		elseif item:IsA("BasePart") and item.Parent ~= elin then
 			local a, b = bounds(item)
+			sightline(item, a, b)
 			assert(b.Y <= paving + 0.01 or a.Y > hi.Y or b.X < lo.X or a.X > hi.X or b.Z < lo.Z or a.Z > hi.Z,
 				"Elin intersects " .. item.Name)
 		end
@@ -142,4 +196,5 @@ print(string.format("PASS  Elin, levels 0–%d, one owner prompt, walk-up, pavin
 home.kingdomId = "theirs"
 refresh()
 assert(not gui:FindFirstChild("CaptainElin", true) and not gui:FindFirstChild("TrainDefense", true))
-print("PASS  Elin and defense prompt revoked with ownership")
+assert(not gui:FindFirstChild("LampRail", true))
+print("PASS  the two Afterlight hooks fit the gate, clear the lane and retire with Elin and the defense prompt")

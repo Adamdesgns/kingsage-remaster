@@ -6,7 +6,6 @@ local Input = game:GetService("UserInputService")
 local Story = require(script.Parent:WaitForChild("MerlinStory"))
 
 local Beacon = require(script.Parent:WaitForChild("BeaconMemory"))
-local BeaconScene = require(script.Parent:WaitForChild("BeaconScene"))
 -- A missing optional page must not hold up spawning or other chapters.
 local function optional(name: string): any
 	local module = script.Parent:FindFirstChild(name)
@@ -15,6 +14,7 @@ local function optional(name: string): any
 	return if ok and typeof(value) == "table" then value else nil
 end
 local Bell = optional("BakerBell")
+local BeaconScene = optional("BeaconScene")
 local Council = {}
 function Council.installBell(detail: Model)
 	if Bell and type(Bell.install) == "function" then Bell.install(detail) end
@@ -55,6 +55,28 @@ local function box(parent: Instance, name: string, color: Color3, z: number): Fr
 	node.ZIndex = z
 	node.Parent = parent
 	return node
+end
+
+-- A failed illustration must not take the footer or clock with it.
+-- A complete pair of 64 x 94 targets must fit on the 268 px glass,
+-- including both labels in the bottom 105 px on a short phone.
+local function mountBeacon(body: ScrollingFrame, lit: string?): (Frame?, any)
+	if not BeaconScene or type(BeaconScene.mount) ~= "function" then return nil, nil end
+	local hill = box(body, "Pendragon", ink, 6)
+	hill.Size = UDim2.new(1, -8, 0, 136)
+	local ok, points = pcall(function()
+		local pair = BeaconScene.mount(hill, lit)
+		if type(pair) ~= "table" then return nil end
+		for id, side in { oak = -1, ash = 1 } do
+			local p = pair[id]
+			if typeof(p) ~= "Vector2" or not (p.X*side >= 32 and p.X*side + 32 <= 134
+				and p.Y-32 >= 136-105 and p.Y+62 <= 136) then return nil end
+		end
+		return pair
+	end)
+	if ok and points then return hill, points end
+	hill:Destroy()
+	return nil, nil
 end
 
 local function label(parent: Instance, name: string, text: string, size: number, color: Color3): TextLabel
@@ -140,7 +162,7 @@ function Council.close()
 end
 
 function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, train: (() -> ())?, lantern: any?,
-	market: { atRack: (() -> boolean)?, atBell: number? }?): boolean
+	market: { atRack: (() -> boolean)?, atBell: number? }?, stillHere: (() -> boolean)?): boolean
 	local carving = prompt.Name == "ReadOar"
 	local atRack = market and market.atRack
 	local witness = nil
@@ -202,6 +224,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		local cap = if relief.Name == "ChairRelief" then 152 else 118
 		relief.Size = UDim2.new(1, -8, 0, math.clamp(math.floor(width * 0.43), 76, cap))
 	end
+	local fitBeacon: (() -> ())? = nil
 	local function resize()
 		local camera = workspace.CurrentCamera
 		if not camera or container ~= frame then return end
@@ -214,6 +237,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		frame.Position = UDim2.fromOffset(a.X + math.floor((size.X - width) / 2), a.Y + size.Y - height - 10)
 		local relief = frame:FindFirstChild("Crossing", true) or frame:FindFirstChild("ChairRelief", true)
 		if relief and relief:IsA("Frame") then fitRelief(relief) end
+		if fitBeacon then fitBeacon() end
 	end
 	-- Respawn and device changes may replace the Camera without resizing
 	-- its predecessor. Keep the page, focus and scroll while it changes.
@@ -243,6 +267,12 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 	local function draw()
 		revision += 1
 		local current = revision
+		-- A touch release can beat the next range or warning check.
+		local function canCast(): boolean
+			if current ~= revision then return false end
+			if stillHere and not stillHere() then Council.close(); return false end
+			return true
+		end
 		local winter = volume and volume.id == "WinterRoad"
 		local lake = volume and volume.id == "LakeDebt"
 		local supper = volume and volume.id == "ColdSupper"
@@ -252,6 +282,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		local seal = volume and volume.id == "CountSeal"
 		local baker = volume and volume.id == "BakerBell"
 		local page: any = if tale then tale.page() elseif reading and chapter then chapter.page() else (story :: Story.State).page()
+		fitBeacon = nil
 		secondSight = carving and page.secondSight == true
 		resize()
 		local old = frame:FindFirstChild("Leaf")
@@ -282,7 +313,8 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			local note = label(leaf, if saddle then "StableCount" elseif supper then "Watch" elseif lake then "Riders" else "FirstRide", page.note, 13, sage)
 			note.Position, note.Size = UDim2.fromOffset(0, 24), UDim2.new(1, -70, 0, 21)
 		elseif reading then
-			local moment = label(leaf, "Bell", "Bell held   ·   " .. tostring(page.moment - 1) .. "s earlier", 13, sage)
+			local caption = if page.afterlight then page.note else "Bell held   ·   " .. tostring(page.moment - 1) .. "s earlier"
+			local moment = label(leaf, "Bell", caption, 13, sage)
 			moment.Position, moment.Size = UDim2.fromOffset(0, 24), UDim2.new(1, -70, 0, 21)
 		elseif not carving then
 			for i = 1, 13 do
@@ -317,7 +349,8 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			node.TextYAlignment = Enum.TextYAlignment.Top
 			return node
 		end
-		paragraph(1, "Heading", page.heading, 22, cream).Font = Enum.Font.Garamond
+		local heading = paragraph(1, "Heading", page.heading, 22, cream)
+		heading.Font = Enum.Font.Garamond
 		local resultFirst = page.scale or baker
 		paragraph(if resultFirst then 3 else 2, "Line", page.line, 16, cream).Font = Enum.Font.Gotham
 		paragraph(if resultFirst then 2 else 3, "Prompt", page.prompt, 14, gold)
@@ -369,6 +402,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 				draw()
 			end
 		end
+		local beaconHill: Frame? = nil
 		if baker then
 			local valley = box(body, "FlourRoad", ink, 6)
 			valley.LayoutOrder, valley.Size = 4, UDim2.new(1, -8, 0, 132)
@@ -430,18 +464,31 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 				back.LayoutOrder = 4
 				back.Size = UDim2.new(1, -8, 0, 44)
 			end
+		elseif reading and page.afterlight then
+			local art = optional("AfterlightVision")
+			if art and type(art.mount) == "function" then
+				local panel = box(body, "AfterlightPanel", ink, 6)
+				panel.LayoutOrder, panel.Size = 4, UDim2.new(1, -8, 0, 136)
+				local function onPage(): boolean
+					if current ~= revision or not panel.Parent or panel.Visible == false then return false end
+					local y = panel.AbsolutePosition.Y - body.AbsolutePosition.Y
+					local h = panel.AbsoluteSize.Y
+					-- Keep the swing and the first step until the reader can see both.
+					return h > 0 and y >= -1 and y + h <= body.AbsoluteSize.Y + 1
+				end
+				local ok, shown = pcall(art.mount, panel, page, frame.Size.X.Offset - 32, onPage)
+				if ok and shown then beaconHill = panel else panel:Destroy() end
+			end
 		elseif reading then
-			local hill = box(body, "Pendragon", ink, 6)
-			hill.LayoutOrder = 0
-			hill.Size = UDim2.new(1, -8, 0, 136)
-			local points = BeaconScene.mount(hill, page.lit)
+			local hill, points = mountBeacon(body, page.lit)
+			beaconHill = hill
 			-- Both the brazier and its matching footer control cast the same
 			-- local spell. Ignore a second touch on the old page after rewind.
-			if not page.lit then
+			if hill and not page.lit then
 				for _, id in { "oak", "ash" } do
 					local point = points[id]
 					local cast = button(hill, "Cast_" .. id, "", false, function()
-						if revision == current and reading and chapter and chapter.choose(id) then draw() end
+						if canCast() and reading and chapter and chapter.choose(id) then draw() end
 					end)
 					cast.Size = UDim2.fromOffset(64, 94)
 					cast.Position = UDim2.new(0.5, math.round(point.X) - 32, 0, math.round(point.Y) - 32)
@@ -455,10 +502,17 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 					round(caption, 5)
 				end
 			end
+			if page.offerAfterlight then
+				local retry = button(body, "retry", "Try the other signal", false, function()
+					if canCast() and chapter and chapter.choose("retry") then draw() end
+				end)
+				retry.LayoutOrder, retry.Size = 4, UDim2.new(1, -8, 0, 44)
+			end
 			local clock = page.clock
-			paragraph(4, "BeatBell", "Beat the white line   ·   " .. Story.time(clock.remainingMs), 14, sage)
+			local bellOrder = if page.offerAfterlight then 5 else 4
+			paragraph(bellOrder, "BeatBell", "Beat the white line   ·   " .. Story.time(clock.remainingMs), 14, sage)
 			local chart = box(body, "RaceHome", ink, 6)
-			chart.LayoutOrder, chart.Size = 5, UDim2.new(1, -8, 0, 55)
+			chart.LayoutOrder, chart.Size = bellOrder + 1, UDim2.new(1, -8, 0, 55)
 			bar(chart, "Oak", clock.oak.returnMs, clock.remainingMs, page.span, 0)
 			bar(chart, "Ash", clock.ash.returnMs, clock.remainingMs, page.span, 28)
 		elseif not carving then
@@ -498,7 +552,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			end
 			if chapter then
 				local light = button(chapters, "LastLight", "Last Light", false, function()
-					if current ~= revision then return end
+					if not canCast() then return end
 					reading = true
 					draw()
 				end)
@@ -517,19 +571,50 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			elseif supper then "Practice only. No city orders saved."
 			elseif lake then "Practice only. No stone spent."
 			elseif winter then "Practice   ·   Minutes and seconds"
+			elseif reading and page.afterlight then "Practice only. No orders sent."
 			elseif reading and not page.lit then "Practice only. Tap a tower to cast."
 			else "Practice only. No troops spent."
 		local foot = label(leaf, "Foot", hint, 13, muted)
 		foot.Size = UDim2.new(1, 0, 0, 24)
 		foot.Position = UDim2.new(0, 0, 1, -78)
+		if reading then
+			-- Short screens start with the decision. At the end of the
+			-- scroll both braziers and their names are visible together.
+			-- Reflow the existing controls without replaying the flame.
+			local hill = beaconHill
+			fitBeacon = function()
+				local short = frame.Size.Y.Offset < 396
+				heading.Visible = not short
+				speaker.Text = if page.afterlight then "MERLIN    /    AFTERLIGHT" elseif short then "MERLIN    /    LAST LIGHT" else "MERLIN    /    BEACON"
+				if page.afterlight then
+					if hill then
+						-- The hooks and the hooves must fit on the same screen.
+						local available = frame.Size.Y.Offset + leaf.Size.Y.Offset + body.Size.Y.Offset
+						hill.Size = UDim2.new(1, -8, 0, math.clamp(available, 105, 136))
+						hill.Visible = frame.Size.X.Offset - 32 >= 268 and available >= 105
+					end
+					return
+				end
+				if hill then
+					hill.LayoutOrder = if short or page.lit then 7 else 0
+					hill.Visible = frame.Size.X.Offset - 32 >= 268 and frame.Size.Y.Offset - 147 >= 105
+				end
+				if not page.lit then
+					foot.Text = if not hill or not hill.Visible then "Practice only. Choose Oak or Ash."
+						elseif short then "Practice only. Scroll to the towers." else hint
+				end
+			end
+			fitBeacon()
+		end
 		local first: TextButton? = nil
 		local n = #page.actions
 		for i, action in page.actions do
-			local item = button(leaf, action.id, action.text, i == 1 and action.id ~= "road" and not (winter and not page.picked) and not page.canPick, function()
+			local item = button(leaf, action.id, action.text, i == 1 and action.id ~= "road" and not (winter and not page.picked) and not page.canPick and not page.afterlight, function()
 				if current ~= revision then return end
 				if tale then
 					taleChoice(action.id)
 				elseif reading and chapter then
+					if not canCast() then return end
 					if action.id == "book" then
 						reading = false
 						chapter = Beacon.begin(lantern, Story.time)

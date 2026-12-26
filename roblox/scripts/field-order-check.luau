@@ -131,6 +131,8 @@ refuse("viewport rotation", function() camera.ViewportSize = vec(844,390) end, f
 refuse("menu", function() guiService.MenuIsOpen = true end, function() guiService.MenuIsOpen = false end)
 refuse("offline", function() latest.status = "offline" end, function() latest.status = "online" end)
 refuse("resolved", function() battle.status = "resolved" end, function() battle.status = "open" end)
+refuse("order count changed", function() battle.acceptedOrders = 1 end, function() battle.acceptedOrders = 0 end)
+refuse("count changed and repainted", function() battle.acceptedOrders = 1; rebuild() end, function() battle.acceptedOrders = 0; rebuild() end)
 refuse("posture switch", function() press("Walk the field") end, function() press("Overhead") end)
 refuse("squad switch", function() press(config.SQUADS[2].label) end, function() press(config.SQUADS[1].label) end)
 release(begin(nil, true))
@@ -157,16 +159,23 @@ release(begin(rb.Enum.UserInputType.MouseButton1))
 local x, y = config.toOrderSpace(15, 21, 0, 0)
 assert(#calls == 3 and #moves == 1 and calls[3].x == x and calls[3].y == y and calls[3].squad == moves[1][1])
 assert(calls[3].battleId == battle.id and calls[3].kind == "battleOrder" and moves[1][2] == v(15,0,21))
+assert(calls[3].expectedOrders == 0, "ground tap lost the observed order count")
 press("Walk the field")
 nextReply = "denied"
 press("Rally")
 assert(#rallies == 0, "A refusal started a rally")
 nextReply = "accept"
 press("Rally")
-assert(#rallies == 1 and calls[#calls].kind == "battleRally")
+assert(#rallies == 1 and calls[#calls].kind == "battleRally" and calls[#calls].expectedOrders == 0)
 release(begin())
 assert(#moves == 2, "An intentional tap on foot was lost")
-print("PASS  only accepted orders animate, same ground point, selected squad and Rally on foot")
+battle.acceptedOrders = 3
+rebuild()
+press("Fall back")
+assert(calls[#calls].kind == "battleRetreat" and calls[#calls].expectedOrders == 3)
+battle.acceptedOrders = 0
+rebuild()
+print("PASS  only accepted orders animate, reviewed count on ground, Rally and retreat, and no spend across refresh")
 for _, boundary in { "reenter", "resolved", "reconnect", "offline" } do
 	nextReply, deferred = "late", nil
 	release(begin())
