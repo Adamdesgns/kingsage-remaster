@@ -234,3 +234,60 @@ for _, watchWon in { false, true } do
 	end
 end
 print("PASS  a newer watch can rescue a failed refresh but a stale cache cannot")
+
+-- A respawn during HTTP cannot turn an already-paid rally into a new
+-- steering command from home. Resuming on the field costs no extra order.
+local knight: any = { Character = {} }
+local originalBody = knight.Character
+local atGate = true
+local tracked, sequence
+local session = modules.WorldSession
+session.fieldPointFor = function()
+	if atGate then return 2500, 4333 end
+	return nil, nil
+end
+session.registerRally = function(player, battleId, seq, squad, character)
+	assert(player == knight and battleId == "field" and squad == "vanguard")
+	tracked, sequence = character, seq
+end
+session.rallyFor = function() return sequence end
+session.refetch = function()
+	knight.Character = {}
+	atGate = false
+end
+local rally = { kind = "battleRally", battleId = "field", squad = "vanguard" }
+table.clear(posts)
+replies = { accept }
+assert(service.queue(knight, rally).ok and #posts == 1)
+assert(not service.queue(knight, rally).ok and #posts == 1, "a previous rally claimed success from home")
+assert(tracked == originalBody, "a delayed response bound an unrequested respawn")
+atGate = true
+assert(service.queue(knight, rally).ok and #posts == 1 and tracked == knight.Character)
+assert(sequence == posts[1].command.payload.sequence)
+print("PASS  an accepted rally requires a live commander to resume and never spends a second order")
+
+-- A version or sequence correction creates a fresh command ID. A body
+-- that left or was replaced during HTTP cannot authorize a new rally.
+for _, boundary in { "left", "respawn", "sequence", "present" } do
+	local commander: any = { Character = {} }
+	atGate = true
+	sequence = nil
+	session.registerRally = function() end
+	session.refetch = function()
+		if boundary == "left" then atGate = false
+		elseif boundary == "respawn" then commander.Character = {} end
+	end
+	local function correction(id)
+		if boundary == "sequence" then
+			atGate = false
+			return reject("INVALID_ORDER", "The next valid battle order is sequence 5.")(id)
+		end
+		return reject("WORLD_VERSION_CONFLICT", "Refresh.")(id)
+	end
+	replies = { correction, accept }
+	table.clear(posts)
+	local response = service.queue(commander, rally)
+	if boundary == "present" then assert(response.ok and #posts == 2)
+	else assert(not response.ok and #posts == 1, boundary .. " corrected a rally without a present commander") end
+end
+print("PASS  only the original commander on the battlefield can retry a refused rally")

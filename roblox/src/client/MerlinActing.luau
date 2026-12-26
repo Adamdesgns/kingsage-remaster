@@ -18,6 +18,7 @@ type Rig = {
 	model: Model, detail: Model, anchor: CFrame, prompt: ProximityPrompt,
 	whole: {BasePart}, parts: {BasePart}, rest: {CFrame}, localPose: {CFrame}, frames: {CFrame},
 	sleeve: BasePart, shoulder: Vector3, elbow: Vector3, reach: number, radius: number,
+	wrist: CFrame, cuff: CFrame, paper: BasePart, leaves: {BasePart},
 	foot: CFrame, grip: CFrame, yaw: number, pitch: number, page: number, alarm: number,
 }
 
@@ -29,7 +30,7 @@ local function rigFor(detail: Model, model: Model, mantle: BasePart): Rig?
 	local remaining: {[string]: number} = table.clone(count)
 	local whole, parts, rest, localPose = {}, {}, {}, {}
 	local anchor = mantle.CFrame
-	local sleeve, forearm, foot, grip
+	local sleeve, forearm, foot, grip, cuff, paper
 	for _, part in model:GetChildren() do
 		local name = part.Name
 		if not remaining[name] or remaining[name] <= 0 or not part:IsA("BasePart")
@@ -41,6 +42,8 @@ local function rigFor(detail: Model, model: Model, mantle: BasePart): Rig?
 		if name == "Sleeve" and pose.X < 0 then
 			if sleeve then return nil end
 			sleeve = part
+		elseif name == "Sleeve" then cuff = pose * cf(0,0,-part.Size.Z/2)
+		elseif name == "Pages" then paper = part
 		elseif name == "Forearm" then forearm = part
 		elseif name == "RowanStaff" then foot = pose * cf(0, -part.Size.Y / 2, 0)
 		elseif name == "Grip" then grip = pose end
@@ -49,7 +52,7 @@ local function rigFor(detail: Model, model: Model, mantle: BasePart): Rig?
 		table.insert(localPose, pose)
 	end
 	for _, n in remaining do if n ~= 0 then return nil end end
-	if not sleeve or not forearm or not foot or not grip then return nil end
+	if not sleeve or not forearm or not foot or not grip or not cuff or not paper then return nil end
 	local upper = anchor:ToObjectSpace(sleeve.CFrame)
 	local reach = sleeve.Size.Z
 	return {
@@ -57,8 +60,62 @@ local function rigFor(detail: Model, model: Model, mantle: BasePart): Rig?
 		whole=whole, parts=parts, rest=rest, localPose=localPose, frames={},
 		sleeve=sleeve, shoulder=upper:PointToWorldSpace(v(0,0,reach/2)),
 		elbow=upper:PointToWorldSpace(v(0,0,-reach/2)), reach=reach, radius=forearm.Size.Z,
+		wrist=cf(cuff.Position), cuff=cuff, paper=paper, leaves={},
 		foot=foot, grip=grip, yaw=0, pitch=0, page=0, alarm=0,
 	}
+end
+
+-- Fold from the inside edge of the existing page block. The small marks
+-- are raised strokes on the paper, with no surface GUI or external image.
+local rgb = Color3.fromRGB
+local ink, red, gilt = rgb(60,44,46), rgb(148,43,35), rgb(227,161,62)
+local spine = cf(-0.385,0,-0.16)
+local function ease(x: number): number
+	local t = math.clamp(x, 0, 1)
+	return t * t * (3 - 2*t)
+end
+local function trimBook(rig: Rig, keep: number)
+	for i = #rig.leaves, keep+1, -1 do
+		rig.leaves[i]:Destroy()
+		table.remove(rig.leaves, i)
+	end
+end
+local function openBook(rig: Rig, arm: CFrame, lift: number)
+	if lift <= 0 then trimBook(rig, 0); return end
+	local paper = rig.paper
+	local i = 0
+	local function piece(name: string, size: Vector3, at: CFrame, colour: Color3)
+		i += 1
+		local part = rig.leaves[i]
+		if not part then
+			part = Instance.new("Part")
+			table.insert(rig.leaves, part)
+			part.Name, part.Anchored, part.Archivable = name, true, false
+			part.CanCollide, part.CanTouch, part.CanQuery, part.CastShadow = false, false, false, false
+			part.Size, part.Color, part.Material = size, colour, Enum.Material.SmoothPlastic
+			part.CFrame, part.Parent = at, paper
+		else
+			part.CFrame = at
+		end
+	end
+	-- Extend the lining as the wrist rolls over the square sleeve end.
+	local cuff = rig.anchor * arm * rig.cuff * cf(0,0,0.13 - 0.20 * ease(lift/0.24))
+	piece("Cuff", v(0.54,0.54,0.25), cuff, rgb(85,97,139))
+	local fold = ease((rig.page - 0.43) / 0.57)
+	if fold <= 0 then trimBook(rig, 1); return end
+	local bound = paper.CFrame * spine
+	local leaf = bound * turn(0, 2.72 * fold, 0)
+	piece("Binding", v(0.087,1.03,0.14), bound, red)
+	piece("FacingPage", v(0.77,0.93,0.12), leaf * cf(0.385,0,-0.078), paper.Color)
+	piece("FacingBoard", v(0.85,1.03,0.065), leaf * cf(0.385,0,-0.165), red)
+	piece("SunSeal", v(0.18,0.18,0.026), leaf * cf(0.39,0.20,-0.012) * turn(0,0,0.785), red)
+	piece("Verse", v(0.54,0.047,0.026), leaf * cf(0.39,-0.05,-0.012), ink)
+	piece("Verse", v(0.36,0.047,0.026), leaf * cf(0.48,-0.205,-0.012), ink)
+	piece("Rubric", v(0.38,0.06,0.025), bound * cf(0.31,0.225,0.028), red)
+	piece("Verse", v(0.53,0.047,0.025), bound * cf(0.385,0.04,0.028), ink)
+	piece("Verse", v(0.45,0.047,0.025), bound * cf(0.345,-0.12,0.028), ink)
+	piece("Clasp", v(0.095,0.17,0.22), leaf * cf(0.785,-0.04,-0.11), gilt)
+	piece("Clasp", v(0.095,0.17,0.32), bound * cf(0.785,-0.04,0.192), gilt)
 end
 
 local neck, shoulder = cf(0, 0.59, 0), cf(1, 0, 0)
@@ -70,8 +127,8 @@ local function pose(rig: Rig, world: Workspace, eye: Vector3, watch: boolean, dt
 	-- pull his head round. A watch always takes precedence over the visitor.
 	local glance = distance < 14 and localEye.Z > 0.5
 	local read = if watch or glance then 0 else math.clamp(0.55 + math.sin(time * 0.59), 0, 1)
-	local yaw = read * 0.45
-	local pitch = read * 0.31
+	local yaw = read * 0.48
+	local pitch = read * 0.59
 	if watch then
 		-- The road runs south through the gate. Never aim at an army.
 		local road = rig.anchor:VectorToObjectSpace(v(0,0,1))
@@ -83,11 +140,16 @@ local function pose(rig: Rig, world: Workspace, eye: Vector3, watch: boolean, dt
 	local blend = 1 - math.exp(-math.min(dt, 0.12) * 5)
 	rig.yaw += (yaw - rig.yaw) * blend
 	rig.pitch += (pitch + 0.012 * math.sin(time * 1.9) - rig.pitch) * blend
-	rig.page += (read - rig.page) * blend * 0.65
+	local step = math.min(dt, 0.12)
+	rig.page += math.clamp(read - rig.page, -1.8 * step, 1.4 * step)
 	rig.alarm += ((if watch then 1 else 0) - rig.alarm) * blend * (if watch then 0.60 else 0.35)
 	local alarm = rig.alarm
 	local head = neck * turn(0, rig.yaw, 0) * turn(rig.pitch, 0, 0) * neck:Inverse()
-	local pages = shoulder * turn(-0.22 * rig.page + 0.05 * alarm, 0, 0) * shoulder:Inverse()
+	-- Raise the closed book clear of the mantle before unfolding. Reverse
+	-- the same motion from any point when a visitor or the watch interrupts.
+	local lift = ease(rig.page / 0.74)
+	local arm = shoulder * turn(-1.28 * lift + 0.05 * alarm, -0.09 * lift, 0) * shoulder:Inverse()
+	local pages = arm * rig.wrist * turn(3.21 * lift,0,0) * rig.wrist:Inverse()
 	-- Tip the sun forward from the planted staff. As the hand slides
 	-- down the shaft, intersect the two fixed arm lengths at the elbow.
 	local shaft = rig.foot * turn(0.17 * alarm, 0, -0.08 * alarm) * rig.foot:Inverse()
@@ -105,11 +167,13 @@ local function pose(rig: Rig, world: Workspace, eye: Vector3, watch: boolean, dt
 		elseif name == "Forearm" then relative = CFrame.lookAt((joint + b)/2, b)
 		elseif name == "Grip" then relative = hand
 		elseif staff[name] then relative = shaft * rest
-		elseif book[name] or name == "Sleeve" then relative = pages * rest
+		elseif name == "Sleeve" then relative = arm * rest
+		elseif book[name] then relative = pages * rest
 		else relative = head * rest end
 		rig.frames[i] = rig.anchor * relative
 	end
 	world:BulkMoveTo(rig.parts, rig.frames, Enum.BulkMoveMode.FireCFrameChanged)
+	openBook(rig, arm, lift)
 end
 
 -- Use the same village-specific, already delivered warnings as the residents.
@@ -137,6 +201,7 @@ function Acting.start(run: RunService, world: Workspace, details: {[string]: Mod
 		local old = active
 		active, seen, mine, watch = nil, nil, nil, false
 		if old then
+			trimBook(old, 0)
 			for i, part in old.parts do pcall(restore, part, old.model, old.detail, old.rest[i]) end
 		end
 	end
@@ -176,6 +241,9 @@ function Acting.start(run: RunService, world: Workspace, details: {[string]: Mod
 			end
 			for _, part in rig.whole do
 				if part.Parent ~= model or not part.Anchored then clear(); return end
+			end
+			for _, part in rig.leaves do
+				if part.Parent ~= rig.paper or not part.Anchored then clear(); return end
 			end
 			local head = character and character:FindFirstChild("Head")
 			local eye = if head and head:IsA("BasePart") then head.CFrame.Position else root.CFrame.Position + v(0,1.5,0)

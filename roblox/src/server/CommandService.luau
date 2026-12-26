@@ -31,6 +31,7 @@ local toastRemote = remotes:WaitForChild("Toast") :: RemoteEvent
 
 local COPY_RECONNECTING = "Reconnecting to the realm…"
 local COPY_CONNECTION_CHANGED = "Connection changed. Review the order again."
+local COPY_RALLY_FIELD = "Stand on the field to rally a squad."
 local COPY_OUTDATED = "The kingdom has been updated — rejoin to get the new version."
 local COPY_KEPT_CHANGING = "The world kept changing — try again."
 local COPY_PRACTICE_RETRY = "Practice result missing. Your city troops are safe. Try the plan again."
@@ -642,18 +643,22 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 	-- spend); a first tap becomes a normal battleOrder at the commander's
 	-- current field position, then registers for heartbeat tracking below.
 	local rallySquad: string? = nil
+	local rallyCharacter: Model? = nil
 	if request.kind == "battleRally" then
 		if typeof(request.battleId) ~= "string" or typeof(request.squad) ~= "string" then
 			return { ok = false, message = "That order made no sense." }
 		end
 		local battleId = request.battleId :: string
 		local squad = request.squad :: string
-		if WorldSession.rallyFor(player, battleId, squad) then
-			return { ok = true, message = string.format("Rallying %s to your position.", squad) }
-		end
 		local fieldX, fieldY = WorldSession.fieldPointFor(player, battleId)
 		if not fieldX or not fieldY then
-			return { ok = false, message = "Stand on the field to rally a squad." }
+			return { ok = false, message = COPY_RALLY_FIELD }
+		end
+		rallyCharacter = player.Character
+		local sequence = WorldSession.rallyFor(player, battleId, squad)
+		if sequence then
+			WorldSession.registerRally(player, battleId, sequence, squad, rallyCharacter)
+			return { ok = true, message = string.format("Rallying %s to your position.", squad) }
 		end
 		rallySquad = squad
 		request = {
@@ -692,6 +697,12 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 		return current ~= nil and current == identity and current.connectionRevision == revision and WorldSession.getStatus() == "online"
 	end
 	for attempt = 1, 2 do
+		-- A corrective retry creates a new order after HTTP may have yielded.
+		if attempt > 1 and rallySquad and (player.Character ~= rallyCharacter
+			or not WorldSession.fieldPointFor(player, request.battleId :: string)) then
+			result = { ok = false, message = COPY_RALLY_FIELD }
+			break
+		end
 		local confirmed, body = postOnce(identity.robloxUserId, snapshot.world.version, command)
 		if not confirmed then
 			failure = "unconfirmed"
@@ -732,7 +743,7 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 				orderSequence[request.battleId] = command.payload.sequence
 				if rallySquad then
 					-- The order landed; from here the heartbeat steers it.
-					WorldSession.registerRally(player, request.battleId :: string, command.payload.sequence, rallySquad)
+					WorldSession.registerRally(player, request.battleId :: string, command.payload.sequence, rallySquad, rallyCharacter)
 					success = string.format("Rallying %s to your position.", rallySquad)
 				end
 			end

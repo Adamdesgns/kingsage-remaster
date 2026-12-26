@@ -4,6 +4,15 @@
 
 [Production plan](2026-12-25-the-watch-at-saltmarsh.md) · [Practice playtest](kingsmarch-merlin-playtest.md) · [Gate register](2026-09-07-player-first-decisions.md)
 
+## Checkpoint after `c79a5bc`
+
+* In the local drill, start a field as the attacker, choose **Walk the field** and tap **Rally** once. Note the squad and order count. Walk beyond the edge and compare a wide view with the last point in the field. Exiting or walking home must never steer the squad to a corner. Inside the same session, a respawn needs a deliberate **Rally** on the same squad at the field to resume it. The order count should stay the same. A full disconnect clears this local registration. Do not assume the order can resume free across sessions.
+* The server sample and the animated squad now use the same horizontal limits. A test that returned the character home by 1,760 studs previously produced a believable movement to the corner. Test the exact corner, a step outside it, a removed avatar, a changed body during a refusal, and the moment the field closes. Verify on both screens. A frozen rally point still permits ordinary fighting. The underlying combat calculation has not changed.
+* Walk toward each of the four residents from the front, then pass by the side. Check the baker during the turn and offer. A close face should stay attached to the head, should not float in profile and should never intercept a tap. Record when features appear or disappear. The 56 moving parts still use one batch. Four private face surfaces add 28 simple marks, with a near limit of 22 studs and a far cutoff of 24.
+* Check the open book in the quiet street and again when a visitor or the watch interrupts it. Check for loose pages, a gap at the wrist, the book clipping through the cloak, or duplicate props after respawn. Reduced motion should give the original still pose.
+
+The appearance checks above still need Studio and a physical phone. Software projections use sampled model transforms, approximate face surfaces, separate lighting, a review camera and illustrative sound. They do not measure performance or verify in-game graphics, sound or input.
+
 ## Checkpoint after `d79ba3b`
 
 Add these observations after the first uncoached visit. Keep every command inside the disposable local drill. Leave real troops, player accounts and production saves alone.
@@ -23,7 +32,7 @@ The store regression suite assigns a new owner in disposable SQLite fixtures to 
 
 Start with an uncoached run. Keep this section for the observer until the player has tried it. Record build, screen size, input, reduced motion setting and the first point of hesitation.
 
-* Walk past Merlin, approach from the front and step out of sight again. He should raise the book to read, look toward a nearby visitor and turn to the gate for an approaching or at-walls warning at his own village. His feet, the base of the staff and the prompt should stay put. The book has a fixed cover. Repeat after a respawn and with reduced motion on. The latter should leave him still.
+* Walk past Merlin, approach from the front and step out of sight again. He should raise the book to read, look toward a nearby visitor and turn to the gate for an approaching or at-walls warning at his own village. His feet, the base of the staff and the prompt should stay put. The later book pass adds a hinged leaf to the original fixed cover. Repeat after a respawn and with reduced motion on. The latter should leave him still.
 * In Ring Fort, compare the first ride with a turn at WEST, then try GATE. After the Riders reach the wall, tap **First ride** and **Waylight**. Watch the horse on the miniature, then ask which turn mattered. The board keeps the latest orders. **Gate** and **East** hide the later comparison, **End** restores the account and **Turn back time** restores the original plan. Choosing EAST again gives identical routes, so there is no extra choice. Revisit a moment with reduced motion enabled. The horse should be visible without the expanding ring.
 * Try a board swipe while a second finger touches **Turn back time**. Release, scroll and try a deliberate rewind. Check whether the comparison and miniature stay visible together at phone width. Note any view jump, obscured label or unintended second order.
 * Walk both banks at the crossing. Look up at the oak braces, doorway and lantern above the railing. Check the lens, the oar and the nearest woodland column for overlap. The lower part of the lantern sits behind the rail. The door is scenery.

@@ -42,7 +42,7 @@ local env = {
 		return { WaitForChild = function(self, key) return if key == "WorldShared" then self else key end }
 	end },
 	require = function(key) return assert(modules[key], key) end,
-	workspace = world, Enum = rb.Enum, Vector3 = rb.Vector3, CFrame = rb.CFrame, Color3 = rb.Color3,
+	workspace = world, Vector2 = rb.Vector2, UDim2 = rb.UDim2, Enum = rb.Enum, Vector3 = rb.Vector3, CFrame = rb.CFrame, Color3 = rb.Color3,
 	Instance = { new = function(kind)
 		local item: any = {}
 		if kind == "Folder" then
@@ -68,6 +68,105 @@ local home: any = { id = "one", kingdomId = "ours", isCapital = true, x = 1, y =
 local other: any = { id = "two", kingdomId = "them", isCapital = true, x = 6, y = 2, horses = 96, realmOfPower = 100 }
 local snapshot: any = { world = { id = "first", villages = { other, home } }, kingdom = { id = "ours" }, battleSessions = {} }
 
+-- Inspect the actual local SurfaceGui. Walk its seven rectangles in head
+-- space, including their rotations. Reject any input target or free text.
+local function inspectFace(head)
+	local gui = assert(head:FindFirstChild("Features"))
+	assert(gui:IsA("SurfaceGui") and gui.Face == rb.Enum.NormalId.Back and gui.Adornee == nil)
+	assert(not gui.Active and not gui.AlwaysOnTop and gui.LightInfluence == 1 and gui.MaxDistance == 24)
+	assert(gui.SizingMode == rb.Enum.SurfaceGuiSizingMode.FixedSize and #gui:GetDescendants() == 7)
+	local corners, eyes, smile = {}, 0, 0
+	for _, mark in gui:GetChildren() do
+		assert(mark:IsA("Frame") and not mark.Active and not mark.Interactable and not mark.Selectable)
+		assert(mark.AnchorPoint == rb.Vector2.new(0.5, 0.5) and mark.BorderSizePixel == 0)
+		if mark.Name == "Eye" then eyes += 1 end
+		if mark.Name == "Lip" then smile = math.abs(mark.Rotation) end
+		local angle = math.rad(mark.Rotation)
+		local c, s = math.cos(angle), math.sin(angle)
+		for _, dx in {-0.5, 0.5} do
+			for _, dy in {-0.5, 0.5} do
+				local u, w = mark.Size.X.Offset * dx, mark.Size.Y.Offset * dy
+				local x = ((mark.Position.X.Offset + u*c - w*s)/gui.CanvasSize.X - 0.5) * head.Size.X
+				local y = (0.5 - (mark.Position.Y.Offset + u*s + w*c)/gui.CanvasSize.Y) * head.Size.Y
+				assert(x*x + y*y < 0.21^2 and y < 0.115, "face reaches outside the cheek or under the brim")
+				table.insert(corners, rb.Vector3.new(x, y, head.Size.Z/2))
+			end
+		end
+	end
+	assert(eyes == 2 and #corners == 28)
+	return { gui=gui, corners=corners, smile=smile }
+end
+
+local function checkFaces(scene3D, town, parts, frames, step)
+	local faces, styles, headings = {}, {}, {}
+	local camera = scene3D.CurrentCamera
+	assert(#town:GetChildren() == 56 and #town:GetDescendants() == 88)
+	for i, part in parts do
+		if part.Name ~= "Head" then continue end
+		local face = inspectFace(part)
+		assert(not styles[face.smile], "identical faces")
+		styles[face.smile], faces[i] = true, face
+	end
+	local rays, taps = 0, 0
+	local function view(index, face, x, y, z, expected)
+		camera.CFrame = frames[index] * rb.CFrame.new(x, y, z)
+		step(0)
+		assert(face.gui.Enabled == expected, "wrong face in view")
+		if not expected then return end
+		-- From each visible camera, a ray through every ink corner must
+		-- meet even the smaller sphere inscribed in the ellipsoid.
+		local p = frames[index]:PointToObjectSpace(camera.CFrame.Position)
+		for _, corner in face.corners do
+			local ray = corner - p
+			local t = -p:Dot(ray)/ray:Dot(ray)
+			assert(t >= 1 and (p + ray*t).Magnitude < 0.475, "floating mark in profile")
+			rays += 1
+		end
+		-- A synthetic tap on a visible eye must fall through to the scene.
+		local eye = face.gui.Eye
+		local captured = face.gui.Active or (eye.Interactable and (eye.Active or eye:IsA("GuiButton")))
+		assert(not captured)
+		taps += 1
+	end
+	for index, face in faces do
+		view(index, face, 0,0,8, true)
+		view(index, face, -5.9,0,8, true)
+		view(index, face, 4,4,8, true)
+		view(index, face, 8,0,1, false)
+		view(index, face, 0,0,-8, false)
+		view(index, face, 0,0,0.6, false)
+		view(index, face, 0,0,2, true)
+		view(index, face, 1,0,2, true)
+		view(index, face, 0,0,23, true)
+		view(index, face, 0,0,25, false)
+		view(index, face, 0,0,23, false)
+	end
+	assert(taps == 24 and rays == 672)
+	for _ = 1, 60 do
+		step(0.55)
+		for index, face in faces do
+			local d = frames[index].ZVector
+			if math.max(math.abs(d.X),math.abs(d.Z)) > 0.9999 then
+				local axis = tostring(math.round(d.X) + 2*math.round(d.Z))
+				if not headings[axis] then
+					view(index, face, 0,0,7, true)
+					view(index, face, 0,0,-7, false)
+					headings[axis] = true
+				end
+			end
+		end
+	end
+	assert(headings["1"] and headings["2"] and headings["-1"] and headings["-2"])
+	local index, face = next(faces)
+	view(index, face, 0,0,7, true)
+	camera.CFrame = rb.CFrame.new(0,0,4000)
+	step(0.1)
+	for _, f in faces do assert(not f.gui.Enabled) end
+	camera.CFrame = frames[index] * rb.CFrame.new(0,0,7)
+	assert(#town:GetDescendants() == 88)
+	return faces
+end
+
 -- Real soldier-factory Parts in a Lune Workspace. Sample only the named
 -- baker poses at the BulkMoveTo boundary. No GPU or device measurements.
 local function workAtTheKeep()
@@ -84,9 +183,11 @@ local function workAtTheKeep()
 	builders.SoldierBuild = loadReal("shared/SoldierBuild")
 	local people = loadReal("client/Villagers")
 	local calls, index, pose = 0, {}, {}
+	local allParts, allFrames
 	rb.implementMethod("Workspace", "BulkMoveTo", function(_, parts, frames, mode)
 		assert(#parts == 56 and #frames == 56 and mode == rb.Enum.BulkMoveMode.FireCFrameChanged)
 		calls += 1
+		allParts, allFrames = parts, frames
 		if not next(index) then
 			local n = 0
 			for i, part in parts do
@@ -183,6 +284,29 @@ local function workAtTheKeep()
 	people.update(nil,38)
 	assert(not next(callbacks))
 	print("PASS  actual parts, planted turn, level bread on two sleeves, immediate mid-offer warning and withdrawal")
+	assert(not scene3D:FindFirstChild("Features", true))
+	people.update(snapshot,40)
+	town, step = scene3D.VillageFolk, assert(next(callbacks))
+	step(0)
+	local faces = checkFaces(scene3D, town, allParts, allFrames, step)
+	snapshot.watchReports = {{targetVillageId=home.id, status="approaching"}}
+	people.update(snapshot,75)
+	step(15)
+	for i, face in faces do
+		assert(face.gui.Parent == allParts[i])
+		scene3D.CurrentCamera.CFrame = allFrames[i] * rb.CFrame.new(0,0,6)
+		step(0)
+		assert(face.gui.Enabled)
+	end
+	snapshot.watchReports[1].status = "at_walls"
+	people.update(snapshot,90)
+	assert(not next(callbacks) and not scene3D:FindFirstChild("Features", true))
+	snapshot.watchReports = nil
+	people.update(snapshot,91)
+	assert(#scene3D.VillageFolk:GetDescendants() == 88)
+	people.update({kingdom={id="unassigned"}, world=snapshot.world},92)
+	assert(not next(callbacks) and not scene3D:FindFirstChild("Features", true))
+	print("PASS  four private faces, four walking headings, projected mark corners, inert taps, sleep, alarm and teardown")
 end
 workAtTheKeep()
 

@@ -79,6 +79,7 @@ local state: {
 	routSide: string?,
 	elapsed: number,
 	rallySquadId: string?,
+	rallyCharacter: Model?,
 }? = nil
 
 local function seedNumber(seed: string): number
@@ -305,10 +306,13 @@ local function tick(dt: number)
 	-- commander's body while it stands on the field. Movie only — the world
 	-- server keeps its own walk-clamped record fed by the heartbeat, and
 	-- positions never touch the maths (slice-1 determinism gate).
-	if scene.rallySquadId then
+	if scene.rallySquadId and scene.status == "open" then
 		local character = Players.LocalPlayer.Character
 		local root = character and character:FindFirstChild("HumanoidRootPart")
-		if root and root:IsA("BasePart") then
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if character and character.Parent and character == scene.rallyCharacter and humanoid and humanoid.Health > 0
+			and root and root:IsA("BasePart")
+			and BattleConfig.onField(root.Position.X, root.Position.Z, scene.center.X, scene.center.Z) then
 			BattleScene.orderSquad(scene.rallySquadId, root.Position)
 		end
 	end
@@ -651,6 +655,7 @@ function BattleScene.start(battle: any, village: any): boolean
 		routSide = nil,
 		elapsed = 0,
 		rallySquadId = nil,
+		rallyCharacter = nil,
 	}
 	state.connection = RunService.Heartbeat:Connect(tick)
 
@@ -748,6 +753,7 @@ function BattleScene.rallySquad(squadId: string?)
 	local scene = state
 	if scene then
 		scene.rallySquadId = squadId
+		scene.rallyCharacter = if squadId then Players.LocalPlayer.Character else nil
 	end
 end
 

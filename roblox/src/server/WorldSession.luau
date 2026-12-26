@@ -75,16 +75,28 @@ end
 -- position source is the player's replicated character - the server reads
 -- it itself, so there is no extra client channel to spoof (the world
 -- server's walk clamp still judges every step).
-type Rally = { battleId: string, sequence: number, squad: string }
+type Rally = { battleId: string, sequence: number, squad: string, character: Model? }
 local rallies: { [Player]: Rally } = {}
 
-function WorldSession.registerRally(player: Player, battleId: string, sequence: number, squad: string)
-	rallies[player] = { battleId = battleId, sequence = sequence, squad = squad }
+local function openAttack(player: Player, battleId: string): any
+	local snapshot, identity = snapshots[player], identities[player]
+	if not snapshot or not identity then return nil end
+	for _, battle in snapshot.battleSessions or {} do
+		if battle.id == battleId and battle.status == "open" and battle.attackerKingdomId == identity.kingdomId then
+			return battle
+		end
+	end
+	return nil
+end
+
+function WorldSession.registerRally(player: Player, battleId: string, sequence: number, squad: string, character: Model?)
+	if not openAttack(player, battleId) then return end
+	rallies[player] = { battleId = battleId, sequence = sequence, squad = squad, character = character }
 end
 
 -- The already-registered sequence for this battle+squad, or nil. Lets a
--- rejoining commander resume steering the SAME order instead of spending
--- another one from the cap.
+-- respawned commander resume the SAME order in this session. Leaving
+-- the session clears the registration.
 function WorldSession.rallyFor(player: Player, battleId: string, squad: string): number?
 	local entry = rallies[player]
 	if entry and entry.battleId == battleId and entry.squad == squad then
@@ -99,17 +111,8 @@ end
 -- BattleScene.start exactly; the mapping is the shared BattleConfig one.
 function WorldSession.fieldPointFor(player: Player, battleId: string): (number?, number?)
 	local snapshot = snapshots[player]
-	if not snapshot then
-		return nil, nil
-	end
-	local battle = nil
-	for _, candidate in ((snapshot.battleSessions :: any) or {}) do
-		if tostring(candidate.id) == battleId then
-			battle = candidate
-			break
-		end
-	end
-	if not battle or tostring(battle.status) ~= "open" then
+	local battle = openAttack(player, battleId)
+	if not battle then
 		return nil, nil
 	end
 	local village = nil
@@ -124,18 +127,18 @@ function WorldSession.fieldPointFor(player: Player, battleId: string): (number?,
 	end
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
-	if not root or not root:IsA("BasePart") then
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not character or not character.Parent or not root or not root:IsA("BasePart") or not humanoid or humanoid.Health <= 0 then
 		return nil, nil
 	end
 	local centerX = (tonumber(village.x) or 0) * Config.TILE_STUDS
 	local centerZ = (tonumber(village.y) or 0) * Config.TILE_STUDS + Config.WALL_HALF + BattleConfig.FIELD_DEPTH / 2 + 12
+	if not BattleConfig.onField(root.Position.X, root.Position.Z, centerX, centerZ) then return nil, nil end
 	return BattleConfig.toOrderSpace(root.Position.X, root.Position.Z, centerX, centerZ)
 end
 
--- The rallies payload for one heartbeat, and the moment every finished
--- rally is let go: a battle that is no longer open ends its rally, a
--- missing character (left field, died, disconnecting) just freezes it -
--- the last accepted position stands on the world server untouched.
+-- The last accepted position stands while the commander is away.
+-- A new body must explicitly resume the same order at the battlefield.
 local function collectRallies(): { { [string]: any } }
 	local payload = {}
 	for player, entry in rallies do
@@ -144,20 +147,7 @@ local function collectRallies(): { { [string]: any } }
 			rallies[player] = nil
 			continue
 		end
-		local snapshot = snapshots[player]
-		local battleStillOpen = false
-		if snapshot then
-			for _, candidate in ((snapshot.battleSessions :: any) or {}) do
-				if tostring(candidate.id) == entry.battleId and tostring(candidate.status) == "open" then
-					battleStillOpen = true
-					break
-				end
-			end
-		end
-		if not battleStillOpen then
-			rallies[player] = nil
-			continue
-		end
+		if player.Character ~= entry.character then continue end
 		local x, y = WorldSession.fieldPointFor(player, entry.battleId)
 		if x and y then
 			table.insert(payload, {
@@ -254,6 +244,8 @@ local function applyStates(body: any, recipients: { [Player]: Identity }, pull: 
 		end
 		applied += 1
 		snapshots[player] = snapshot
+		local rally = rallies[player]
+		if rally and not openAttack(player, rally.battleId) then rallies[player] = nil end
 		WorldSession.StateChanged:Fire(player, snapshot)
 		if pendingSync then
 			pendingSync[player] = pull

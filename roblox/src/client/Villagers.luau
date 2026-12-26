@@ -40,7 +40,9 @@ local parts: { BasePart } = {}
 local poses: { CFrame } = {}
 
 type Carry = { shoulder: Vector3, wrist: Vector3, arrived: number?, offering: number }
+type Face = { surface: SurfaceGui, slot: number, shown: boolean }
 type Villager = {
+	face: Face?,
 	carry: Carry?,
 	parts: { BasePart },
 	offsets: { CFrame },
@@ -294,17 +296,80 @@ local function animate(v: Villager, dt: number)
 	end
 end
 
+-- Seven flat brush marks under the cap. No text, content IDs, input
+-- targets or new parts. The villager faces local +Z, including in turns.
+local function portrait(head: BasePart, archetype: string, slot: number): Face
+	local gui = Instance.new("SurfaceGui")
+	gui.Name = "Features"
+	gui.Face = Enum.NormalId.Back
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+	gui.CanvasSize = Vector2.new(96, 106)
+	gui.LightInfluence = 1
+	gui.MaxDistance = 24
+	gui.AlwaysOnTop = false
+	gui.Enabled = false
+	gui.Active = false
+	local function stroke(name: string, x: number, y: number, w: number, h: number, tilt: number, ink: Color3)
+		local line = Instance.new("Frame")
+		line.Name = name
+		line.AnchorPoint = Vector2.new(0.5, 0.5)
+		line.Position = UDim2.fromOffset(x, y)
+		line.Size = UDim2.fromOffset(w, h)
+		line.Rotation = tilt
+		line.BackgroundColor3 = ink
+		line.BorderSizePixel = 0
+		line.Active, line.Selectable, line.Interactable = false, false, false
+		line.Parent = gui
+	end
+	local baker, fisher = archetype == "baker", archetype == "fishmonger"
+	local porter = archetype == "laborer"
+	local brow = if fisher then Color3.fromRGB(108, 73, 54) else Color3.fromRGB(85, 50, 33)
+	local eye, lip = Color3.fromRGB(46, 32, 27), Color3.fromRGB(109, 54, 40)
+	for _, side in {-1, 1} do
+		local offset = if fisher and side > 0 then -1.5 else 0
+		local slope = if porter then -10 elseif baker then 9 else 4
+		local smile = if baker then 17 elseif porter then 0 elseif fisher then 7 else 12
+		stroke("Brow", 48 + 13*side, 46 + offset, 10, if porter then 4 else 3, side*slope, brow)
+		stroke("Eye", 48 + 12*side, 53, 6, if fisher then 6 else 8, 0, eye)
+		stroke("Lip", 48 + 4*side, 69 + offset, 9, 3.5, -side*smile, lip)
+	end
+	stroke("Nose", 49, 61, 4, 6, -9, Color3.fromRGB(157, 97, 66))
+	gui.Parent = head
+	return { surface = gui, slot = slot, shown = false }
+end
+
+-- SurfaceGui sits on the tangent plane of the round head. Retire the
+-- marks before their outer edge can leave its silhouette in profile.
+-- The outermost corner is within 0.21 studs of the central axis.
+local function visibility(face: Face, eye: Vector3?)
+	local visible = false
+	if eye then
+		local p = poses[face.slot]:PointToObjectSpace(eye)
+		local room = (p.Z - 0.475) * (if face.shown then 0.85 else 0.78) - 0.21
+		visible = p.Magnitude <= (if face.shown then 24 else 22) and p.Z > 1 and p.X^2 + p.Y^2 < room^2
+	end
+	if visible ~= face.shown then
+		face.surface.Enabled = visible
+		face.shown = visible
+	end
+end
+
 local function tick(dt: number)
 	if not state.folder or #parts == 0 then return end
 	local returning = travel > 0
 	travel = math.clamp(travel + (if alarm then 9 else -7) * dt, 0, longest)
 	local camera = workspace.CurrentCamera
-	if camera and (camera.CFrame.Position - state.origin.Position).Magnitude > VillagerSpec.SLEEP_DISTANCE + 140 then
+	local eye = if camera then camera.CFrame.Position else nil
+	if eye and (eye - state.origin.Position).Magnitude > VillagerSpec.SLEEP_DISTANCE + 140 then
+		for _, villager in state.villagers do
+			if villager.face then visibility(villager.face, nil) end
+		end
 		return
 	end
 	table.clear(poses)
 	for _, villager in state.villagers do
 		animate(villager, if returning and travel == 0 then 0 else dt)
+		if villager.face then visibility(villager.face, eye) end
 	end
 	workspace:BulkMoveTo(parts, poses, Enum.BulkMoveMode.FireCFrameChanged)
 end
@@ -347,6 +412,11 @@ local function buildFolk(origin: CFrame)
 				SHAPES[spec.shape] or Enum.PartType.Block
 			)
 			bodyPart.Name = spec.name
+			if spec.name == "Head" then
+				-- Optional paint must never stop the route or a watch.
+				local ok, face = pcall(portrait, bodyPart, archetype, placed)
+				if ok then villager.face = face end
+			end
 			local offset = CFrame.new(spec.ox, spec.oy, spec.oz) * CFrame.Angles(spec.rx, spec.ry, spec.rz)
 			if archetype == "baker" and spec.name == "LeftSleeve" then
 				local tip = offset.YVector * (spec.sy / 2)

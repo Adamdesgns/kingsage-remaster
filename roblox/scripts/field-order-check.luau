@@ -251,3 +251,40 @@ leave()
 assert(camera.CameraType == rb.Enum.CameraType.Custom and firstCamera.CameraType == rb.Enum.CameraType.Scriptable)
 assert(not input.InputBegan.fire and not input.InputChanged.fire and not input.InputEnded.fire and not input.WindowFocusReleased.fire)
 print("PASS  delayed receipts after re-entry, settlement or reconnect, all field listeners released")
+
+-- Sample the presentation path independently of the server heartbeat.
+-- A faraway body must never drag the animated column to a field corner.
+local movie = fs.readFile("roblox/src/client/BattleScene.luau")
+local follow = movie:sub(assert(movie:find("-- RALLY (slice 2)", 1, true)),
+	assert(movie:find("-- adaptive budget: measure", 1, true)) - 1)
+local register = movie:match("function BattleScene%.rallySquad.-\nend")
+local sample = { status = "open", center = v(400,0,600) }
+local human = { Health = 100 }
+function character:FindFirstChildOfClass(name) return if name == "Humanoid" then human else nil end
+character.Parent = env.workspace
+local animate = luau.load("local state, scene = field, field\n" .. assert(register) .. "\nreturn function()\n" .. follow .. "\nend",
+	{ environment = { field = sample, BattleConfig = config, BattleScene = scene, Players = { LocalPlayer = env.player } } })()
+local n = #moves
+root.Position = v(400,3,600)
+scene.rallySquad("archers")
+animate()
+assert(#moves == n + 1 and moves[#moves][1] == "archers")
+root.Position = v(4500,3,7300)
+animate()
+assert(#moves == n + 1, "Returning home pulled the local rally to a distant corner")
+root.Position = v(490,3,675)
+animate()
+assert(#moves == n + 2, "The real corner of the field must still work")
+human.Health = 0
+animate()
+human.Health = 100
+env.player.Character = table.clone(character)
+animate()
+assert(#moves == n + 2, "Dead or replaced character kept steering the squad")
+scene.rallySquad("archers")
+animate()
+assert(#moves == n + 3)
+sample.status = "resolved"
+animate()
+assert(#moves == n + 3, "A closed field still accepted local movement")
+print("PASS  visible rally freezes outside the field, on death, on replacement and after settlement")

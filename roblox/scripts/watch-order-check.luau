@@ -3,6 +3,7 @@
 -- Synthetic players, HTTP replies and clock. No world, accounts or timers.
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
+local rb = require("@lune/roblox")
 
 local checks = 0
 local function check(name: string, ok: boolean)
@@ -37,7 +38,8 @@ local function post(path, body)
 end
 local modules = {
 	Config = { CONTRACT_VERSION = 1, HEARTBEAT_SECONDS = 10, TILE_STUDS = 220, WALL_HALF = 200 },
-	ApiClient = { post = post }, BattleConfig = { FIELD_DEPTH = 100, toOrderSpace = function() return 1, 2 end },
+	ApiClient = { post = post }, BattleConfig = luau.load(fs.readFile("roblox/src/shared/BattleConfig.luau"),
+		{ environment = { Color3 = rb.Color3 } })(),
 	TimeUtil = { isoToEpoch = tonumber },
 }
 local services = { Players = players, RunService = { IsStudio = function() return studio end },
@@ -186,7 +188,7 @@ local function previewTick(at, watch, version)
 	local defender = state(1, version or 9, at, watch ~= nil)
 	if watch then defender.watchReports[1].status = watch end
 	local commander = state(2, version or 9, at, false)
-	commander.battleSessions = { { id = "field", status = "open", defenderVillageId = "mill" } }
+	commander.battleSessions = { { id = "field", status = "open", defenderVillageId = "mill", attackerKingdomId = "k2" } }
 	commander.world.villages = { { id = "mill", x = 0, y = 0 } }
 	return respond(batch(), at, defender, commander)
 end
@@ -201,10 +203,15 @@ studio = true
 local start = 180
 local waitFor = previewTick(start + 21.999)
 check("healthy development Studio schedules one batch in three seconds", waitFor == 3)
-b.Character = { FindFirstChild = function()
-	return { IsA = function() return true end, Position = { X = 0, Z = 0 } }
-end }
-session.registerRally(b, "field", 4, "archers")
+local body = { Health = 100 }
+local centerZ = modules.Config.WALL_HALF + modules.BattleConfig.FIELD_DEPTH / 2 + 12
+local root = { IsA = function() return true end, Position = { X = 54, Z = centerZ + 45 } }
+b.Character = {
+	Parent = {},
+	FindFirstChild = function() return root end,
+	FindFirstChildOfClass = function() return body end,
+}
+session.registerRally(b, "field", 4, "archers", b.Character)
 local defenderCount, neighborCount = #received[replacement], #received[b]
 local defenderEvents, neighborEvents = changes[replacement], changes[b]
 waitFor = previewTick(clock + waitFor, "approaching")
@@ -250,7 +257,62 @@ waitFor = respond(slow, clock, state(1, 13, clock, false), state(2, 13, clock, f
 check("slow reply does not trigger a burst of overdue polls", waitFor >= 1)
 check("the next pull after a late reply is a full sync", previewTick(clock + waitFor, nil, 13) == 3
 	and #received[replacement] == beforeRace + 2)
-players.PlayerRemoving.fire(replacement)
+
+-- Full pulls sample a real position. A point back at the player's town
+-- would clamp to the corner, within walking pace of the commander's flank.
+local function full()
+	previewTick(clock + 10, nil, 13)
+	return lastRallies and lastRallies[1]
+end
+local flank = full()
+check("a live rally samples its actual flank", flank and flank.x == 4000 and flank.y == 4000)
+root.Position = { X = 1760, Z = 1760 }
+check("going home cannot steer the squad to a clamped corner", not full() and not session.fieldPointFor(b, "field"))
+root.Position = { X = 0, Z = centerZ + 55 }
+body.Health = 0
+check("a dead commander cannot steer", not full() and not session.fieldPointFor(b, "field"))
+body.Health = 100
+b.Character.Parent = nil
+check("a despawned body cannot steer before Player.Character clears", not full() and not session.fieldPointFor(b, "field"))
+b.Character.Parent = {}
+b.Character = table.clone(b.Character)
+check("a respawn cannot inherit a moving rally", not full())
+local existing = session.rallyFor(b, "field", "archers")
+assert(existing == 4)
+session.registerRally(b, "field", existing, "archers", b.Character)
+local resumed = full()
+check("the new body can resume the original sequence at the attacker line",
+	resumed and resumed.sequence == 4 and resumed.x == 2500 and resumed.y == 4333)
+local config = modules.BattleConfig
+local edgeX, edgeY = config.toOrderSpace(-90, centerZ + 75, 0, centerZ)
+check("field edges stay reachable, outside positions never count as attendance",
+	edgeX == 0 and edgeY == 5000 and config.onField(-90, centerZ + 75, 0, centerZ)
+	and not config.onField(-90.01, centerZ + 75, 0, centerZ) and not config.onField(0, centerZ - 75.01, 0, centerZ))
+local complete = state(2, 14, clock + 1, false)
+complete.battleSessions = { { id = "field", status = "resolved", attackerKingdomId = "k2" } }
+respond(pull(b), clock + 1, complete)
+session.registerRally(b, "field", 4, "archers", b.Character)
+check("settlement retires the rally before any subsequent sample", not session.rallyFor(b, "field", "archers") and not full())
+local function fieldView(at, attacker)
+	local view = state(2, 15, at, false)
+	view.world.villages = { { id = "mill", x = 0, y = 0 } }
+	view.battleSessions = { { id = "next", status = "open", defenderVillageId = "mill", attackerKingdomId = attacker } }
+	return view
+end
+respond(pull(b), clock + 1, fieldView(clock + 1, "k1"))
+check("a defender at the same gate cannot issue attacker rallies", not session.fieldPointFor(b, "next"))
+respond(pull(b), clock + 2, fieldView(clock + 2, "k2"))
+session.registerRally(b, "next", 1, "riders", b.Character)
+assert(session.rallyFor(b, "next", "riders") == 1)
 players.PlayerRemoving.fire(b)
+b.Parent = nil
+local joined = arrive(2)
+joined.Character = table.clone(b.Character)
+respond(joined.open, clock + 3, fieldView(clock + 3, "k2"))
+session.registerRally(b, "next", 1, "riders", b.Character) -- late receipt
+check("a departed commander's registration never follows a new session with the same user ID",
+	not session.rallyFor(b, "next", "riders") and not session.rallyFor(joined, "next", "riders") and not full())
+players.PlayerRemoving.fire(replacement)
+players.PlayerRemoving.fire(joined)
 check("empty server returns to idle without requesting state", resume(heartbeat) == 10)
 print(string.format("---- %d watch ordering checks, 0 failed ----", checks))
