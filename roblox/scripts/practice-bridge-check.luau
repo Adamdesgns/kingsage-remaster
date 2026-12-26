@@ -82,6 +82,45 @@ local function harness(response: any, options: any?): any
 	return { service = service, remote = remote, sent = sent, statistics = statistics, player = player, identity = identity, snapshot = snapshot }
 end
 
+-- Round-trip the cartesian product of the planner's own default routes
+-- through game-core. No synthetic win or combat calculation in the bridge.
+if process.args[1] == "--plans" or process.args[1] == "--results" then
+	local plans = {}
+	for _, defensePlan in Config.DEFENSE_PLANS do
+		for _, v in Config.OBJECTIVES do
+			for _, a in Config.OBJECTIVES do
+				for _, r in Config.OBJECTIVES do
+					local objectives = { vanguard = v.id, archers = a.id, riders = r.id }
+					local routes = {}
+					for id, objective in objectives do routes[id] = Config.defaultRoute(id, objective) end
+					table.insert(plans, { version = Config.VERSION, defensePlan = defensePlan, routes = routes, objectives = objectives })
+				end
+			end
+		end
+	end
+	if process.args[1] == "--plans" then
+		print(serde.encode("json", plans))
+		return
+	end
+	local records = serde.decode("json", require("@lune/stdio").readToEnd())
+	assert(#records == #plans)
+	local bridge = harness(function(body, index)
+		assert(body.command.type == "practice.siege.resolve")
+		return { type = "command.accepted", payload = {
+			commandId = body.commandId, worldVersion = 37, practiceSiege = records[index],
+		} }
+	end)
+	for index, plan in plans do
+		local order = table.clone(plan)
+		order.kind = "practiceSiege"
+		local outcome = bridge.remote.OnServerInvoke(bridge.player, order)
+		assert(outcome.ok and outcome.practiceSiege == records[index], "report rejected at case " .. index)
+	end
+	assert(#bridge.sent == #records and bridge.statistics.refetches == 0)
+	print("PASS  " .. #records .. " unchanged resolver reports")
+	return
+end
+
 -- For the HTTP contract test, emit the actual command on one pass and
 -- feed the unmodified world response back with the same GUID on the next.
 if process.args[1] == "--envelope" or process.args[1] == "--receipt" then
@@ -104,10 +143,13 @@ local function accepted(body: any): any
 	if body.command.type == "practice.siege.resolve" then
 		payload.practiceSiege = {
 			mode = "practice", outcome = "attackerWin", validated = body.command.payload,
-			attackerCasualties = { vanguard = 1, archers = 0, riders = 3, total = 4 },
+			attackerCasualties = { vanguard = 1, archers = 1, riders = 2, total = 4 },
 			phaseEvents = {
-				{ phase = "wall", code = "objectiveWon", text = "The gate opened.", position = { x = 50, y = 34 }, casualties = 1 },
-				{ phase = "keep", code = "siegeWon", text = "The practice fort is yours.", casualties = 3 },
+				{ phase = "wall", feature = "gate", code = "objectiveWon", text = "The gate opened.", position = { x = 50, y = 34 }, casualties = 0 },
+				{ phase = "wall", squad = "vanguard", code = "enteredFort", text = "Vanguard entered.", position = { x = 50, y = 34 }, casualties = 0 },
+				{ phase = "wall", squad = "archers", code = "blockedAtWall", text = "Archers stopped.", position = { x = 28, y = 34 }, casualties = 1 },
+				{ phase = "wall", squad = "riders", code = "blockedAtWall", text = "Riders stopped.", position = { x = 72, y = 34 }, casualties = 2 },
+				{ phase = "keep", code = "siegeWon", text = "The practice fort is yours.", casualties = 1 },
 			},
 		}
 	end
@@ -179,15 +221,39 @@ for _, sample in {
 	{ "inconsistent score", function(payload) payload.practiceSiege.attackerCasualties.total = 3 end },
 	{ "losses exceed the supplied force", function(payload)
 		local receipt = payload.practiceSiege
-		receipt.attackerCasualties = { vanguard = 1, archers = 0, riders = 11, total = 12 }
-		receipt.phaseEvents[2].casualties = 11
+		receipt.attackerCasualties = { vanguard = 1, archers = 1, riders = 11, total = 13 }
+		receipt.phaseEvents[4].casualties = 11
 	end },
 	{ "a missing event loss", function(payload) payload.practiceSiege.phaseEvents[1].casualties = nil end },
 	{ "a negative event loss", function(payload)
-		payload.practiceSiege.phaseEvents[1].casualties = -1
-		payload.practiceSiege.phaseEvents[2].casualties = 5
+		payload.practiceSiege.phaseEvents[3].casualties = -1
+		payload.practiceSiege.phaseEvents[4].casualties = 4
 	end },
-	{ "a replay with different losses", function(payload) payload.practiceSiege.phaseEvents[2].casualties = 2 end },
+	{ "a replay with different losses", function(payload) payload.practiceSiege.phaseEvents[5].casualties = 2 end },
+	-- These contradictions preserve the echoed plan, outcome and total loss.
+	{ "a second Riders verdict from a different vision", function(payload)
+		local events = payload.practiceSiege.phaseEvents
+		local entry = table.clone(events[2])
+		entry.squad, entry.text = "riders", "Riders entered."
+		table.insert(events, 4, entry)
+	end },
+	{ "a win with every squad stopped", function(payload)
+		local events = payload.practiceSiege.phaseEvents
+		events[2].code, events[2].casualties, events[5].casualties = "blockedAtWall", 1, 0
+	end },
+	{ "entry through a held gate", function(payload) payload.practiceSiege.phaseEvents[1].code = "objectiveHeld" end },
+	{ "a missing gate decision", function(payload) table.remove(payload.practiceSiege.phaseEvents, 1) end },
+	{ "a second gate decision", function(payload)
+		local events = payload.practiceSiege.phaseEvents
+		table.insert(events, 2, table.clone(events[1]))
+	end },
+	{ "a missing surviving squad", function(payload) table.remove(payload.practiceSiege.phaseEvents, 2) end },
+	{ "a false wall loss assigned to another squad", function(payload)
+		local events = payload.practiceSiege.phaseEvents
+		events[2].squad, events[4].squad = "riders", "vanguard"
+	end },
+	{ "a gate entry with wall losses", function(payload) payload.practiceSiege.phaseEvents[4].code = "enteredFort" end },
+	{ "a wall decision arriving during the approach", function(payload) payload.practiceSiege.phaseEvents[2].phase = "approach" end },
 	{ "an off-board marker", function(payload) payload.practiceSiege.phaseEvents[1].position.x = 101 end },
 	{ "an invalid marker", function(payload) payload.practiceSiege.phaseEvents[1].position.y = 0 / 0 end },
 	{ "wrong result for this outcome", function(payload) payload.practiceSiege.outcome = "defenderWin" end },
@@ -200,14 +266,15 @@ for _, sample in {
 		payload.practiceSiege.validated = other
 	end },
 } do
-	local probe = harness(function(body)
+	local probe = harness(function(body, index)
 		local reply = accepted(body)
-		sample[2](reply.payload)
+		if index == 1 then sample[2](reply.payload) end
 		return reply
 	end)
 	local bad = probe.service.queue(probe.player, request())
 	check(sample[1] .. " cannot become a practice result", not bad.ok and not bad.practiceSiege
 		and bad.message:find("Try the plan again", 1, true) ~= nil and #probe.sent == 1 and probe.statistics.refetches == 0)
+	assert(probe.service.queue(probe.player, request()).ok and #probe.sent == 2, "bad reply blocked a clean retry")
 end
 
 for _, sample in {
@@ -232,6 +299,16 @@ connection.answered = true
 local retry = unreachable.service.queue(unreachable.player, request())
 check("an immediate manual retry can recover a lost practice reply", retry.ok and retry.practiceSiege
 	and #unreachable.sent == 2 and unreachable.statistics.refetches == 0)
+
+-- While HTTP yielded, the same player reconnected. The abandoned reply
+-- cannot teach a lesson or occupy the new session's retry window.
+local sessionOptions: any = {}
+local reconnect = harness(accepted, sessionOptions)
+sessionOptions.onPost = function() reconnect.identity.connectionRevision = 1 end
+local late = reconnect.service.queue(reconnect.player, request())
+local recovered = reconnect.service.queue(reconnect.player, request())
+check("a previous connection's late result is discarded and a fresh retry works",
+	not late.ok and not late.practiceSiege and recovered.ok and #reconnect.sent == 2 and reconnect.statistics.refetches == 0)
 
 local fault = harness(function(body, index)
 	if index == 1 then error("simulated adapter exception") end

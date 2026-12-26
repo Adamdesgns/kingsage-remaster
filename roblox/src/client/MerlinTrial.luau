@@ -87,13 +87,76 @@ function Trial.read(state: any, result: any): string
 	return summary
 end
 
+-- Arthur can only question this particular pair of witnessed rides.
+-- The first difference comes from the reports, never from a button name.
+local function witnessed(result: any, anchor: string?, outcome: string, decision: string, point: any): any?
+	if type(result) ~= "table" or result.mode ~= "practice" or result.outcome ~= outcome
+		or not Config.validateRequest(result.validated) or type(result.phaseEvents) ~= "table" then return nil end
+	local routes, objectives = Trial.plan(anchor)
+	if Config.fingerprint(result.validated) ~= Config.fingerprint({
+		version = Config.VERSION, defensePlan = Config.DEFENSE_PLAN, routes = routes, objectives = objectives,
+	}) then return nil end
+	local seen = {}
+	for index, event in result.phaseEvents do
+		if type(event) ~= "table" then return nil end
+		local objective = event.feature == "gate" or event.feature == "eastTower"
+		if objective and (event.code == "objectiveWon" or event.code == "objectiveHeld" or event.code == "objectiveSkipped") then
+			if seen[event.feature] or event.code ~= "objectiveWon" then return nil end
+			seen[event.feature] = index
+		elseif event.squad == "riders" and (event.code == "blockedAtWall" or event.code == "enteredFort") then
+			if seen.step or not seen.gate or not seen.eastTower or event.code ~= decision
+				or type(event.position) ~= "table" or event.position.x ~= point.x or event.position.y ~= point.y then return nil end
+			seen.step = index
+		end
+	end
+	return if seen.step then seen else nil
+end
+
+function Trial.testimony(first: any, last: any, review: any): any?
+	if not review or not review.previous or not review.jump then return nil end
+	local stopped = witnessed(first, nil, "defenderWin", "blockedAtWall", Config.EAST_TOWER)
+	local entered = witnessed(last, "gate", "attackerWin", "enteredFort", Config.GATE)
+	if not stopped or not entered or entered.step ~= review.jump or stopped.step ~= entered.step
+		or stopped.gate ~= entered.gate or stopped.eastTower ~= entered.eastTower then return nil end
+	return entered
+end
+
+-- A local reenactment. The iron is a prop, never a reward. Only the two
+-- reviewed memories can supply the lines and the positions of the marks.
+function Trial.boltPage(proof: any, stage: string, key: string?): any?
+	if not proof then return nil end
+	if stage == "offer" then
+		local line = "“Merlin, I watched the same battle twice. Show me where the two rides first changed.”"
+		if key == "gate" then
+			line = string.format("Step %d. The gate team broke the gate open both times. What changed later?", proof.gate)
+		elseif key == "eastTower" then
+			line = string.format("Step %d. The east tower fell both times. Its arrows stopped. The wall stood.", proof.eastTower)
+		elseif key == "riders" then
+			return Trial.boltPage(proof, "proof")
+		elseif key then return nil end
+		return { bolt = "offer", line = line, question = "Find the first change." }
+	elseif stage == "proof" then
+		local line = string.format("Step %d. The first Riders stopped at EAST. The second group got inside.", proof.step)
+		if key == "eastTower" then
+			line = "“Here my riders stopped on the first ride. A fallen tower still leaves a wall.”"
+		elseif key == "westTower" then
+			line = "“Too far, Merlin. Start at EAST and trace the one new turn.”"
+		elseif key == "gate" then
+			return { bolt = "gift", line = "“I kept this bolt for years. We opened the gate twice. Only once did I tell the riders to use it.”",
+				question = "Arthur puts the iron in your hand." }
+		elseif key then return nil end
+		return { bolt = "proof", line = line, question = "Place the bolt where they entered." }
+	end
+	return nil
+end
+
 function Trial.prompt(state: any): string
 	if not state.first then
 		return "Arthur rides for Ring Fort. Look ahead before the bell sounds."
 	elseif state.last then
 		local event = Trial.wall(state.last)
 		if event and event.code == "enteredFort" and state.last.outcome == "attackerWin" then
-			return "Arthur slips the gate bolt into your palm. “Keep it, Merlin. Next time I’ll remember the door.”"
+			return "Arthur lays a gate bolt on the map. “One turn, Merlin. Show me.”"
 		end
 		return "The bell sounds again. Turn back time and try a different landing."
 	elseif state.anchor == "eastTower" then

@@ -96,7 +96,9 @@ local shared = { WaitForChild = function(_, name) return name end }
 local storage = { WaitForChild = function() return shared end }
 local art, elin = instance("ModuleScript"), instance("ModuleScript")
 local omitArt = false
+local arthur, brokenArthur = instance("ModuleScript"), false
 function shared:FindFirstChild(name)
+	if name == "ArthurVision" and not omitArt then return arthur end
 	if name == "RingFortVision" and not omitArt then return art end
 	if name == "ElinVision" and not omitArt then return elin end
 end
@@ -125,6 +127,15 @@ local planner = luau.load(fs.readFile("roblox/src/client/PracticeSiege.luau"), {
 	end },
 	script = { Parent = shared },
 	require = function(name)
+		if name == arthur then return { mount = function(holder, page, width, shown)
+			holder.page, holder.shown = page.bolt, shown
+			assert(width >= 212)
+			if brokenArthur then
+				instance("Frame").Parent = holder
+				error("Interrupted sculpture")
+			end
+			return true
+		end } end
 		if name == art then return vision end
 		if name == elin then return defenses end
 		if name == "PracticeReview" then return require("../src/client/PracticeReview") end
@@ -1101,6 +1112,70 @@ for _, width in { 320, 390 } do
 		assert(c.trial.anchor == anchor and c.trial.echo == echo and c.trial.prediction == prediction)
 		assert(fingerprint(c:_request()) == route and #sent == submissions)
 	end
+	local function showArthur(second)
+		local count, report, status = #sent, c.result, c.status
+		local receipts, plan = fingerprint({ memory, c.result }), fingerprint(c:_request())
+		local ask = find(second, "ArthurBolt")
+		local savedGate = find(second, "Land_gate")
+		second.CanvasPosition = roblox.Vector2.new(0, 390)
+		ask.Activated:Fire()
+		assert(second.CanvasPosition.Y == 0 and c.trial.page.bolt == "offer")
+		savedGate.Activated:Fire()
+		local offer = screen()
+		assert(not text(offer,"Cast Waylight") and not text(offer, "Try this plan"))
+		assert(text(offer, "No orders") and text(offer, "first change"))
+		local portrait = find(offer, "ArthurBoard")
+		assert(portrait.Size.Y.Offset == 132 and portrait.shown())
+		portrait.AbsolutePosition = roblox.Vector2.new(0, 702)
+		assert(not portrait.shown(), "the offer animated below the scroll")
+		local later = find(offer, "Bolt_riders")
+		find(offer, "Bolt_gate").Activated:Fire()
+		later.Activated:Fire()
+		assert(c.trial.page.bolt == "offer" and c.trial.page.line:find("Step 4") and not portrait.shown())
+		press("Bolt_eastTower")
+		assert(c.trial.page.line:find("Step 6") and c.trial.page.line:find("both times"))
+		press("Bolt_riders")
+		assert(c.trial.page.bolt == "proof" and c.trial.page.line:find("Step 9"))
+		for _, pixels in {224, 256, 292, 328} do
+			local board = instance("Frame")
+			board.Size, board.Parent = roblox.UDim2.fromOffset(pixels, pixels), instance("Frame")
+			local body = build(c, pixels + 12, board)
+			local artboard = find(board, "ArthurBoard")
+			assert(artboard.page == "proof" and artboard.shown())
+			board.Parent = nil
+			assert(not artboard.shown())
+			local right = 0
+			for i, key in trialModule.anchors do
+				local target = find(body, "Bolt_" .. key)
+				assert(target.LayoutOrder == i and target.Text == Config.objective(key).short)
+				local w = dimension(target, "X", pixels)
+				assert(w >= 44 and dimension(target, "Y", 70) >= 44)
+				right += w + (if i == 1 then 0 else 6)
+			end
+			assert(right <= pixels + 0.01, "a bolt target fell outside the reading area")
+		end
+		omitArt = true
+		press("Bolt_eastTower")
+		assert(c.trial.page.line:find("first ride") and text(screen(), "Place the bolt"))
+		omitArt = false
+		brokenArthur = true
+		press("Bolt_westTower")
+		assert(c.trial.page.line:find("Too far"))
+		local plain = screen()
+		assert(not find(plain,"PracticeSiege"):FindFirstChild("ArthurBoard"))
+		brokenArthur = false
+		find(plain, "Bolt_gate").Activated:Fire()
+		local gift = screen()
+		assert(find(gift, "ArthurBoard").page == "gift")
+		assert(text(gift, "gate twice") and text(gift, "Held, 23 lost") and text(gift, "Taken, 15 lost"))
+		press("RepeatBolt")
+		assert(c.trial.page.bolt == "offer")
+		press("LeaveBolt")
+		assert(c.trial.page == nil and c.status == status and c.result == report and c.originPrompt == origin)
+		assert(fingerprint({ memory, c.result }) == receipts and fingerprint(c:_request()) == plan)
+		assert(#sent == count, "a reading submitted a new plan")
+		assert(find(screen(), "TrainDefense") and find(screen(), "Rewind"))
+	end
 	local function checkEcho(result, expected, view)
 		local count = #sent
 		local moved = result ~= memory and result ~= results.eastTower
@@ -1114,6 +1189,28 @@ for _, width in { 320, 390 } do
 			end
 			assert(seen == (if enabled then 2 else 0), "Offer both rides only after the wall decision changes")
 		end
+		-- The table keeps CanvasPosition when a step changes. Do not
+		-- insert/remove fixed-height controls ahead of an active timeline.
+		-- Compare authored offsets only, without assuming text metrics.
+		local function beforeEcho(page)
+			local root = find(page, "PracticeSiege")
+			local row = find(page, "Echo_gate").Parent
+			local children = root:GetChildren()
+			local target = assert(table.find(children, row))
+			local padding, count, extent = 0, 0, 0
+			for i, child in children do
+				if child.ClassName == "UIListLayout" then padding = child.Padding.Offset
+				elseif child.Visible ~= false and child.Size then
+					local delta = (child.LayoutOrder or 0) - (row.LayoutOrder or 0)
+					if delta < 0 or (delta == 0 and i < target) then
+						count += 1
+						if child.Name ~= "RouteCanvas" then extent += child.Size.Y.Offset end
+					end
+				end
+			end
+			return extent + count * padding
+		end
+		local initialY = beforeEcho(view)
 		local oldGate = find(view, "Echo_gate")
 		assert(dimension(oldGate, "Y", 700) >= 44)
 		local model = find(view, "RingFortVision")
@@ -1139,6 +1236,8 @@ for _, width in { 320, 390 } do
 			assert(find(echo, "GateState").Text == "OPEN")
 			assert(find(echo, "eastTowerRange").Visible == (key == "gate"))
 			checkRideChoices(echo, moved and key == "riders")
+			assert(beforeEcho(echo) == initialY, ("Echo %s shifts the timeline by %d fixed pixels at width %d"):format(
+				key, beforeEcho(echo) - initialY, width))
 			local miniature = find(echo, "RingFortVision")
 			assert(miniature:FindFirstChild("GateBolt").CFrame.X < -2 and miniature:FindFirstChild("Echo"))
 			assert((miniature:FindFirstChild("EastFire") ~= nil) == (key == "gate"))
@@ -1156,6 +1255,7 @@ for _, width in { 320, 390 } do
 			assert(not text(echo, "gate bolt") and not text(echo, "different landing"), "Echo revealed the final dialogue")
 			assert(not text(echo, "You foresaw"), "Echo revealed the prediction result too early")
 			assert(not text(echo, "Defend the fort with Elin"), "Echo revealed the victory shortcut")
+			assert(not text(echo, "Arthur’s Bolt"), "an early echo revealed the ending")
 			assert(not text(echo, "moving to the next stage"), "Echo must stay paused")
 			assert(text(echo, "Choose End"), "Echo needs a clear way back to the whole vision")
 			if key == "riders" and result ~= memory and result ~= results.eastTower then
@@ -1191,6 +1291,7 @@ for _, width in { 320, 390 } do
 		assert((text(ending, "gate bolt") ~= nil) == (expected == "enteredFort"))
 		assert(math.abs(find(ending, "ServerEvent").Position.Y.Scale - 0.12) < 0.001)
 		checkRideChoices(ending, moved)
+		assert(beforeEcho(ending) == initialY, "End moved the replay controls")
 		if moved then
 			local first, now = find(ending, "RideFirst"), find(ending, "RideNow")
 			assert(find(first, "Stopped") and find(now, if expected == "enteredFort" then "Entered" else "Stopped"))
@@ -1262,10 +1363,11 @@ for _, width in { 320, 390 } do
 				assert(c.status:find("Held, 23 lost") and c.status:find("Taken, 15 lost"))
 				assert(text(second, "gate bolt"))
 				checkEcho(c.result, "enteredFort", second)
+				showArthur(screen())
 				press("Echo_gate")
 				assert(c.revealedEvents == 4)
 			else
-				assert(text(second, "different landing"))
+				assert(text(second, "different landing") and not text(second, "Arthur’s Bolt"))
 				checkEcho(c.result, "blockedAtWall", second)
 			end
 		end
@@ -1510,6 +1612,44 @@ for _, width in { 320, 390 } do
 	drainTasks()
 end
 pass("Elin's two defense drills, both post orders, interruption, cached comparison and preserved free practice")
+
+do
+	if results then
+		-- A changed wall event, not a victory flag or a predicted path,
+		-- supplies the testimony. No time index is fixed by the artwork.
+		local first, gate = results.first, results.gate
+		local review = require("../src/client/PracticeReview")
+		local function report(a, b)
+			return trialModule.testimony(a, b, review.compare(a, b, Config.SQUADS))
+		end
+		local proof = assert(report(first, gate))
+		assert(proof.step == 9 and proof.eastTower == 6 and proof.gate == 4)
+		assert(not report(first, results.westTower) and not report(first, first) and not report(gate, first))
+		local function copy(t) return serde.decode("json", fingerprint(t)) end
+		for _, breakIt in {
+			function(t) t.validated.routes.riders = first.validated.routes.riders end,
+			function(t) t.phaseEvents[6].code = "objectiveHeld" end,
+			function(t) t.phaseEvents[9].position.x += 1 end,
+			function(t) t.phaseEvents[9].squad = "archers" end,
+			function(t) t.phaseEvents[9].code = "blockedAtWall" end,
+			function(t) t.phaseEvents[1].text = "Earlier change" end,
+			function(t) t.phaseEvents[10] = t.phaseEvents[9] end,
+			function(t) t.phaseEvents[10] = t.phaseEvents[4] end,
+			function(t) t.phaseEvents[4].feature = "westTower" end,
+			function(t) t.mode = "another" end,
+			function(t) t.outcome = "defenderWin" end,
+		} do
+			local damaged = copy(gate)
+			breakIt(damaged)
+			assert(not report(first, damaged), "unrelated evidence opened Arthur’s Bolt")
+		end
+		local a, b = copy(first), copy(gate)
+		table.insert(a.phaseEvents, 1, copy(a.phaseEvents[1]))
+		table.insert(b.phaseEvents, 1, copy(b.phaseEvents[1]))
+		local shifted = assert(report(a, b))
+		assert(shifted.step == proof.step+1 and shifted.gate == proof.gate+1 and shifted.eastTower == proof.eastTower+1)
+	end
+end
 
 if collecting then print("PLANS " .. serde.encode("json", plans)) end
 if results then print("ACTUAL REPLIES VERIFIED") end

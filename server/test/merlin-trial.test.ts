@@ -10,6 +10,17 @@ function execute(mode: string, input?: string) {
   });
 }
 
+test("the practice bridge preserves all default targeting combinations on each defensive post", () => {
+  const bridge = (mode: string, input?: string) => execFileSync("lune", [
+    "run", "roblox/scripts/practice-bridge-check.luau", mode,
+  ], { cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8", input });
+  const plans = JSON.parse(bridge("--plans")) as PracticeSiegeRequest[];
+  assert.equal(new Set(plans.map(p => JSON.stringify([p.objectives, p.defensePlan]))).size, 375);
+  const results = plans.map(plan => resolvePracticeSiege(plan));
+  assert.deepEqual(new Set(results.map(result => result.outcome)), new Set(["attackerWin", "defenderWin"]));
+  assert.match(bridge("--results", JSON.stringify(results)), /PASS  375 unchanged resolver reports/);
+});
+
 test("Merlin replays one new turn with real planner callbacks and real siege results", () => {
   const line = execute("--plans").split("\n").find(row => row.startsWith("PLANS "));
   assert.ok(line);
@@ -45,6 +56,10 @@ test("Merlin replays one new turn with real planner callbacks and real siege res
     assert.equal(keep.attackerCasualties.total, wave === 1 ? 24 : 20);
   }
   assert.match(execute("--replies", JSON.stringify(replies)), /ACTUAL REPLIES VERIFIED/);
+  const testimony = execFileSync("lune", ["run", "roblox/scripts/practice-wiring-check.luau", "--bolt"], {
+    cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8", input: JSON.stringify({first, gate}),
+  });
+  assert.match(testimony, /PASS  two reports, two orientations, no extra orders/);
   const result = execFileSync("lune", ["run", "roblox/scripts/elin-vision-check.luau", "--replies"], {
     cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8", input: JSON.stringify(replies),
   });

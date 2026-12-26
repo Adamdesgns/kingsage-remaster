@@ -360,6 +360,7 @@ end
 function Controller:_defend(wave: number)
 	if self.busy or self.drawing or not self.trial then return end
 	if wave == 1 then self.trial.waves = {} end
+	self.trial.page, self.trial.proof = nil, nil
 	self.trial.drill = Drill.new()
 	self.trial.waves[wave] = self.trial.drill.records
 	self.trial.drill.wave = wave
@@ -435,6 +436,7 @@ function Controller:_aim(id: string)
 	-- A board tap releases its gesture before aiming. A shortcut from a
 	-- second finger must not replace the report under an active swipe.
 	if not trial or trial.drill or not trial.first or self.busy or self.drawing or not self.visible then return end
+	trial.page, trial.proof = nil, nil
 	trial.anchor, trial.last, trial.echo = id, nil, nil
 	trial.pulse = false
 	trial.prediction, trial.showFirst = nil, nil
@@ -453,6 +455,7 @@ function Controller:_rewind()
 	self.requestToken += 1
 	self.replayToken += 1
 	self.busy = false
+	trial.page, trial.proof = nil, nil
 	trial.anchor, trial.last, trial.echo = nil, nil, nil
 	trial.pulse = true
 	trial.prediction, trial.showFirst = nil, nil
@@ -802,6 +805,7 @@ function Controller:_acceptResult(result: any)
 			self.trial.account = self.status
 			self.trial.pulse = true
 			self.trial.review = if self.trial.last then Review.compare(self.trial.first, self.result, Config.SQUADS) else nil
+			self.trial.proof = Trial.testimony(self.trial.first, self.trial.last, self.trial.review)
 		end
 		self.revealedEvents = #self.result.phaseEvents
 		self.refresh()
@@ -910,7 +914,117 @@ function Controller:reset()
 	self.requestToken += 1
 end
 
-function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame?, returnToElin: ((ProximityPrompt) -> ())?)
+-- Arthur's Bolt is a private reading of the two completed reports. Turn
+-- the page without starting another siege, losing the map or leaving War.
+function Controller:_turnBolt(page: any)
+	if page then
+		local prior = self.trial.page
+		page.motion = if prior and prior.bolt == page.bolt then prior.motion else { age = 0 }
+	end
+	self.trial.page = page
+	self.uiRevision += 1
+	if self.scroll then self.scroll.CanvasPosition = Vector2.zero end
+	self.refresh()
+end
+
+local function boltArt(parent: Frame, page: any, width: number, shown: () -> boolean): boolean
+	local module = script.Parent:FindFirstChild("ArthurVision")
+	if not module or not module:IsA("ModuleScript") or width < 212 then return false end
+	return require(module).mount(parent, page, width, shown, page.motion)
+end
+
+function Controller:_showBolt(root: Frame, board: Frame?, current: () -> boolean, onBack: () -> ())
+	local trial, scroll, revision = self.trial, self.scroll, self.uiRevision
+	local page = trial.page
+	local function ready()
+		return self.uiRevision == revision and trial.page == page and current()
+	end
+	local function choose(id: string)
+		if not ready() then return end
+		local nextPage = Trial.boltPage(trial.proof, page.bolt, id)
+		if nextPage then self:_turnBolt(nextPage) end
+	end
+	label(root, "MERLIN    /    ARTHUR’S BOLT", 15, true)
+	label(root, "Practice only. No orders or rewards.", 13)
+	local line = label(root, page.line, 15)
+	line.Name = "ArthurLine"
+	local question = label(root, page.question, 15, true)
+	question.Name = "ArthurQuestion"
+	question.TextColor3 = Color3.fromRGB(248, 211, 136)
+	if page.bolt ~= "gift" then
+		local wall = page.bolt == "proof"
+		local options = if wall then Trial.anchors else { "gate", "eastTower", "riders" }
+		local choices = row(root, if wall then 70 else 48)
+		for index, id in options do
+			local name = if wall then assert(Config.objective(id)).short
+				elseif id == "gate" then "Gate" elseif id == "eastTower" then "Tower" else "Riders"
+			local pick = button(choices, name, Color3.fromRGB(49, 65, 84), function() choose(id) end)
+			pick.Name, pick.LayoutOrder = "Bolt_" .. id, index
+			pick.Size = UDim2.new(1/3, -4, 1, 0)
+			if wall then
+				-- A broken line at the gate. Towers have solid stone below
+				-- their merlons. The entire labelled tile is the tap target.
+				pick.TextYAlignment = Enum.TextYAlignment.Bottom
+				local function stone(x: number, y: number, w: number, h: number)
+					local block = Instance.new("Frame")
+					block.Name = "Masonry"
+					block.Position, block.Size = UDim2.new(0.5, x, 0, y), UDim2.fromOffset(w, h)
+					block.BorderSizePixel, block.Active = 0, false
+					block.BackgroundColor3 = Color3.fromRGB(206, 199, 181)
+					block.Parent = pick
+				end
+				if id == "gate" then
+					stone(-21, 11, 42, 7)
+					stone(-21, 18, 10, 24)
+					stone(11, 18, 10, 24)
+				else
+					stone(-17, 17, 34, 25)
+					for x = -17, 9, 13 do stone(x, 10, 8, 7) end
+				end
+			end
+		end
+	else
+		local account = card(root, Color3.fromRGB(31, 56, 59))
+		label(account, "First ride   /   EAST   ·   stopped", 14, true)
+		label(account, "Waylight   /   GATE   ·   inside", 14, true)
+		label(account, trial.review.score, 14)
+	end
+
+	-- Use the idle square beside the text in landscape. In portrait the
+	-- scene follows the decision and starts when the player scrolls to it.
+	local holder = Instance.new("Frame")
+	holder.Name, holder.BackgroundColor3 = "ArthurBoard", Color3.fromRGB(26, 34, 49)
+	holder.Size = UDim2.new(1, 0, 0, 132)
+	if board then holder.Position = UDim2.new(0, 0, 0.5, -66) end
+	holder.Parent = board or root
+	local function shown(): boolean
+		if self.uiRevision ~= revision or not self.visible or not holder.Parent or not scroll.Parent then return false end
+		if board then return board.Parent ~= nil and board.AbsoluteSize.Y >= 132 end
+		local y = holder.AbsolutePosition.Y - scroll.AbsolutePosition.Y
+		local viewport = scroll.AbsoluteSize.Y
+		return viewport > 0 and math.min(y+132,viewport)-math.max(y,0) >= math.min(132,viewport)*0.9
+	end
+	local width = if board then board.Size.X.Offset else scroll.AbsoluteSize.X - 12
+	local ok, mounted = pcall(boltArt, holder, page, width, shown)
+	if not ok or not mounted then holder:Destroy() end
+	if page.bolt == "gift" then
+		local repeatStory = button(root, "Tell it again", Color3.fromRGB(65, 58, 105), function()
+			if ready() then self:_turnBolt(Trial.boltPage(trial.proof, "offer")) end
+		end)
+		repeatStory.Name = "RepeatBolt"
+	end
+	local close = button(root, "Back to the two rides", Color3.fromRGB(45, 83, 78), function()
+		if ready() then self:_turnBolt(nil) end
+	end)
+	close.Name = "LeaveBolt"
+	local war = button(root, "Back to War", Color3.fromRGB(65, 42, 35), function()
+		if ready() then onBack() end
+	end)
+	war.Name = "BackToWar"
+end
+
+function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame?,
+	returnToElin: ((ProximityPrompt) -> ())?, stillHere: (() -> boolean)?)
 	self:_disconnectDrawing()
 	self.canvas = nil
 	self.routeLayer = nil
@@ -935,6 +1049,15 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 	local trial = self.trial
 	local drill = trial and trial.drill
 	local echoPaused = trial and not drill and self.result and self.revealedEvents < #self.result.phaseEvents
+	local function mayRead(): boolean
+		return self.uiRevision == revision and self.visible and self.trial == trial and not self.busy and not self.drawing
+			and trial and trial.proof ~= nil and trial.last == self.result and not drill and not echoPaused
+			and (not stillHere or stillHere())
+	end
+	if trial and trial.page and trial.proof and not drill then
+		self:_showBolt(root, board, mayRead, onBack)
+		return
+	end
 	if drill then
 		local name = if drill.watch then "NIGHT WATCH    /    " .. drill.watch else "CAPTAIN ELIN    /    WAVE " .. drill.wave
 		label(root, name .. " OF 2", 16, true).LayoutOrder = -12
@@ -1245,6 +1368,27 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 			local result = self.result
 			local steps = Trial.echoes(result)
 			if steps.gate and steps.eastTower and steps.riders then
+				-- The table preserves scroll across steps. Keep the timeline
+				-- before the changing caption, art and two-ride comparison.
+				local echoes = row(root, 44)
+				for index, choice in { { "gate", "Gate" }, { "eastTower", "East" }, { "riders", "Riders" }, { "end", "End" } } do
+					local key = choice[1]
+					local step = steps[key]
+					local active = trial.echo == key
+					local ink = if active then Color3.fromRGB(104, 77, 142) else Color3.fromRGB(56, 56, 91)
+					local action = if key == "end" then "End\nEcho" else "Echo\n" .. choice[2]
+					local cast = button(echoes, action, ink, function()
+						if self.uiRevision ~= revision or self.result ~= result or self.busy or self.drawing then return end
+						trial.echo, trial.showFirst = key, nil
+						trial.pulse = true
+						self.revealedEvents = step
+						self.status = if key == "end" then trial.account
+							else string.format("Echo   /   %d of %d\n%s", step, #result.phaseEvents, result.phaseEvents[step].text)
+						self.refresh()
+					end)
+					cast.Name, cast.LayoutOrder = "Echo_" .. key, index
+					cast.Size = UDim2.new(0.25, -5, 1, 0)
+				end
 				-- The board, account and draft always belong to the current
 				-- plan. Only the carved model can look back to the first ride.
 				local previous = trial.last == result and self.revealedEvents >= steps.riders
@@ -1282,24 +1426,11 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 						drawRide(ride, event, before)
 					end
 				end
-				local echoes = row(root, 44)
-				for index, choice in { { "gate", "Gate" }, { "eastTower", "East" }, { "riders", "Riders" }, { "end", "End" } } do
-					local key = choice[1]
-					local step = steps[key]
-					local active = trial.echo == key
-					local ink = if active then Color3.fromRGB(104, 77, 142) else Color3.fromRGB(56, 56, 91)
-					local action = if key == "end" then "End\nEcho" else "Echo\n" .. choice[2]
-					local cast = button(echoes, action, ink, function()
-						if self.uiRevision ~= revision or self.result ~= result or self.busy or self.drawing then return end
-						trial.echo, trial.showFirst = key, nil
-						trial.pulse = true
-						self.revealedEvents = step
-						self.status = if key == "end" then trial.account
-							else string.format("Echo   /   %d of %d\n%s", step, #result.phaseEvents, result.phaseEvents[step].text)
-						self.refresh()
+				if trial.proof and not echoPaused then
+					local ask = button(root, "Arthur’s Bolt   ·   Show him the turn", Color3.fromRGB(98, 69, 43), function()
+						if mayRead() then self:_turnBolt(Trial.boltPage(trial.proof, "offer")) end
 					end)
-					cast.Name, cast.LayoutOrder = "Echo_" .. key, index
-					cast.Size = UDim2.new(0.25, -5, 1, 0)
+					ask.Name = "ArthurBolt"
 				end
 			end
 		end

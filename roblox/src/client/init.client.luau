@@ -2476,7 +2476,14 @@ function buildTablePanel()
 			practiceOpen = false
 			practiceSiege:hide()
 			buildTablePanel()
-		end, board, returnToElin)
+		end, board, returnToElin, function()
+			if not practiceReady() or latest.sessionError
+				or (practiceSiege.originPrompt and not inStoryRange(practiceSiege.originPrompt)) then
+				exitTableView()
+				return false
+			end
+			return true
+		end)
 	elseif activeTab == "war" then
 		buildWarTab(scroll, village, villageId)
 	elseif activeTab == "map" then

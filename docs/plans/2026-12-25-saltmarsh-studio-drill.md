@@ -4,6 +4,15 @@
 
 [Production plan](2026-12-25-the-watch-at-saltmarsh.md) · [Practice playtest](kingsmarch-merlin-playtest.md) · [Gate register](2026-09-07-player-first-decisions.md)
 
+## Checkpoint after `8043b88`
+
+**Arthur’s Bolt.** Finish the two Merlin rides at Ring Fort. Ask Arthur to lay his iron on the map. Revisit the two reports to find the first different event and put the bolt where the Riders entered. In this pair both gates opened and both east towers fell. The Riders’ turn changes step 9. The first ride lost 23 at a held fort. Waylight lost 15 taking it. The iron stays inside the story. No inventory, payment, permanent progress, third submission or city action. An incomplete or unrelated pair cannot supply this scene.
+
+* Run `node --experimental-strip-types --test server/test/merlin-trial.test.ts`. This sends actual game-core reports to the Luau planner and the table callbacks, including wrong answers, a missing or broken figure, resize, interruption, replay, stale taps, altered reports, a shifted event index and restoration of the free draft. The fixed-height Echo test previously measured a jump of 83 pixels when the comparison disappeared. The timeline now precedes the changing art, caption and choices.
+* Run `lune run roblox/scripts/arthur-vision-check.luau`. The three poses start from the previous movement's end. The hand withdraws the bolt sideways through the keeper before offering it. Four widths, 408 sampled poses, 115 parts per figure, a hidden page, reduced motion and a mid-motion rebuild. A finished movement stays finished during table refresh.
+* Run `lune run roblox/scripts/practice-bridge-check.luau`. A contradictory Riders entry used to pass because it added no loss. An early entry could then reverse the lesson. Reject conflicting wall decisions, impossible loss attribution, entry through a held gate and late replies from an abandoned session. The TypeScript test also round-trips 375 combinations of default targets and defense through the real resolver and simulated Roblox bridge. The bridge checks the report's consistency. It never calculates who wins.
+* These are offline results. Follow the [guided repeat](saltmarsh/HANDBACK.md) only after recording the uncoached visit. The capstone cannot certify that a new player understood the map. G-01 remains open.
+
 ## Checkpoint after `8311d28`
 
 **Afterlight.** Merlin has called a patrol home. The lamp goes dark before anyone answers. The player has to advise Arthur in two possible futures. A party can be on its way home without a single rider standing at the gate. The scorched rail inside the settlement is a trace of the story, with the same two hooks in every outcome. There is no new order, inventory, reward, saved decision or change to the opening.

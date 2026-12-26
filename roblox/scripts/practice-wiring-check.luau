@@ -40,7 +40,7 @@ local function pixels(value: any, parent: any)
 end
 
 local function instance(class: string): any
-	local props = { ClassName = class, children = {}, attributes = {}, Activated = signal(), Triggered = signal(),
+	local props = { ClassName = class, ZIndex = 1, children = {}, attributes = {}, Activated = signal(), Triggered = signal(),
 		CanvasPosition = { X = 0, Y = 0 }, ScrollingEnabled = true, InputBegan = signal() }
 	local object = {}
 	local changed = {}
@@ -160,8 +160,23 @@ local function mobilePlanner(input, deferred, playback)
 	local modules = {
 		PracticeSiegeConfig = Config, PracticeReview = require("../src/client/PracticeReview"),
 		DefenseDrill = require("../src/client/DefenseDrill"),
-		MerlinTrial = {}, MerlinEffigy = {}, -- not used in free practice
+		MerlinTrial = luau.load(fs.readFile("roblox/src/client/MerlinTrial.luau"), { environment = {
+			game = { GetService = function() return storage end },
+			require = function(name) assert(name == "PracticeSiegeConfig"); return Config end,
+		} })(),
+		MerlinEffigy = { mount = function() end },
 	}
+	local gallery = {}
+	for _, name in { "RingFortVision", "ArthurVision" } do
+		local token = instance("ModuleScript")
+		gallery[name] = token
+		modules[token] = luau.load(fs.readFile("roblox/src/client/" .. name .. ".luau"), { environment = {
+			Instance = { new = instance }, Enum = enum, UDim2 = roblox.UDim2, Color3 = roblox.Color3,
+			Vector3 = roblox.Vector3, CFrame = roblox.CFrame,
+			game = { GetService = function() return { ReducedMotionEnabled = true } end },
+		} })()
+	end
+	shared.FindFirstChild = function(_, name) return gallery[name] end
 	return luau.load(fs.readFile("roblox/src/client/PracticeSiege.luau"), { environment = {
 		game = { GetService = function(_, name)
 			if name == "UserInputService" then return input end
@@ -315,6 +330,66 @@ local function context(width: number, screen: any?): any
 			return added
 		end,
 	}
+end
+
+-- Feed the two unmodified game-core reports through the real table callbacks.
+-- Keep the body scrolled across the timeline, a resize and a heartbeat.
+if require("@lune/process").args[1] == "--bolt" then
+	local evidence = require("@lune/serde").decode("json", require("@lune/stdio").readToEnd())
+	local screens = {
+		{width=320, height=568, left=0, right=0, top=36, bottom=12},
+		{width=568, height=320, left=0, right=0, top=36, bottom=12},
+	}
+	for i, screen in screens do
+		local ctx = context(screen.width, screen)
+		ctx.api.configure(true, "war")
+		ctx.api.build()
+		ctx.flush()
+		local function find(name)
+			local panel = assert(ctx.api.state().panel)
+			for _, child in panel:GetDescendants() do
+				if child.Name == name then return child end
+			end
+			return findText(panel, name)
+		end
+		local function press(name)
+			assert(find(name), name).Activated:Fire()
+			ctx.flush()
+		end
+		press("Play as Merlin")
+		ctx.respond({ok=true, practiceSiege=evidence.first})
+		press("SubmitPracticeSiege")
+		press("Land_gate")
+		ctx.respond({ok=true, practiceSiege=evidence.gate})
+		press("SubmitPracticeSiege")
+		local planner = ctx.api.controller
+		assert(find("ArthurBolt") and find("RingFortVision") and #ctx.sent == 2)
+		find("Body").CanvasPosition = roblox.Vector2.new(0, 96)
+		local retired = find("ArthurBolt")
+		press("Echo_gate")
+		retired.Activated:Fire()
+		assert(not find("ArthurBolt") and find("Body").CanvasPosition.Y == 96 and not planner.trial.page)
+		press("Echo_end")
+		press("ArthurBolt")
+		assert(find("Body").CanvasPosition.Y == 0 and not find("RouteCanvas") and find("ArthurVision"))
+		assert((find("ArthurBoard").Parent == find("PracticeBoard")) == (i == 2))
+		press("Bolt_riders")
+		local stale = find("Bolt_gate")
+		ctx.resize(screens[3-i])
+		ctx.api.heartbeat()
+		ctx.flush()
+		stale.Activated:Fire()
+		assert(planner.trial.page.bolt == "proof" and find("ArthurVision"))
+		assert((find("ArthurBoard").Parent == find("PracticeBoard")) == (i == 1))
+		press("Bolt_gate")
+		assert(planner.trial.page.bolt == "gift" and planner.result == evidence.gate)
+		press("RepeatBolt")
+		if i == 1 then ctx.snapshot.watchReports = {{status="approaching"}} else ctx.loseVillage() end
+		press("Bolt_riders")
+		assert(not ctx.api.state().inTable and not planner.trial and #ctx.sent == 2)
+	end
+	print("PASS  two reports, two orientations, no extra orders, warning and owner interruption")
+	return
 end
 
 for _, width in { 320, 390 } do

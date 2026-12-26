@@ -588,6 +588,12 @@ local function matchesPractice(result: any, fingerprint: string): boolean
 		total += losses
 	end
 	if total ~= result.attackerCasualties.total then return false end
+	-- Echo and the prediction read the first wall verdict per squad.
+	-- A second, zero-loss entry can contradict it without changing totals.
+	local objectives: { [string]: string } = {}
+	local wall: { [string]: string } = {}
+	local attributed: { [string]: number } = {}
+	local entered = false
 	local replayLosses = 0
 	for index = 1, #result.phaseEvents do
 		local event = result.phaseEvents[index]
@@ -600,6 +606,28 @@ local function matchesPractice(result: any, fingerprint: string): boolean
 			return false
 		end
 		replayLosses += losses
+		local squad, code = event.squad, event.code
+		if squad ~= nil then
+			if typeof(squad) ~= "string" or not PracticeSiegeConfig.FORCES[squad] then return false end
+			attributed[squad] = (attributed[squad] or 0) + losses
+			if attributed[squad] > result.attackerCasualties[squad] then return false end
+			if event.phase == "courtyard" and wall[squad] ~= "enteredFort" then return false end
+		end
+		if code == "objectiveWon" or code == "objectiveHeld" or code == "objectiveSkipped" then
+			local feature = event.feature
+			if typeof(feature) ~= "string" or objectives[feature] or losses ~= 0 then return false end
+			if event.phase ~= (if feature == "barricade" then "courtyard" else "wall") then return false end
+			objectives[feature] = code
+		elseif code == "enteredFort" or code == "blockedAtWall" then
+			if event.phase ~= "wall" or not objectives.gate or not squad or wall[squad] or not event.position then return false end
+			if code == "enteredFort" then
+				if objectives.gate ~= "objectiveWon" or losses ~= 0 then return false end
+				entered = true
+			elseif losses == 0 then return false end
+			wall[squad] = code
+		elseif code == "siegeWon" or code == "siegeLost" then
+			if event.phase ~= "keep" or index ~= #result.phaseEvents then return false end
+		end
 		local point = event.position
 		if point ~= nil then
 			if typeof(point) ~= "table" or typeof(point.x) ~= "number" or typeof(point.y) ~= "number" then
@@ -609,7 +637,13 @@ local function matchesPractice(result: any, fingerprint: string): boolean
 			if not (point.x >= 0 and point.x <= size and point.y >= 0 and point.y <= size) then return false end
 		end
 	end
-	if replayLosses ~= total then return false end
+	if replayLosses ~= total or not objectives.gate or (result.outcome == "attackerWin" and not entered) then return false end
+	for _, squad in PracticeSiegeConfig.SQUADS do
+		-- Only squads that entered can share the combined keep losses.
+		local id = squad.id
+		if not wall[id] and (attributed[id] or 0) ~= PracticeSiegeConfig.FORCES[id] then return false end
+		if wall[id] == "blockedAtWall" and attributed[id] ~= result.attackerCasualties[id] then return false end
+	end
 	local last = result.phaseEvents[#result.phaseEvents]
 	return last.code == (if result.outcome == "attackerWin" then "siegeWon" else "siegeLost")
 end
@@ -753,7 +787,7 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 				and typeof(turned) == "table" and turned.id == request.marchId
 				and turned.kingdomId == identity.kingdomId and turned.status == "returning"
 		end
-		if not confirmed then
+		if not confirmed or (practice and not stillConnected()) then
 			failure = "unconfirmed"
 			result = { ok = false, message = if practice then COPY_PRACTICE_RETRY else OrderFeedback.UNCERTAIN }
 			break
