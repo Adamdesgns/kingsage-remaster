@@ -97,7 +97,7 @@ function Lens.start(player: Player, world: Workspace, run: RunService, location:
 			or camera.FieldOfViewMode ~= Enum.FieldOfViewMode.Vertical
 			or (held and (camera ~= held or camera.FieldOfView ~= last))
 			or not humanoid or humanoid.Health <= 0 or humanoid.MoveDirection.Magnitude > 0.01
-			or humanoid.SeatPart or camera.CameraSubject ~= humanoid
+			or humanoid.SeatPart or humanoid.CameraOffset.Magnitude > 0.001 or camera.CameraSubject ~= humanoid
 			or not root or not root:IsA("BasePart") or root.AssemblyLinearVelocity.Magnitude > 1
 			or not root:IsDescendantOf(world) then
 			elapsed = 0
@@ -122,7 +122,8 @@ function Lens.start(player: Player, world: Workspace, run: RunService, location:
 			button.Visible = true
 		end
 		if not held then return end
-		progress = math.clamp(progress + (if closing then -dt else dt) / 0.32, 0, 1)
+		progress = if Gui.ReducedMotionEnabled then (if closing then 0 else 1)
+			else math.clamp(progress + (if closing then -dt else dt) / 0.32, 0, 1)
 		local eased = progress * progress * (3 - 2 * progress)
 		local value = base + (narrow - base) * eased
 		if math.abs(value - last) > 0.00001 then

@@ -1537,6 +1537,20 @@ local function recallContext(report: any, key: string): string
 	return table.concat({ "watch", report.targetVillageId, report.direction or "", report.earliestArrival or "", report.latestArrival or "", key }, "|")
 end
 
+-- The server orders sightings by arrival. A column already at the walls
+-- can wait there for minutes while another holding still has time for aid.
+local function watchOffer(now: number): (any, any)
+	local snapshot = latest.snapshot
+	local first = nil
+	for _, report in (snapshot and snapshot.watchReports or {}) do
+		if snapshot.world and not myVillage(report.targetVillageId) then continue end
+		first = first or report
+		local force = MarchBriefing.relief(snapshot, report, now, TimeUtil.isoToEpoch)
+		if force then return report, force end
+	end
+	return first, nil
+end
+
 local function recallArmed(id: string, context: string): boolean
 	return armedRecallId == id and armedRecallContext == context and os.clock() - armedRecallAt < 6
 end
@@ -2376,6 +2390,7 @@ end
 -- count once IT accepts them, and the bodies on the field are drawn from the
 -- battle row, never the other way round.
 
+local restoreFieldCall: (() -> ())? = nil
 local battleViewId: string? = nil
 local battlePanel: Frame? = nil
 local selectedSquad: string = BattleConfig.SQUADS[1].id
@@ -2422,6 +2437,7 @@ local function exitBattle()
 	BattleScene.stop()
 	camera.CameraType = Enum.CameraType.Custom
 	refreshHudModeVisibility()
+	if restoreFieldCall then restoreFieldCall() end
 end
 
 -- WALK THE FIELD <-> OVERHEAD. One tap each way; overhead is always the entry
@@ -2695,9 +2711,38 @@ player.CharacterRemoving:Connect(herald.close)
 local watchRecallId: string? = nil
 local watchRecallContext: string? = nil
 local watchRecallConfirming = false
+local shownAction: string? = nil
+-- One permanent button can offer a different order between down and up.
+-- One strong slot per control keeps a held touch alive until release. A
+-- second finger replaces it, and the older release cannot consume its tap.
+local presses: { [any]: { action: string?, revision: number, touch: InputObject? } } = {}
+local function pointer(input: InputObject?): any
+	if not input then return nil end
+	local kind, key = input.UserInputType, input.KeyCode
+	if kind == Enum.UserInputType.Touch or kind == Enum.UserInputType.MouseButton1 or key == Enum.KeyCode.ButtonA then return kind end
+	if kind == Enum.UserInputType.Keyboard and (key == Enum.KeyCode.Return or key == Enum.KeyCode.KeypadEnter
+		or key == Enum.KeyCode.Space) then return key end
+	return nil
+end
+local function rememberPress(input: InputObject)
+	local key = pointer(input)
+	if key then
+		presses[key] = { action = shownAction, revision = connectionRevision,
+			touch = if key == Enum.UserInputType.Touch then input else nil }
+	end
+end
+battleCall.InputBegan:Connect(rememberPress)
+-- Focused activation can arrive without a pointer touching the button.
+UserInputService.InputBegan:Connect(function(input)
+	if battleCall.Visible and GuiService.SelectedObject == battleCall
+		and (input.UserInputType == Enum.UserInputType.Keyboard or input.KeyCode == Enum.KeyCode.ButtonA) then
+		rememberPress(input)
+	end
+end)
 
 local function refreshBattleCall()
 	watchRecallId, watchRecallContext, watchRecallConfirming = nil, nil, false
+	shownAction = nil
 	if inBattleView or latest.status ~= "online" or latest.outdated then
 		if latest.status ~= "online" or latest.outdated then connectionRevision += 1 end
 		disarmAttack()
@@ -2706,31 +2751,40 @@ local function refreshBattleCall()
 		return
 	end
 	local battle = openBattle()
+	local march = waitingMarch()
+	if not inTableView and (battle or march) then armedRecallId, armedRecallContext = nil, nil end
 	if battle then
+		shownAction = "field:" .. tostring(battle.id)
 		battleCall.Text = "⚔  Take the field at " .. villageLabel(tostring(battle.defenderVillageId))
 		battleCall.Visible = true
 		return
 	end
-	local march = waitingMarch()
 	if march then
+		shownAction = "open:" .. tostring(march.id)
 		battleCall.Text = "⚔  Your army waits at " .. villageLabel(tostring(march.targetVillageId))
 		battleCall.Visible = true
 		return
 	end
-	local reports = latest.snapshot and latest.snapshot.watchReports
-	local report = reports and reports[1]
-	if report and not inTableView then
-		local now = nowServerSeconds()
-		local force = MarchBriefing.relief(latest.snapshot, report, now, TimeUtil.isoToEpoch)
+	if inTableView then
+		battleCall.Visible = false
+		return
+	end
+	local now = nowServerSeconds()
+	local report, force = watchOffer(now)
+	if not force then armedRecallId, armedRecallContext = nil, nil end
+	if report then
+		shownAction = "watch"
 		local text = "Watch! " .. watchText(report, now)
 		if force then
 			local context = recallContext(report, force.key)
 			watchRecallId, watchRecallContext = force.id, context
 			watchRecallConfirming = recallArmed(force.id, context)
+			shownAction = context .. "|" .. force.id .. "|" .. tostring(watchRecallConfirming)
 			if watchRecallConfirming then
-				text = string.format("Recall %d from %s? ~%ds home · Confirm",
-					force.count, villageLabel(force.destination), force.seconds)
+				text = string.format("Recall %d to %s? ~%ds home · Confirm",
+					force.count, villageLabel(report.targetVillageId), force.seconds)
 			else
+				armedRecallId, armedRecallContext = nil, nil
 				text ..= "  ·  Recall " .. force.count
 			end
 		end
@@ -2739,6 +2793,13 @@ local function refreshBattleCall()
 		return
 	end
 	battleCall.Visible = false
+end
+
+-- The quarter-second ticker runs only during a watch. With a lone battle
+-- there might otherwise be no way back in until the next full heartbeat.
+restoreFieldCall = function()
+	table.clear(presses)
+	refreshBattleCall()
 end
 
 -- One listener also handles the chair streaming out and back in. Stories
@@ -2803,28 +2864,33 @@ game:GetService("ProximityPromptService").PromptTriggered:Connect(function(promp
 	end
 end)
 
-battleCall.Activated:Connect(function()
-	if not battleCall.Visible or latest.status ~= "online" or latest.outdated then return end
+battleCall.Activated:Connect(function(input)
+	if not battleCall.Visible or inBattleView or latest.status ~= "online" or latest.outdated then return end
+	local key = pointer(input)
+	local press = key and presses[key]
+	if press and press.touch and press.touch ~= input then return end
+	if key then presses[key] = nil end
 	local battle = openBattle()
-	if watchRecallId and (battle or waitingMarch()) then
+	local march = waitingMarch()
+	if (key and (not press or press.action ~= shownAction or press.revision ~= connectionRevision))
+		or (battle and shownAction ~= "field:" .. tostring(battle.id))
+		or (not battle and march and shownAction ~= "open:" .. tostring(march.id)) then
 		armedRecallId, armedRecallContext = nil, nil
 		refreshBattleCall()
 		return
 	end
 	if battle then
-		enterBattle(battle)
+		if enterBattle(battle) then refreshBattleCall() end
 		return
 	end
-	local march = waitingMarch()
 	if march then
 		-- Opening the battle is a real command; the scene starts when the
 		-- realm confirms it and the next snapshot carries the battle row.
 		invokeQueue({ kind = "battleOpen", marchId = tostring(march.id), plan = attackPlan })
 		return
 	end
-	local report = latest.snapshot and latest.snapshot.watchReports and latest.snapshot.watchReports[1]
+	local report, force = watchOffer(nowServerSeconds())
 	if not report or inTableView then return end
-	local force = MarchBriefing.relief(latest.snapshot, report, nowServerSeconds(), TimeUtil.isoToEpoch)
 	local context = if force then recallContext(report, force.key) else nil
 	if force and context and force.id == watchRecallId and context == watchRecallContext and latest.status == "online" then
 		recall(force.id, context, watchRecallConfirming, force.key)
@@ -3160,14 +3226,16 @@ do
 			end)
 		end)
 	end
-	attach("SaltmarshLens", function(lens)
+	local function mountWalkView(lens: any)
 		local ledger = gui:FindFirstChild("Herald")
 		return lens.start(player, workspace, RunService, locationLabel, function()
 			return clearForLens and gui.Enabled and not holding.Visible and not battleCall.Visible
 				and not inTableView and not inBattleView and not MerlinCouncil.isOpen()
 				and not (ledger and ledger:IsA("GuiObject") and ledger.Visible)
 		end)
-	end)
+	end
+	attach("SaltmarshLens", mountWalkView)
+	attach("ShoulderView", mountWalkView)
 end
 
 print("[World] client loaded")

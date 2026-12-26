@@ -4,6 +4,17 @@
 
 [Production plan](2026-12-25-the-watch-at-saltmarsh.md) · [Practice playtest](kingsmarch-merlin-playtest.md) · [Gate register](2026-09-07-player-first-decisions.md)
 
+## Checkpoint after `3c1763b`
+
+After the uncoached run, record these four scenes on a fresh local test. Keep the input and UI in frame.
+
+1. Stand still in third person, clear of story and attack prompts. Tap **Shoulder view**. Walk out of the gate, turn the avatar under a stationary camera, try a narrow passage and return. Tap **Center view** while moving. Repeat with a warning, window switch, death, camera change, and first person. A competing view or tight space should give control straight back. Check whether the optional button covers a prompt or thumb control at 320 px. At the near bank, look toward the pennant to try **Look closer**. Turning on reduced motion removes the shoulder option and makes the voluntary bridge zoom immediate.
+2. Visit your own stable only if the disposable seat has horses. Walk toward the rail near (+85, −69) from the settlement center. Keep a side view as a horse lowers its head, steps and shifts back. Look for a planted hoof sliding, a muzzle through the soil, or a collision with the trough. A reduced-motion visit should hold the pose. Counts are private and a herd of zero must leave the lot empty.
+3. Follow the chair toward the tower and look behind the pennant. Check both banks for floating rock, a cut into the oar, a walkable face disguised by decoration, or a popping skyline. The new slate and turf are visual surfaces only. The existing slopes carry the player.
+4. With two warnings, let one column reach the walls while a second holding still has time for recall. Check the destination carefully. Hold a press as the banner changes, then release it. A changed order requires a fresh press. Try touch, controller and keyboard separately. Enter a single open field twice in quick succession and step back out. The original return position must survive and the live field should be available again immediately. Repeat offline and after reconnect.
+
+**Offline evidence.** A prior horse pose reversed by nearly 180 degrees in one step. The revised 30 Hz sweep measured at most 0.0021 studs of planted drift across eight horses, with one movement batch of 80 parts. The landscape check covered 4 and 180 paths in the two layouts. Simulated inputs reproduced an old warning becoming a different order, a hidden timely recall and duplicate field entry. Controlled tests now reject these cases. The camera uses synthetic input and collision responses. Native movement, camera clearance, handset performance, legibility and human comprehension remain unverified.
+
 ## Checkpoint after `c79a5bc`
 
 * In the local drill, start a field as the attacker, choose **Walk the field** and tap **Rally** once. Note the squad and order count. Walk beyond the edge and compare a wide view with the last point in the field. Exiting or walking home must never steer the squad to a corner. Inside the same session, a respawn needs a deliberate **Rally** on the same squad at the field to resume it. The order count should stay the same. A full disconnect clears this local registration. Do not assume the order can resume free across sessions.

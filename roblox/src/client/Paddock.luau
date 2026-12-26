@@ -7,10 +7,11 @@
 -- Every part placed here comes from shared PaddockSpec - the same data
 -- Lune audits - and the whole herd moves in ONE BulkMoveTo per frame, the
 -- discipline the spike proved. No Humanoids, no physics, no TweenService
--- objects: an amble is a slow lerp between three fixed waypoints.
+-- objects. Grazing and short steps are local stage business only.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local GuiService = game:GetService("GuiService")
 
 local worldShared = ReplicatedStorage:WaitForChild("WorldShared")
 local Config = require(worldShared:WaitForChild("Config"))
@@ -37,20 +38,16 @@ local SHAPES: { [string]: Enum.PartType } = {
 -- maths deciding where "the stable" is on its own.
 local STABLE_AT = Vector3.new(115, 0, -60)
 local STABLE_YAW = math.rad(-90)
-local AMBLE_STUDS_PER_SECOND = 1.6
-local GRAZE_SECONDS = 4 -- head-down pause at each waypoint
-local SLEEP_DISTANCE = 120 -- villager LOD rule, applied early: park beyond this
+local SLEEP_DISTANCE = 120
+local cf, turn, v = CFrame.new, CFrame.Angles, Vector3.new
+local parts: { BasePart } = {}
+local frames: { CFrame } = {}
 
+type Piece = { slot: number, rest: CFrame, size: Vector3 }
 type Horse = {
-	parts: { BasePart },
-	offsets: { CFrame },
-	tailIndex: number,
-	waypoints: { { x: number, z: number } },
-	leg: number, -- waypoint we are walking toward
-	progress: number, -- 0..1 along the current leg
-	grazing: number, -- seconds left standing at the current point
-	position: Vector3,
-	facing: number,
+	pieces: { [string]: Piece },
+	base: CFrame, stops: { number }, clock: number, interval: number,
+	shoulder: Vector3, poll: Vector3, dock: CFrame,
 }
 
 local state: {
@@ -73,68 +70,79 @@ local function clearHerd()
 		state.folder:Destroy()
 		state.folder = nil
 	end
-	state.horses = {}
+	table.clear(parts)
+	table.clear(frames)
+	table.clear(state.horses)
 	state.count = 0
 	state.villageId, state.kingdomId, state.worldId = nil, nil, nil
 	state.stableCFrame = CFrame.identity
 end
 
-local function horseWorldCFrame(horse: Horse): CFrame
-	return state.stableCFrame * CFrame.new(horse.position) * CFrame.Angles(0, horse.facing, 0)
+local function ease(t: number): number
+	t = math.clamp(t, 0, 1)
+	return t*t*(3 - 2*t)
+end
+
+-- A forefoot follows the hindfoot on its side. The hoof stays planted
+-- while the body moves past it. Keep the lowest edge of a pitched hoof
+-- on the grass, with the top still inside the barrel.
+local function step(piece: Piece, root: CFrame, distance: number, progress: number, t: number)
+	local u = math.clamp(t/0.34, 0, 1)
+	local shift = distance * (ease(u) - progress)
+	local lift = 0.23 * math.sin(math.pi*u)^2
+	local length = piece.size.Y
+	local y = 0.5 * (math.sqrt(length^2 - shift^2) + piece.size.Z * math.abs(shift)/length)
+	frames[piece.slot] = root * cf(piece.rest.X, y + lift, piece.rest.Z + shift/2)
+		* turn(-math.asin(shift/length), 0, 0)
+end
+
+local function draw(horse: Horse, index: number)
+	local t = horse.clock
+	local duration = horse.interval
+	local stop = math.floor(t / duration) + 1
+	local here = horse.stops[stop]
+	local distance = horse.stops[stop % #horse.stops + 1] - here
+	local localTime = t % duration
+	local rest = duration - 1.28
+	local walk = math.max(0, (localTime - rest) / 1.28)
+	local progress = ease(walk)
+	-- A horse taking half a step back keeps looking out at the paddock.
+	local root = horse.base * cf(0, 0, here + distance * progress)
+	local p = horse.pieces
+	step(p.LeftHindLeg, root, distance, progress, walk)
+	step(p.LeftForeLeg, root, distance, progress, walk - 0.22)
+	step(p.RightHindLeg, root, distance, progress, walk - 0.44)
+	step(p.RightForeLeg, root, distance, progress, walk - 0.66)
+
+	local phase = 2 * math.pi * t / (duration * #horse.stops)
+	local graze = ease(math.min(localTime,rest - localTime) / 1.34)
+	local bob = 0.028 * math.sin(phase*4 + index) - 0.048 * math.sin(walk * math.pi * 2)^2
+	local body = root * cf(0, bob, 0)
+	frames[p.Barrel.slot] = body * p.Barrel.rest
+	local flick = 0.18 * math.sin(phase*5 + index) + 0.08 * math.sin(phase*13 + index)
+	frames[p.Tail.slot] = body * horse.dock * turn(0,0,flick) * cf(0, -p.Tail.size.Y/2, 0)
+
+	-- Pivot the neck and mane from the shoulder. Flex independently at
+	-- the poll so the muzzle reaches the sward instead of facing backward.
+	local bend = graze * (1.88 + 0.02 * math.sin(phase*16 + index))
+	local nod = graze * 0.66 + 0.04 * math.sin(walk * math.pi * 4)
+	local glance = 0.095 * math.sin(phase*3 + index*1.7)
+	local neck = body * cf(horse.shoulder) * turn(0,glance,0) * turn(bend,0,0) * cf(-horse.shoulder)
+	local head = neck * cf(horse.poll) * turn(nod - bend, 0, 0) * cf(-horse.poll)
+	frames[p.Neck.slot], frames[p.Mane.slot] = neck * p.Neck.rest, neck * p.Mane.rest
+	frames[p.Head.slot], frames[p.Muzzle.slot] = head * p.Head.rest, head * p.Muzzle.rest
 end
 
 local function tick(dt: number)
-	local folder = state.folder
-	if not folder or #state.horses == 0 then
-		return
-	end
+	if not state.folder or #parts == 0 or GuiService.ReducedMotionEnabled == true then return end
 	local camera = workspace.CurrentCamera
-	if camera then
-		local anchor = state.stableCFrame.Position
-		if (camera.CFrame.Position - anchor).Magnitude > SLEEP_DISTANCE then
-			return -- parked: no part moves while nobody is close enough to see
-		end
-	end
-
-	local parts: { BasePart } = {}
-	local cframes: { CFrame } = {}
+	if camera and (camera.CFrame.Position - state.stableCFrame.Position).Magnitude > SLEEP_DISTANCE then return end
 	for index, horse in state.horses do
-		if horse.grazing > 0 then
-			horse.grazing -= dt
-		else
-			local from = horse.waypoints[horse.leg]
-			local toIndex = (horse.leg % #horse.waypoints) + 1
-			local to = horse.waypoints[toIndex]
-			local legVector = Vector3.new(to.x - from.x, 0, to.z - from.z)
-			local legLength = math.max(legVector.Magnitude, 0.01)
-			horse.progress += (AMBLE_STUDS_PER_SECOND * dt) / legLength
-			if horse.progress >= 1 then
-				horse.progress = 0
-				horse.leg = toIndex
-				horse.grazing = GRAZE_SECONDS + (index % 3)
-				horse.position = Vector3.new(to.x, 0, to.z)
-			else
-				horse.position = Vector3.new(from.x, 0, from.z) + legVector * horse.progress
-				horse.facing = math.atan2(legVector.X, legVector.Z)
-			end
-		end
-		-- Tail flick: a small periodic sway on one part's offset. The clock
-		-- is the horse's own walk state, not os.clock - deterministic enough
-		-- for a movie and free of wall-time reads.
-		local root = horseWorldCFrame(horse)
-		local flick = math.sin((horse.progress + horse.grazing) * 3 + index) * math.rad(14)
-		for partIndex, part in horse.parts do
-			local offset = horse.offsets[partIndex]
-			if partIndex == horse.tailIndex then
-				offset = offset * CFrame.Angles(0, 0, flick)
-			end
-			table.insert(parts, part)
-			table.insert(cframes, root * offset)
-		end
+		-- One periodic clock preserves fractions across long or dropped frames.
+		horse.clock = (horse.clock + dt) % (horse.interval * #horse.stops)
+		draw(horse, index)
 	end
-	if #parts > 0 then
-		workspace:BulkMoveTo(parts, cframes, Enum.BulkMoveMode.FireCFrameChanged)
-	end
+	workspace:BulkMoveTo(parts, frames, Enum.BulkMoveMode.FireCFrameChanged)
 end
 
 local function buildHerd(stable: CFrame, village: any, worldId: string?, count: number)
@@ -152,17 +160,14 @@ local function buildHerd(stable: CFrame, village: any, worldId: string?, count: 
 	local placed = 0
 	for index = 1, count do
 		local waypoints = PaddockSpec.waypoints(index)
-		local horse: Horse = {
-			parts = {},
-			offsets = {},
-			tailIndex = 0,
-			waypoints = waypoints,
-			leg = 1,
-			progress = 0,
-			grazing = (index % 4) * 1.5,
-			position = Vector3.new(waypoints[1].x, 0, waypoints[1].z),
-			facing = math.rad((index * 45) % 360),
-		}
+		local first, last = waypoints[1], waypoints[2]
+		local axis = v(last.x - first.x, 0, last.z - first.z).Unit
+		local stops = {}
+		for _, point in waypoints do
+			table.insert(stops, axis:Dot(v(point.x - first.x, 0, point.z - first.z)))
+		end
+		local base = stable * cf(first.x, 0, first.z) * turn(0, math.atan2(axis.X, axis.Z), 0)
+		local pieces: { [string]: Piece } = {}
 		for _, spec in PaddockSpec.horseSpecs(index) do
 			placed += 1
 			assert(placed <= PaddockSpec.BUDGET, "the paddock exceeded its visual part budget")
@@ -175,15 +180,21 @@ local function buildHerd(stable: CFrame, village: any, worldId: string?, count: 
 			)
 			part.Name = spec.name
 			local offset = CFrame.new(spec.ox, spec.oy, spec.oz) * CFrame.Angles(spec.rx, spec.ry, spec.rz)
-			table.insert(horse.parts, part)
-			table.insert(horse.offsets, offset)
-			if spec.name == "Tail" then
-				horse.tailIndex = #horse.parts
-			end
-			part.CFrame = horseWorldCFrame(horse) * offset
+			parts[placed] = part
+			pieces[spec.name] = { slot = placed, rest = offset, size = part.Size }
 		end
+		local neck, tail = pieces.Neck, pieces.Tail
+		local horse: Horse = {
+			base = base, pieces = pieces, stops = stops,
+			interval = 5.38 + (index % 3) * 0.47, clock = (index-1) * 1.83,
+			shoulder = neck.rest:PointToWorldSpace(v(0, -neck.size.Y/2, 0)),
+			poll = neck.rest:PointToWorldSpace(v(0, neck.size.Y/2, 0)),
+			dock = tail.rest * cf(0, tail.size.Y/2, 0),
+		}
+		draw(horse, index)
 		table.insert(state.horses, horse)
 	end
+	for i, part in parts do part.CFrame = frames[i] end
 	folder:SetAttribute("VisualPartCount", placed)
 	folder.Parent = workspace
 	state.folder = folder

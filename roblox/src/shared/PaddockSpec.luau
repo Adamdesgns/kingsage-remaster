@@ -8,11 +8,8 @@
 -- exactly these specs - so the herd Lune counts is the herd Studio draws.
 -- No Roblox APIs, no randomness: every number below is a decision.
 --
--- A horse is TEN anchored parts and a silhouette, not a model: barrel,
--- chest, hindquarters, a raked neck, head, muzzle, two leg SLABS (a pair
--- of legs each - four cylinders would read better and cost the budget the
--- design refused to spend), tail and mane. Grey-box-plus: the shape does
--- the work, the palette stays in wool-and-leather range.
+-- Four weight-bearing legs share one continuous barrel. The remaining
+-- five pieces are neck, mane, head, muzzle and tail. Ten parts in total.
 
 local PaddockSpec = {}
 
@@ -69,44 +66,39 @@ local function part(name: string, sx: number, sy: number, sz: number, ox: number
 	}
 end
 
--- One horse, ten parts, facing +Z (the renderer turns the whole animal).
--- Offsets are from the horse's ground origin; a standing horse is ~7 studs
--- at the withers - livestock scale next to a 5-stud character, not ponycart.
+-- At the standing pose the withers are just under four studs. The
+-- forward rake puts the poll in front of the shoulder, facing local +Z.
+local rake, length = 0.68, 2.37
+local dy, dz = math.cos(rake) * length, math.sin(rake) * length
+local y, z = 3.4, 1.08
 function PaddockSpec.horseSpecs(index: number): { PartSpec }
 	local coat = COATS[((math.floor(index) - 1) % #COATS) + 1]
 	return {
-		part("Barrel", 2.4, 2.6, 4.6, 0, 4.4, 0, coat),
-		part("Chest", 2.2, 2.4, 1.6, 0, 4.3, 2.9, coat),
-		part("Hindquarters", 2.3, 2.5, 1.7, 0, 4.5, -2.9, coat),
-		part("Neck", 1.3, 2.9, 1.5, 0, 6.3, 3.4, coat, { rx = math.rad(-35) }),
-		part("Head", 1.1, 1.9, 1.2, 0, 7.7, 4.5, coat, { rx = math.rad(-12) }),
-		part("Muzzle", 0.85, 0.9, 0.9, 0, 7.25, 5.15, MUZZLE, { rx = math.rad(-12) }),
-		part("ForeLegs", 2.1, 3.1, 0.9, 0, 1.55, 2.7, coat),
-		part("HindLegs", 2.2, 3.1, 1.0, 0, 1.55, -2.7, coat),
-		part("Tail", 0.5, 2.6, 0.5, 0, 4.6, -4.0, MANE, { rx = math.rad(18) }),
-		part("Mane", 0.5, 2.2, 1.3, 0, 6.9, 3.0, MANE, { rx = math.rad(-35) }),
+		part("Barrel", 1.58, 1.78, 3.56, 0, 2.98, 0, coat),
+		part("Neck", 0.92, length, 1.02, 0, y + dy/2, z + dz/2, coat, { rx = rake }),
+		part("Head", 0.83, 1.38, 0.87, 0, y + dy - 0.2, z + dz + 0.26, coat, { rx = -0.66 }),
+		part("Muzzle", 0.63, 0.52, 0.61, 0, y + dy - 0.745, z + dz + 0.73, MUZZLE, { rx = -0.66 }),
+		part("LeftHindLeg", 0.38, 2.34, 0.44, -0.52, 1.17, -1.21, coat),
+		part("LeftForeLeg", 0.34, 2.34, 0.39, -0.52, 1.17, 1.21, coat),
+		part("RightHindLeg", 0.38, 2.34, 0.44, 0.52, 1.17, -1.21, coat),
+		part("RightForeLeg", 0.34, 2.34, 0.39, 0.52, 1.17, 1.21, coat),
+		part("Tail", 0.35, 1.85, 0.34, 0, 2.65, -1.74, MANE, { rx = 0.175 }),
+		part("Mane", 0.39, 2.13, 0.43, 0, y + dy*0.60 + 0.28, z + dz*0.60 - 0.36, MANE, { rx = rake }),
 	}
 end
 
--- Three grazing waypoints per horse inside the paddock strip in front of
--- the stable (stable-local: x -14..14, z 14.5..20.5 - between the building
--- face and the existing rails). Derived from the index, no dice: the same
--- horse always walks the same small triangle, offset from its neighbours.
+-- The old triangles doubled back through each other and the wall. Give
+-- each animal a strip between the deepest stable trim and the rails.
+-- Leave the central steps and water trough clear, even at level one.
+local stations = {-9.15, 11.34, -13.51, 6.98, -6.98, 13.51, -11.34, 9.15}
 function PaddockSpec.waypoints(index: number): { { x: number, z: number } }
-	local slot = ((math.floor(index) - 1) % PaddockSpec.MAX_DISPLAY)
-	-- Full 8-stud stalls across the strip: a horse is ~9 studs nose to tail,
-	-- so tighter spacing made six of them read as one dark mass at the rail.
-	local baseX = -12 + (slot % 4) * 8
-	local baseZ = if slot < 4 then 15.5 else 19
-	local sway = if slot % 2 == 0 then 2 else -2
-	local function clampX(x: number): number
-		return math.clamp(x, -14, 14)
+	local slot = ((math.floor(index) - 1) % #stations) + 1
+	local x = stations[slot]
+	local slope = math.sign(x) * (if math.abs(x) > 10 then -0.055 else 0.045)
+	local function at(depth: number)
+		return { x = x + slope*(depth - 20), z = depth }
 	end
-	return {
-		{ x = clampX(baseX), z = baseZ },
-		{ x = clampX(baseX + sway), z = math.clamp(baseZ + 1.4, 14.5, 20.5) },
-		{ x = clampX(baseX - sway * 0.6), z = math.clamp(baseZ - 0.8, 14.5, 20.5) },
-	}
+	return { at(19.55), at(20.48), at(19.96) }
 end
 
 return PaddockSpec

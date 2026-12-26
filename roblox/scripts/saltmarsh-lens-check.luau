@@ -36,7 +36,7 @@ local crossing = wild.SaltmarshCauseway
 local tower, blade = crossing.Watchtower, crossing.FerrymansChair.OarBlade
 for _, p in wild:GetDescendants() do if p:IsA("BasePart") then p.Position = p.CFrame.Position end end
 assert(tower.CanQuery and not blade.CanQuery)
-local h = { Health = 100, MoveDirection = v(0,0,0) }
+local h = { CameraOffset = v(0,0,0), Health = 100, MoveDirection = v(0,0,0) }
 local root: any = { Position = v(4184,2,8089), AssemblyLinearVelocity = v(0,0,0),
 	IsA = function(_, kind) return kind == "BasePart" end, IsDescendantOf = function(_, world) return world == env.workspace end }
 local character = { FindFirstChild = function() return root end, FindFirstChildOfClass = function() return h end }
@@ -95,12 +95,14 @@ local client: any = {
 	MerlinCouncil = { isOpen = function() return story end }, refreshLocalPromptAvailability = noop, interruptStory = noop,
 	MarchColumns = { update = noop }, Paddock = { update = noop }, Villagers = { update = noop }, nowServerSeconds = noop,
 	refreshSmithy = noop, announceNewReports = noop, refreshHud = noop,
-	attach = function(name, start) assert(name == "SaltmarshLens"); stop = start(lens) end,
+	attach = function(name, start)
+		if name == "SaltmarshLens" then stop = start(lens) else assert(name == "ShoulderView") end
+	end,
 }
 local setMode = luau.load("local inTableView, inBattleView = false, false\n"
 	.. slice("local function openBattle(): any", "practiceReady = function")
 	.. slice("local clearForLens = false", "-- Cosmetic modules mount")
-	.. slice('attach("SaltmarshLens"', '\nend\n\nprint(')
+	.. slice('local function mountWalkView(', '\nend\n\nprint(')
 	.. "\nreturn function(a,b) inTableView, inBattleView = a,b end", { environment = client })()
 local normal = { status = "online", snapshot = {} }
 local function press() button.Activated:fire() end
@@ -129,6 +131,21 @@ for _, size in { {320,640}, {390,844}, {844,390}, {1150,522} } do
 	beat:fire(0.35)
 end
 print("PASS  disabled in VR, quiet by default, actual tower, four viewports, eased voluntary zoom and return")
+services.GuiService.ReducedMotionEnabled = true
+press()
+assert(live.FieldOfView == 56, "reduced motion should change on tap without a travelling zoom")
+press()
+assert(live.FieldOfView == 70, "reduced motion zoom did not cancel on tap")
+services.GuiService.ReducedMotionEnabled = false
+press()
+beat:fire(0.06)
+assert(live.FieldOfView < 70 and live.FieldOfView > 56)
+services.GuiService.ReducedMotionEnabled = true
+beat:fire(0.01)
+assert(live.FieldOfView == 56, "zoom ignored a change of motion preference")
+press()
+services.GuiService.ReducedMotionEnabled = false
+print("PASS  immediate voluntary close-up and return with reduced motion, including a change mid-zoom")
 for _, payload in {
 	{ status = "offline", snapshot = {} }, { status = "online" }, { status = "online", outdated = true, snapshot = {} },
 	{ status = "online", snapshot = { watchReports = { {} } } },
@@ -151,7 +168,7 @@ end
 for _, case in {
 	{ledger, "Visible", true},
 	{client.battleCall, "Visible", true}, {gui, "Enabled", false}, {services.GuiService, "MenuIsOpen", true},
-	{services.UserInputService, "typing", true}, {h, "MoveDirection", v(1,0,0)}, {h, "Health", 0},
+	{services.UserInputService, "typing", true}, {h, "CameraOffset", v(1,0,0)}, {h, "MoveDirection", v(1,0,0)}, {h, "Health", 0},
 	{root, "Position", blade.Position}, {root, "AssemblyLinearVelocity", v(0,6,0)},
 	{live, "CameraType", e.CameraType.Scriptable}, {live, "CameraSubject", {}},
 	{live, "CFrame", cf(eye)}, {crossing.Pennant, "Parent", nil},

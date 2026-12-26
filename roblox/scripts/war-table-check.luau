@@ -12,13 +12,15 @@ local function section(first: string, after: string): string
 	return source:sub(start, stop - 1)
 end
 local scriptText = table.concat({
-	"local buildTablePanel, tablePanel, myVillage; local inTableView, activeTab = true, 'war'",
+	"local buildTablePanel, tablePanel, myVillage; local inTableView, activeTab = true, 'war'; local inBattleView = false",
 	section("local function myKingdomId(", "local gui = Instance.new"),
 	section("local function makeLabel(", "\nend") .. "\nend",
 	section("local attackPlan:", "local function openTableView("),
+	section("local function exitBattle()", "-- WALK THE FIELD"),
 	section("local watchRecallId:", "-- One listener also handles"),
-	section("battleCall.Activated:Connect(function()", "-- QA/demo hook, twin"),
-	"return buildTablePanel, refreshBattleCall, function(view) inTableView = view end",
+	section("battleCall.Activated:Connect(function(", "-- QA/demo hook, twin"),
+	"enterBattle = function(battle) inBattleView = true; recordEntry(battle.id); return true end",
+	"return buildTablePanel, refreshBattleCall, function(view) inTableView, inBattleView = view, false end, exitBattle",
 }, "\n")
 
 local home: any = { id = "home", name = "Keep", x = 4, y = 4, kingdomId = "ours", isCapital = true,
@@ -83,10 +85,16 @@ local timers: { () -> () } = {}
 local queued: (() -> ())? = nil
 local suspend = false
 local function noop() end
-local banner: any = { Activated = {} }
+local banner: any = { Activated = {}, InputBegan = {} }
+local entries = {}
+local input = { InputBegan = {} }
+function input.InputBegan:Connect(callback) input.down = callback end
 function banner.Activated:Connect(callback) banner.click = callback end
+function banner.InputBegan:Connect(callback) banner.down = callback end
 local environment = {
 	battleCall = banner,
+	UserInputService = input, BattleScene = { stop = noop }, refreshHudModeVisibility = noop,
+	recordEntry = function(id) table.insert(entries, id) end,
 	Buildings = require("../src/shared/Buildings"), MarchBriefing = require("../src/shared/MarchBriefing"),
 	-- The fixture uses decimal seconds for world timestamps.
 	TimeUtil = { isoToEpoch = tonumber }, nowServerSeconds = function() return now end,
@@ -110,7 +118,7 @@ local environment = {
 		return { ok = true, message = "Accepted" }
 	end },
 }
-local refresh, paintWatch, setTable = luau.load(scriptText, { environment = environment, debugName = "WarTable" })()
+local refresh, paintWatch, setTable, leaveField = luau.load(scriptText, { environment = environment, debugName = "WarTable" })()
 refresh()
 press("Inspect")
 assert(not button("Review") and not button("Send now"), "Unscouted target offered an attack")
@@ -343,6 +351,103 @@ paintWatch()
 banner.click()
 if banner.Text:find("Confirm") then banner.click() end
 assert(#requests == beforeRecall + 2 and requests[#requests].kind == "marchCancel")
+local overlapCount = #requests
+local incoming = snapshot.watchReports[1]
+local harbor = snapshot.world.villages[2]
+harbor.kingdomId = "ours"
+local contact = { targetVillageId = "unknown", direction = "E", status = "at_walls",
+	earliestArrival = "110", latestArrival = "115" }
+snapshot.watchReports = { contact }
+paintWatch()
+assert(banner.Text:find("Harbor"))
+snapshot.marches[2] = { id = "arrived", status = "awaiting_battle", targetVillageId = "salt" }
+banner.click()
+assert(#requests == overlapCount and banner.Text:find("waits"), "an old watch tap opened an arriving battle")
+local finger = { UserInputType = rb.Enum.UserInputType.Touch }
+banner.down(finger)
+snapshot.marches[2].id = "other-wave"
+paintWatch()
+banner.click(finger)
+assert(#requests == overlapCount, "a finger down on a different wave opened battle")
+banner.down(finger)
+paintWatch()
+banner.click(finger)
+assert(#requests == overlapCount + 1 and requests[#requests].marchId == "other-wave")
+local mouse = { UserInputType = rb.Enum.UserInputType.MouseButton1 }
+banner.down(mouse)
+environment.latest.status = "offline"
+paintWatch()
+environment.latest.status = "online"
+paintWatch()
+banner.click(table.clone(mouse))
+assert(#requests == overlapCount + 1, "holding a press through reconnect opened battle")
+environment.GuiService.SelectedObject = banner
+for _, key in { rb.Enum.KeyCode.ButtonA, rb.Enum.KeyCode.Return, rb.Enum.KeyCode.Space, rb.Enum.KeyCode.KeypadEnter } do
+	local event = { UserInputType = if key == rb.Enum.KeyCode.ButtonA then rb.Enum.UserInputType.Gamepad1 else rb.Enum.UserInputType.Keyboard, KeyCode = key }
+	local before = #requests
+	input.down(event)
+	snapshot.marches[2].id = key.Name
+	paintWatch()
+	banner.click(table.clone(event))
+	assert(#requests == before, key.Name .. " opened a different march on release")
+	input.down(event)
+	paintWatch()
+	banner.click(table.clone(event))
+	assert(#requests == before + 1 and requests[#requests].marchId == key.Name)
+	overlapCount += 1
+end
+environment.GuiService.SelectedObject = nil
+local second = table.clone(finger)
+banner.down(finger)
+banner.down(second)
+banner.click(finger)
+assert(#requests == overlapCount + 1, "a replaced finger fired the current action")
+banner.click(second)
+assert(#requests == overlapCount + 2, "an old finger consumed the current tap")
+overlapCount += 1
+print("PASS  held controller and keyboard presses cannot change orders, fresh presses and touches still work")
+snapshot.marches[2] = nil
+snapshot.watchReports = { contact, incoming }
+paintWatch()
+assert(banner.Text:find("Keep") and banner.Text:find("Recall 9"), "a blocked gate hid a timely recall at the keep")
+banner.click()
+assert(banner.Text:find("Confirm") and banner.Text:find("Keep"))
+home.kingdomId = "theirs"
+banner.click()
+assert(#requests == overlapCount + 1 and banner.Text:find("Harbor"), "a lost holding kept its relief offer")
+home.kingdomId = "ours"
+paintWatch()
+banner.click()
+assert(banner.Text:find("Confirm"))
+banner.down(finger)
+snapshot.marches[2] = { id = "arrived", status = "awaiting_battle", targetVillageId = "salt" }
+paintWatch()
+banner.click(finger)
+assert(#requests == overlapCount + 1, "a repaint turned a recall confirmation into a field order")
+snapshot.marches[2] = nil
+paintWatch()
+assert(not banner.Text:find("Confirm"), "an interrupted offer resumed armed")
+banner.click()
+banner.click()
+assert(#requests == overlapCount + 2 and requests[#requests].marchId == "column")
+snapshot.battleSessions = { { id = "first", status = "open", defenderVillageId = "salt" } }
+paintWatch()
+banner.click()
+banner.click()
+assert(not banner.Visible and #entries == 1 and entries[1] == "first", "a stale battle button reopened the same field")
+snapshot.watchReports = {}
+leaveField()
+assert(banner.Visible and banner.Text:find("Saltmarsh"), "an active battle vanished on exit until the next network update")
+banner.click()
+environment.latest.status = "offline"
+paintWatch()
+leaveField()
+assert(not banner.Visible, "a disconnected field reopened on exit")
+environment.latest.status = "online"
+paintWatch()
+assert(banner.Visible and #entries == 2)
+snapshot.battleSessions, snapshot.watchReports, harbor.kingdomId = {}, { incoming }, "theirs"
+print("PASS  overlapping sightings show a timely recall and cannot turn a held tap into another order")
 setTable(true)
 refresh()
 print("PASS  the watch banner rechecks the sighting, connection and battle before recalling")

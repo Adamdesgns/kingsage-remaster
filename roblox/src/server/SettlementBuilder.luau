@@ -1709,6 +1709,14 @@ local function buildWilderness(villages: { any })
 				end
 			end)
 			if not planted then warn("Saltmarsh woodland unavailable: " .. tostring(message)) end
+			local shaped, reason = pcall(function()
+				local crossing = wildernessFolder:FindFirstChild("StoneCrossing", true)
+				local module = script.Parent:FindFirstChild("SaltmarshOutcrops")
+				if crossing and crossing:IsA("BasePart") and module then
+					require(module).build(crossing.CFrame, wildernessFolder)
+				end
+			end)
+			if not shaped then warn("Saltmarsh outcrops unavailable: " .. tostring(reason)) end
 		end
 	end
 
