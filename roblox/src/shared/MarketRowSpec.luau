@@ -1,14 +1,14 @@
 --!strict
 -- The dressed market street (slice 4): three stalls with awnings, tables,
--- crates and produce, a bar of hanging goods, and a bread rack - static
+-- baskets and produce, a bar of hanging goods, and a bread rack - static
 -- parts, counted here so Lune audits the same row SettlementBuilder
 -- builds. Budget from the design: <=120; this spec spends well under it
 -- because a street reads dressed at street scale and every extra part
 -- bills a phone.
 --
 -- Coordinates are market-building-local (the same root decorateBuilding
--- uses): +z runs toward the street, front of the building sits at
--- z = d/2 + 7 = 25 for the 36-deep market hall.
+-- uses): +z runs toward the street, the fixed counter line sits at
+-- z = 30 while the hall grows behind it as the market levels up.
 
 local MarketRowSpec = {}
 
@@ -28,7 +28,7 @@ local FLOUR = { 239, 194, 121 }
 local BRASS = { 210, 148, 55 }
 local BRONZE = { 137, 85, 35 }
 local FISH = { 132, 141, 138 }
-local CLOTH = { 143, 121, 62 }
+local WICKER = { 157, 111, 65 }
 
 export type PartSpec = {
 	name: string,
@@ -53,42 +53,83 @@ local function part(name: string, sx: number, sy: number, sz: number, ox: number
 	}
 end
 
-local function stall(index: number, centerX: number, awning: { number }, produceA: { number }, produceB: { number }): { PartSpec }
+type Trade = {
+	x: number, width: number, awning: { number }, trim: { number }, pitch: number, post: number, hem: number,
+	heap: { number }, length: number, height: number, angle: number,
+	goods: { number }, basket: number, diameter: number,
+}
+
+-- High greens, a low spread of roots beside a tall plum hamper, then
+-- the long silver catch. The last counter stops short of the baker.
+local trades: { Trade } = {
+	{
+		x = -14, width = 10, awning = AWNING_RED, trim = LINEN, pitch = 11, post = 8.06, hem = 0.8,
+		heap = PRODUCE_GREEN, length = 3.1, height = 1.84, angle = 0,
+		goods = PRODUCE_ROOT, basket = 0.82, diameter = 2.65,
+	},
+	{
+		x = 0, width = 10, awning = AWNING_STRIPE, trim = AWNING_RED, pitch = 8, post = 8.46, hem = 1.12,
+		heap = PRODUCE_ROOT, length = 3.8, height = 1.06, angle = -12,
+		goods = PRODUCE_PLUM, basket = 1.47, diameter = 2.2,
+	},
+	{
+		x = 14, width = 9.35, awning = AWNING_WOAD, trim = FLOUR, pitch = 13, post = 8.18, hem = 0.8,
+		heap = FISH, length = 4.18, height = 0.7, angle = 18,
+		goods = PRODUCE_GREEN, basket = 1.02, diameter = 2.45,
+	},
+}
+
+-- Nine pieces per stall: spend the old back-of-counter crate pair
+-- on a raised basket load and a contrasting street-facing hem.
+local function stall(index: number, trade: Trade): { PartSpec }
 	local prefix = "Stall" .. tostring(index)
-	-- The fishmonger's counter ends a hand's breadth before the rack.
-	local width = if index == 3 then 9.35 else 10
-	local tableX = centerX - (10 - width) / 2
+	local width, post = trade.width, trade.post
+	local tableX = trade.x - (10 - width) / 2
+	local basketX = tableX + 2.28
+	-- Balls need a single diameter. Keep the crown inside its rim
+	-- and its bottom above the counter even on the shallow tray.
+	local load = math.min(trade.diameter * 0.94, (trade.basket - 0.14) * 2)
+	local surface = 3.1 + 0.8 / 2 - 0.03 -- slight seat in the countertop
+	-- Rise away from the street. Seat both posts and the top of the
+	-- valance on that plane, above the hall shade even at level 20.
+	local pitch = math.rad(trade.pitch)
+	local function clothY(z: number): number
+		return post + (30 - z) * math.tan(pitch)
+	end
 	return {
-		part(prefix .. "PostLeft", 0.8, 7.5, 0.8, centerX - 5, 3.75, 30, TIMBER),
-		part(prefix .. "PostRight", 0.8, 7.5, 0.8, centerX + 5, 3.75, 30, TIMBER),
-		part(prefix .. "Awning", 11.5, 0.5, 7, centerX, 7.6, 27.4, awning, { material = "Fabric", rx = math.rad(-12) }),
+		part(prefix .. "PostLeft", 0.8, post, 0.8, tableX - width / 2, post / 2, 30, TIMBER),
+		part(prefix .. "PostRight", 0.8, post, 0.8, tableX + width / 2, post / 2, 30, TIMBER),
+		part(prefix .. "Awning", 11.5, 0.28, 7.5, trade.x, clothY(27.4), 27.4, trade.awning,
+			{ material = "Fabric", rx = pitch }),
+		part(prefix .. "Valance", 11.5, trade.hem, 0.22, trade.x, clothY(30.95) - trade.hem / 2, 30.95,
+			trade.trim, { material = "Fabric" }),
 		part(prefix .. "Table", width, 0.8, 4.5, tableX, 3.1, 28.5, TIMBER_LIGHT),
-		part(prefix .. "TableSkirt", width, 2.4, 0.4, tableX, 1.7, 30.6, CLOTH, { material = "Fabric" }),
-		part(prefix .. "CrateA", 2.6, 2.6, 2.6, centerX - 3.4, 1.3, 25.4, TIMBER_LIGHT),
-		part(prefix .. "CrateB", 2.2, 2.2, 2.2, centerX + (if index == 3 then 3.25 else 3.6), 1.1, 25.6, TIMBER_LIGHT),
-		part(prefix .. "ProduceHeap", 3.4, 1.1, 2.2, centerX - 2.2, 3.9, 28.4, produceA),
-		part(prefix .. "ProduceBasket", 2.6, 1.0, 2.0, centerX + 2.4, 3.9, 28.6, produceB),
+		part(prefix .. "TableSkirt", width, 2.25, 0.32, tableX, 1.85, 30.6, trade.awning, { material = "Fabric" }),
+		part(prefix .. "ProduceHeap", trade.length, trade.height, trade.height,
+			tableX - 2, surface + trade.height / 2, 28.6, trade.heap,
+			{ shape = "Cylinder", material = "SmoothPlastic", ry = math.rad(trade.angle) }),
+		part(prefix .. "ProduceBasket", trade.basket, trade.diameter, trade.diameter,
+			basketX, surface + trade.basket / 2, 28.65, WICKER, { shape = "Cylinder", rz = math.pi / 2 }),
+		part(prefix .. "BasketGoods", load, load, load, basketX, surface + trade.basket - 0.09, 28.65,
+			trade.goods, { shape = "Ball", material = "SmoothPlastic" }),
 	}
 end
 
 function MarketRowSpec.parts(): { PartSpec }
 	local row: { PartSpec } = {}
-	-- Greengrocer, root-seller, fishmonger's stand: same bones, different
-	-- awning dye and different goods, so the row reads as three trades.
-	for _, spec in stall(1, -14, AWNING_RED, PRODUCE_GREEN, PRODUCE_ROOT) do
-		table.insert(row, spec)
+	for index, trade in trades do
+		for _, spec in stall(index, trade) do
+			table.insert(row, spec)
+		end
 	end
-	for _, spec in stall(2, 0, AWNING_STRIPE, PRODUCE_ROOT, PRODUCE_PLUM) do
-		table.insert(row, spec)
-	end
-	for _, spec in stall(3, 14, AWNING_WOAD, FISH, PRODUCE_GREEN) do
-		table.insert(row, spec)
-	end
-	-- Hanging goods on a bar between the first two stalls.
-	table.insert(row, part("HangingBar", 8, 0.4, 0.4, -7, 6.9, 30.2, TIMBER))
-	table.insert(row, part("HangingSausages", 0.7, 1.8, 0.7, -9.5, 5.9, 30.2, AWNING_RED, { material = "Fabric" }))
-	table.insert(row, part("HangingCloth", 1.6, 2.2, 0.3, -7, 5.7, 30.2, AWNING_WOAD, { material = "Fabric" }))
-	table.insert(row, part("HangingFish", 0.6, 1.6, 0.4, -4.5, 6.0, 30.2, FISH, { material = "SmoothPlastic" }))
+	-- The hanging display fits inside the clear span between posts
+	-- and below the hall's advancing shade, even at the largest level.
+	table.insert(row, part("HangingBar", 4.8, 0.36, 0.4, -7, 6.2, 30.2, TIMBER))
+	table.insert(row, part("HangingSausages", 1.72, 0.58, 0.58, -8.15, 5.27, 30.2, AWNING_RED,
+		{ shape = "Cylinder", rz = math.pi / 2, material = "Fabric" }))
+	table.insert(row, part("HangingCloth", 1.28, 2.2, 0.3, -7, 5.04, 30.2, AWNING_WOAD, { material = "Fabric" }))
+	table.insert(row, part("HangingFish", 1.48, 0.65, 0.65, -5.85, 5.4, 30.2, FISH,
+		{ shape = "Cylinder", rz = math.pi / 2, material = "SmoothPlastic" }))
 	-- The baker's rack anchors the east end of the row.
 	table.insert(row, part("BreadRackFrame", 5, 6, 0.4, 21, 3, 26.4, TIMBER))
 	for i, x in { 18.7, 23.3 } do

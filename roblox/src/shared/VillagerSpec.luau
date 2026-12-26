@@ -81,23 +81,50 @@ function VillagerSpec.frameSpecs(archetype: string): { PartSpec }
 		elseif archetype == "laborer" then LEATHER
 		elseif archetype == "baker" then UNDYED
 		else LEATHER_LIGHT
-	local headwear = if archetype == "goodwife" then LINEN else WOOL_HOOD
-	local lower = if archetype == "goodwife" then dress else WOOL_HOSE
-	local baker = archetype == "baker"
+	-- The coif trails behind the head, the porter's flat cap shades one
+	-- side and the fishmonger's knit cap sits high over the raised crate.
+	-- Keep the baker's hand, board and gallery replacement pivots intact.
+	local shopper, porter, baker = archetype == "goodwife", archetype == "laborer", archetype == "baker"
+	-- Ball uses the shortest dimension. Keep every sphere uniform and
+	-- stand equal-radius cylinders on their local X axis for long pieces.
+	local round = { shape = "Ball" }
+	local upright = { shape = "Cylinder", rz = math.pi / 2 }
+	local hat, coat, apron
+	if shopper then
+		hat = part("Headwear", 1.16, 1.16, 1.16, -0.04, 5.15, -0.26, LINEN, round)
+		coat = part("Overlayer", 1.54, 1.68, 1.68, 0, 3.77, 0.02, over, upright)
+		apron = part("Apron", 1.28, 1.58, 1.58, 0, 2.32, 0, MADDER, { shape = "Cylinder", rz = math.pi / 2 })
+	elseif porter then
+		hat = part("Headwear", 0.34, 1.43, 1.43, -0.03, 5.32, -0.04, MADDER,
+			{ shape = "Cylinder", rz = math.pi / 2 - 0.12, rx = 0.08 })
+		coat = part("Overlayer", 1.46, 1.89, 1.89, 0, 3.77, 0.02, over, upright)
+		apron = part("Apron", 0.28, 1.82, 0.27, 0.13, 3.60, 0.87, LEATHER_LIGHT, { rz = -0.66 })
+	elseif baker then
+		hat = part("Headwear", 1.05, 1.05, 1.05, 0, 5.30, -0.05, WOOL_HOOD, round)
+		coat = part("Overlayer", 1.65, 1.79, 1.79, 0, 3.77, 0.02, over, upright)
+		apron = part("Apron", 1.2, 1.5, 0.50, 0, 2.4, 0.5, LINEN)
+	else
+		hat = part("Headwear", 0.43, 1.24, 1.24, 0.07, 5.30, -0.07, WELD, { shape = "Cylinder", rz = math.pi / 2 + 0.16 })
+		coat = part("Overlayer", 1.50, 1.78, 1.78, 0, 3.77, 0.02, over, upright)
+		apron = part("Apron", 1.28, 1.32, 0.18, 0, 2.31, 0.70, LEATHER, { rx = -0.06 })
+	end
+	local lower = if shopper then dress else WOOL_HOSE
 	local arm = if baker then { rx = -0.78 } else nil
 	return {
-		part("Kirtle", 1.5, 2.0, 0.9, 0, 3.1, 0, dress),
-		part("Overlayer", 1.6, 1.7, 1.0, 0, 3.65, 0.02, over),
-		part("Apron", 1.2, 1.5, 0.24, 0, 2.4, 0.5, if archetype == "goodwife" then LINEN else over),
-		part("Head", 0.95, 1.05, 0.95, 0, 4.91, 0, SKIN, { shape = "Ball" }),
-		part("Headwear", 1.06, 0.55, 1.04, 0, 5.30, -0.05, headwear),
-		part("LeftSleeve", 0.5, 1.7, 0.5, -1, if baker then 3.61 else 3.35, if baker then 0.60 else 0, dress, arm),
-		part("RightSleeve", 0.5, 1.7, 0.5, 1, if baker then 3.61 else 3.35, if baker then 0.60 else 0, dress, arm),
-		part("LeftLeg", 0.55, 2.1, 0.55, -0.4, 1.30, 0, lower),
-		part("RightLeg", 0.55, 2.1, 0.55, 0.4, 1.30, 0, lower),
+		part("Kirtle", 2.42, 1.44, 1.44, 0, 3.1, 0, if porter then WOOL_HOOD else dress, upright),
+		coat,
+		apron,
+		part("Head", 0.95, 0.95, 0.95, 0, 4.91, 0, SKIN, round),
+		hat,
+		part("LeftSleeve", 0.55, 1.7, 0.56, -1, if baker then 3.61 else 3.35, if baker then 0.60 else 0, dress, arm),
+		if porter then part("RightSleeve", 0.60, 1.7, 0.60, 1, 3.96, 0.32, dress, { rx = -1.68 })
+			else part("RightSleeve", 0.55, 1.7, 0.56, 1, if baker then 3.61 else 3.35, if baker then 0.60 else 0, dress, arm),
+		part("LeftLeg", 2.1, 0.55, 0.55, -0.4, 1.30, 0, lower, upright),
+		part("RightLeg", 2.1, 0.55, 0.55, 0.4, 1.30, 0, lower, upright),
 		part("LeftShoe", 0.6, 0.36, 0.95, -0.4, 0.18, 0.1, LEATHER),
 		part("RightShoe", 0.6, 0.36, 0.95, 0.4, 0.18, 0.1, LEATHER),
-		part("Belt", 1.55, 0.3, 0.95, 0, 2.55, 0, LEATHER),
+		if shopper then part("Belt", 0.22, 1.69, 1.69, 0, 2.94, 0, LEATHER, { shape = "Cylinder", rz = math.pi / 2 })
+			else part("Belt", 0.21, 1.86, 1.86, 0, 2.94, 0, LEATHER, upright),
 	}
 end
 
@@ -107,23 +134,23 @@ end
 function VillagerSpec.propSpecs(archetype: string): { PartSpec }
 	if archetype == "goodwife" then
 		return {
-			part("Basket", 0.9, 0.7, 0.9, -1.35, 2.6, 0, LEATHER_LIGHT, { material = "WoodPlanks" }),
-			part("BasketLoad", 0.7, 0.35, 0.7, -1.35, 3.1, 0, WELD),
+			part("Basket", 0.95, 0.95, 0.95, -1.35, 2.6, 0, LEATHER_LIGHT, { shape = "Ball", material = "WoodPlanks" }),
+			part("BasketLoad", 0.62, 0.62, 0.62, -1.35, 3.10, 0, WELD, { shape = "Ball" }),
 		}
 	elseif archetype == "laborer" then
 		return {
-			part("TimberBundle", 0.5, 0.5, 2.6, 1.15, 3.9, 0, LEATHER, { material = "WoodPlanks", rz = math.rad(12) }),
+			part("TimberBundle", 0.5, 0.5, 2.6, 0.97, 4.38, 0, LEATHER_LIGHT, { material = "WoodPlanks", rz = math.rad(12) }),
 		}
 	elseif archetype == "baker" then
 		return {
 			part("BreadBoard", 1.9, 0.15, 0.85, 0, 3.12, 1.17, LEATHER_LIGHT, { material = "WoodPlanks" }),
-			part("LoafOne", 0.55, 0.3, 0.6, -0.36, 3.345, 1.17, BREAD),
-			part("LoafTwo", 0.55, 0.3, 0.6, 0.36, 3.345, 1.17, BREAD),
+			part("LoafOne", 0.45, 0.45, 0.45, -0.36, 3.345, 1.17, BREAD, { shape = "Ball" }),
+			part("LoafTwo", 0.45, 0.45, 0.45, 0.36, 3.345, 1.17, BREAD, { shape = "Ball" }),
 		}
 	end
 	return {
 		part("FishCrate", 1.1, 0.6, 0.8, 1.3, 2.6, 0, LEATHER_LIGHT, { material = "WoodPlanks" }),
-		part("Fish", 0.9, 0.2, 0.35, 1.3, 3.0, 0, FISH, { material = "SmoothPlastic" }),
+		part("Fish", 0.97, 0.28, 0.28, 1.3, 3.0, 0, FISH, { shape = "Cylinder", material = "SmoothPlastic" }),
 	}
 end
 

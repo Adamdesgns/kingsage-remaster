@@ -80,16 +80,90 @@ local function radius(part,p)
 	local q=part.CFrame:PointToObjectSpace(p)
 	return v(q.X/part.Size.X,q.Y/part.Size.Y,q.Z/part.Size.Z).Magnitude*2
 end
-local function contacts(market,ground)
-	-- The shortened fish counter still carries its two displays. Its
-	-- linen hangs from the table, clear of the upright behind it.
-	local counter=box(market.Stall3Table)
-	assert(overlaps(counter,box(market.Stall3TableSkirt)))
-	for _,thing in {market.Stall3ProduceHeap,market.Stall3ProduceBasket} do
-		local b=box(thing)
-		assert(overlaps(counter,b) and b.lo.X>=counter.lo.X and b.hi.X<=counter.hi.X
-			and b.lo.Z>=counter.lo.Z and b.hi.Z<=counter.hi.Z,"unsupported "..thing.Name)
+local function stalls(market,ground,street)
+	-- A sloping roof's world bounds can enclose the tip of a post
+	-- while the cloth itself floats above it. Use cloth-local space.
+	local function fastened(roof,part)
+		local top=part.CFrame:PointToWorldSpace(v(0,part.Size.Y/2,0))
+		local p=abs(roof.CFrame:PointToObjectSpace(top))
+		local h=roof.Size/2
+		assert(p.X<h.X and p.Y<h.Y and p.Z<h.Z,
+			string.format("%s missed canopy by %.3f studs",part.Name,math.max(p.X-h.X,p.Y-h.Y,p.Z-h.Z)))
 	end
+	-- Primitive cylinders have a circular YZ cross-section.
+	local function cylinder(part)
+		assert(part.Shape==E.PartType.Cylinder and part.Size.Y==part.Size.Z,"noncircular "..part.Name)
+	end
+	local hall=box(market.MarketAwning)
+	local views={}
+	local shapes={}
+	for i=1,3 do
+		local prefix="Stall"..i
+		local roof=market[prefix.."Awning"]
+		local counter=box(market[prefix.."Table"])
+		local posts={market[prefix.."PostLeft"],market[prefix.."PostRight"]}
+		for _,post in posts do
+			fastened(roof,post)
+			local b=box(post)
+			assert(math.abs(b.lo.Y-ground)<0.01 and overlaps(counter,b),"unsupported "..post.Name)
+		end
+		assert(roof.CFrame.ZVector.Y<0 and box(roof).lo.Y>hall.hi.Y,"canopy cuts into hall cloth")
+		local hem=market[prefix.."Valance"]
+		fastened(roof,hem)
+		assert(not overlaps(box(hem),hall) and hem.Color~=roof.Color,"lost street-facing trim")
+		assert(overlaps(counter,box(market[prefix.."TableSkirt"])))
+		local heap=market[prefix.."ProduceHeap"]
+		local basket=market[prefix.."ProduceBasket"]
+		local profile=heap.Size.X/heap.Size.Y
+		for _,other in shapes do assert(math.abs(profile-other)>1,"indistinct trade silhouettes") end
+		table.insert(shapes,profile)
+		for _,thing in {heap,basket} do
+			local b=box(thing)
+			assert(overlaps(counter,b) and b.lo.X>=counter.lo.X and b.hi.X<=counter.hi.X
+				and b.lo.Z>=counter.lo.Z and b.hi.Z<=counter.hi.Z and counter.hi.Y-b.lo.Y<0.06,"unsupported "..thing.Name)
+			for _,post in posts do assert(not overlaps(box(post),b),"buried "..thing.Name) end
+		end
+		cylinder(heap)
+		cylinder(basket)
+		assert(math.abs(heap.CFrame.XVector.Y)<0.001 and not overlaps(box(heap),box(basket)))
+		assert(basket.CFrame.XVector.Y>0.999)
+		local goods=market[prefix.."BasketGoods"]
+		local fill=basket.CFrame:PointToObjectSpace(goods.CFrame.Position)
+		assert(goods.Shape==E.PartType.Ball and goods.Size.X==goods.Size.Y and goods.Size.Y==goods.Size.Z)
+		assert(goods.Size.Y<basket.Size.Y and box(goods).lo.Y>counter.hi.Y,"oversized "..goods.Name)
+		assert(math.abs(fill.Y)+math.abs(fill.Z)<0.01
+			and overlaps(box(basket),box(goods)) and box(goods).hi.Y>box(basket).hi.Y+0.25,"unseated "..goods.Name)
+		-- At eye level opposite each stall, aim at the loose goods
+		-- and the visible crown above the rim of its hamper.
+		local eye=v(street.CFrame.X,box(street).hi.Y+4.7,roof.CFrame.Z)
+		views[heap]={eye=eye,aim=heap.CFrame.Position}
+		views[goods]={eye=eye,aim=goods.CFrame.Position+v(0,goods.Size.Y/3,0)}
+	end
+	for _,part in market:GetChildren() do
+		if not part:IsA("BasePart") or part.Transparency==1 then continue end
+		local bounds=box(part)
+		for target,view in views do
+			assert(part==target or not lineHits(view.eye,view.aim,bounds),part.Name.." hides "..target.Name)
+		end
+	end
+	local bar=box(market.HangingBar)
+	assert(not overlaps(bar,hall),"bar swallowed by the upgraded market")
+	local supports={box(market.Stall1PostRight),box(market.Stall2PostLeft)}
+	for _,post in supports do assert(overlaps(post,bar),"unbraced hanging bar") end
+	local display={}
+	for _,item in {market.HangingSausages,market.HangingCloth,market.HangingFish} do
+		if item~=market.HangingCloth then
+			cylinder(item)
+			assert(item.CFrame.XVector.Y>0.999)
+		end
+		local b=box(item)
+		assert(overlaps(b,bar) and b.hi.Y<=bar.hi.Y and not overlaps(b,hall),"detached "..item.Name)
+		for _,post in supports do assert(not overlaps(post,b),"buried "..item.Name) end
+		for _,other in display do assert(not overlaps(other,b),"tangled "..item.Name) end
+		table.insert(display,b)
+	end
+end
+local function contacts(market,ground)
 	local frame = box(market.BreadRackFrame)
 	assert(math.abs(frame.lo.Y-ground)<0.01)
 	local yoke = box(market.BellYoke)
@@ -254,6 +328,7 @@ local function check(level)
 		return
 	end
 	assert(count==market:GetAttribute("MarketRowPartCount") and count==#modules.MarketRowSpec.parts())
+	assert(count==51,"market row inventory changed")
 	assert(count<=market:GetAttribute("MarketRowPartBudget") and market:GetAttribute("MarketRowPartBudget")<=120)
 	rows=count
 	detail:SetAttribute("Foreign",true)
@@ -271,7 +346,9 @@ local function check(level)
 	assert(before+1==#detail:GetDescendants() and Bell.here(detail,prompt) and not Bell.here(source,prompt))
 	assert(not prompt.Enabled and prompt.ClickablePrompt and prompt.HoldDuration==0 and not prompt.RequiresLineOfSight)
 	assert(prompt.KeyboardKeyCode==E.KeyCode.E and prompt.GamepadKeyCode==E.KeyCode.ButtonX and prompt.MaxActivationDistance==6)
-	contacts(market,box(detail.Ground).hi.Y)
+	local ground=box(detail.Ground).hi.Y
+	stalls(market,ground,detail.StreetMain)
+	contacts(market,ground)
 	street(detail,market,prompt)
 	rewind(market,prompt)
 	assert(#source:GetDescendants()==source:GetAttribute("PublishedDescendants") and not gui:FindFirstChild("ReadBell",true))
@@ -288,3 +365,4 @@ refresh()
 assert(not gui:FindFirstChild("BellLip",true))
 print(string.format("PASS  levels 0..20, %d market pieces, %.3f studs to bell, %.3f minimum prompt gap",rows,maxReach,minGap))
 print("PASS  clear street, sightlines and supports, local-only bell, late and early shelves, owner loss")
+print("PASS  six canopy supports, three trade silhouettes, hanging clearance and street views of all six displays")

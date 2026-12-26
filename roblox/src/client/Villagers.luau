@@ -303,11 +303,22 @@ local function animate(v: Villager, dt: number)
 	local turnLeft, turnRight = stopPose(v, a, position, heading, dt)
 	if not turnLeft then
 		local turn = heading - v.facing
-		v.facing += math.atan2(math.sin(turn), math.cos(turn)) * (1 - math.exp(-14 * dt))
+		local delta = math.atan2(math.sin(turn), math.cos(turn)) * (1 - math.exp(-14 * dt))
+		-- Start the retreat immediately, but give the shoulders and load
+		-- half a second to come around on a complete reversal.
+		v.facing += if onErrand then delta else math.clamp(delta,-5.5*dt,5.5*dt)
 	end
 
 	local root = villagerWorldCFrame(position, v.facing)
-	local left, ly, right, ry = stepPose(d, span, v.step)
+	-- Keep the same stride phase measured from the errand, even when
+	-- shelter() swaps the segment ends. Shorten steps while turning
+	-- across the path, then walk back on the same stones.
+	local returning = not onErrand and not alarm
+	local left, ly, right, ry = stepPose(if returning then span-d else d, span, v.step)
+	if not onErrand then
+		local along = math.cos(heading-v.facing) * (if returning then -1 else 1)
+		left, right = left*along, right*along
+	end
 	local swing = (left - right) * 0.5
 	local upper, arms, tray, head
 	if carry and not carry.sleeve then

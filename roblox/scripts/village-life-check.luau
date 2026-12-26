@@ -322,6 +322,74 @@ local function carriers()
 	return actors
 end
 
+-- Inspect the parts the mobile fallback actually moves. With the cargo
+-- and dyes hidden, each cap and coat must still have a different outline.
+-- Measure each primitive in its own frame using its real shape. A tilted
+-- sleeve can miss a shoulder even when their bounding boxes overlap.
+local function extentRatio(part,point)
+	local r = part.CFrame:PointToObjectSpace(point) / (part.Size / 2)
+	if part.Shape == rb.Enum.PartType.Cylinder then return math.max(math.abs(r.X), math.sqrt(r.Y^2+r.Z^2)) end
+	if part.Shape == rb.Enum.PartType.Ball then return r.Magnitude end
+	return math.max(math.abs(r.X), math.abs(r.Y), math.abs(r.Z))
+end
+
+local function joined(a,b)
+	local coverage = 1 / extentRatio(a, b.CFrame.Position) + 1 / extentRatio(b, a.CFrame.Position)
+	assert(coverage>1, a.Name.." detached from "..b.Name)
+end
+
+local function fitted(person)
+	joined(person.Headwear,person.Head)
+	joined(person.Head,person.Overlayer)
+	joined(person.Overlayer,person.Kirtle)
+	joined(person.Kirtle,person.Belt)
+	if person.TimberBundle then
+		local beam=person.TimberBundle
+		for _,z in {-0.12,0.76} do
+			local rest=beam.CFrame:PointToWorldSpace(rb.Vector3.new(0,-beam.Size.Y/2,z))
+			assert(extentRatio(person.RightSleeve,rest)<1,"timber unsupported")
+		end
+	end
+	for _, side in {"Left","Right"} do
+		local leg, shoe = person[side.."Leg"], person[side.."Shoe"]
+		local hip = leg.CFrame.XVector * (leg.Size.X / 2)
+		assert(extentRatio(shoe,leg.CFrame.Position-hip)<1,"boot detached from leg")
+		assert(extentRatio(person.Kirtle,leg.CFrame.Position+hip)<1,"leg detached from tunic")
+		local sleeve = person[side.."Sleeve"]
+		local inward = if side=="Left" then 0.78 else -0.78
+		local seam = sleeve.CFrame:PointToWorldSpace(rb.Vector3.new(inward,0.59,0) * sleeve.Size / 2)
+		assert(extentRatio(person.Overlayer,seam)<1,side.." sleeve detached")
+	end
+end
+
+local function silhouettes(actors)
+	for i,person in actors do
+		for _,part in person do
+			local size = part.Size
+			if part.Shape == rb.Enum.PartType.Ball then
+				assert(size.X==size.Y and size.Y==size.Z, "nonuniform sphere at "..part.Name)
+			elseif part.Shape == rb.Enum.PartType.Cylinder then
+				assert(size.Y==size.Z, "unequal radii at "..part.Name)
+			end
+		end
+		for _,name in {"Overlayer","Kirtle","LeftLeg","RightLeg","Belt"} do
+			local leg = name == "LeftLeg" or name == "RightLeg"
+			assert(person[name].Shape==rb.Enum.PartType.Cylinder and person[name].CFrame.XVector.Y > (if leg then 0.85 else 0.999), name)
+		end
+		for j=1,i-1 do
+			local other=actors[j]
+			assert((other.Headwear.Size-person.Headwear.Size).Magnitude>.09)
+			assert((other.Overlayer.Size-person.Overlayer.Size).Magnitude>.07)
+		end
+	end
+	local shopper,porter,baker,fisher=table.unpack(actors)
+	assert(shopper.Basket.Shape==rb.Enum.PartType.Ball and shopper.BasketLoad.Shape==rb.Enum.PartType.Ball)
+	assert(porter.Headwear.Shape==rb.Enum.PartType.Cylinder)
+	assert(baker.LoafOne.Shape==rb.Enum.PartType.Ball and baker.LoafTwo.Shape==rb.Enum.PartType.Ball)
+	assert(fisher.Fish.Shape==rb.Enum.PartType.Cylinder and fisher.Fish.Size.X>3*fisher.Fish.Size.Y)
+	print("PASS  four market silhouettes, fitted hats and clothing, round loaves, hamper and catch")
+end
+
 -- The wrist can rise but both containers must stay level with their
 -- contents inside. Measure relative to the coat, including on the run.
 local function parcel(actor, fish)
@@ -348,8 +416,12 @@ local function walkTheStreet()
 		table.clear(moves)
 		for fn in callbacks do fn(dt) end
 		assert(moves.VillageFolk == 1 and #streetParts == 56)
-		if #occupants == 0 then occupants = carriers() end
+		if #occupants == 0 then
+			occupants = carriers()
+			silhouettes(occupants)
+		end
 		for i, person in occupants do
+			fitted(person)
 			local at = person.Kirtle.CFrame.Position - origin
 			-- The largest keep ends at 40.4, with entry trim to 42.28.
 			-- The loaded figures fit inside a two-stud radius. The east
@@ -495,6 +567,46 @@ local function marketInterruptions()
 	print("PASS  basket and catch follow each wrist through warnings, skipped legs and reduced motion toggles")
 end
 marketInterruptions()
+
+-- An all-clear reverses the route, not which leg is in the air.
+-- Drop and reissue the warning without advancing time, then take a
+-- single real step. Compare all four people, including carried loads.
+local function turnBack()
+	local watch = {targetVillageId=home.id,status="approaching"}
+	local worst, peak = 0,0
+	for _,hz in {30,60,120} do
+		for _,seconds in {.80,.90,1.20} do
+			villagers.update(snapshot,10)
+			local step = assert(next(callbacks))
+			step(3)
+			snapshot.watchReports = {watch}
+			villagers.update(snapshot,13)
+			for _=1,math.round(seconds*hz) do step(1/hz) end
+			local saved = {}
+			for _,part in streetParts do saved[part] = part.CFrame end
+			for _,active in {false,true,false} do
+				snapshot.watchReports = if active then {watch} else nil
+				villagers.update(snapshot,13+seconds)
+				step(0)
+				for part,before in saved do
+					worst = math.max(worst,(part.CFrame.Position-before.Position).Magnitude)
+					assert(part.CFrame.UpVector:Dot(before.UpVector)>.9999,"instant tilt on recall")
+				end
+			end
+			step(1/hz)
+			for part,before in saved do
+				if part.Name=="LeftShoe" or part.Name=="RightShoe" then
+					peak=math.max(peak,(part.CFrame.Position-before.Position).Magnitude*hz)
+				end
+			end
+			villagers.update(nil,20)
+			assert(not next(callbacks))
+		end
+	end
+	print(("Watch reversal: %.5f studs at rest, %.2f studs/s peak first shoe step"):format(worst,peak))
+	assert(worst<.002 and peak<24,"a withdrawn warning swapped the planted leg")
+end
+turnBack()
 
 -- A whole return journey can finish outside the camera radius. A fresh
 -- alarm there must start at each errand, even while the last pose is stale.
