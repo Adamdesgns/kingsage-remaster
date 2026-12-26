@@ -1,0 +1,203 @@
+--!strict
+-- Real public geometry, client eligibility, input and lens math. Camera,
+-- signals, occlusion result and UI are simulated, not device evidence.
+local fs, luau, r = require("@lune/fs"), require("@lune/luau"), require("@lune/roblox")
+local v, cf, e = r.Vector3.new, r.CFrame.new, r.Enum
+local function noop() end
+local function signal()
+	local s: any = {}
+	function s:Connect(callback)
+		assert(not self.listener)
+		self.listener = callback
+		return { Disconnect = function() self.listener = nil end }
+	end
+	function s:fire(...) assert(self.listener)(...) end
+	return s
+end
+local modules: any = { Config = require("../src/shared/Config"), MarchPath = require("../src/shared/MarchPath") }
+local container = { WaitForChild = function(self, key) return if key == "WorldShared" then self else key end }
+local services: any = { UserInputService = { WindowFocusReleased = signal(), WindowFocused = signal(),
+	GetFocusedTextBox = function(self) return self.typing end }, GuiService = {}, VRService = { VREnabled = true } }
+local env: any = {
+	game = { GetService = function(_, key) return services[key] or container end }, script = { Parent = container },
+	require = function(key) return assert(modules[key]) end, Instance = r.Instance,
+	Vector3 = r.Vector3, CFrame = r.CFrame, Color3 = r.Color3, Enum = e, RaycastParams = { new = function() return {} end },
+	Vector2 = r.Vector2, UDim2 = r.UDim2, UDim = r.UDim,
+}
+local function load(name)
+	local file = "roblox/src/" .. name .. ".luau"
+	return luau.load(fs.readFile(file), { debugName = file, environment = env })()
+end
+modules.WorldStyle = load("server/WorldStyle")
+local wild = r.Instance.new("Folder")
+local road = load("server/SaltmarshRoad")
+assert(road.build({ { id = "village-1-capital", x = 19, y = 33 }, { id = "village-freehold-3", x = 18, y = 44 } }, wild))
+local crossing = wild.SaltmarshCauseway
+local tower, blade = crossing.Watchtower, crossing.FerrymansChair.OarBlade
+for _, p in wild:GetDescendants() do if p:IsA("BasePart") then p.Position = p.CFrame.Position end end
+assert(tower.CanQuery and not blade.CanQuery)
+local h = { Health = 100, MoveDirection = v(0,0,0) }
+local root: any = { Position = v(4184,2,8089), AssemblyLinearVelocity = v(0,0,0),
+	IsA = function(_, kind) return kind == "BasePart" end, IsDescendantOf = function(_, world) return world == env.workspace end }
+local character = { FindFirstChild = function() return root end, FindFirstChildOfClass = function() return h end }
+root.Parent = character
+local player: any = { Character = character, CharacterRemoving = signal() }
+local eye = v(4184,4,8091.5)
+local view = r.CFrame.lookAt(eye, tower.Position + v(1,8,0))
+local live: any = { CFrame = view, CameraSubject = h, CameraType = e.CameraType.Custom, FieldOfView = 70,
+	FieldOfViewMode = e.FieldOfViewMode.Vertical, ViewportSize = r.Vector2.new(360,780) }
+local writes, rays, blocked = 0, 0, false
+local camera = setmetatable({}, { __index = live, __newindex = function(_, key, value)
+	assert(key == "FieldOfView", "lens took over the controller")
+	live.FieldOfView = value
+	writes += 1
+end })
+local replaced, beat, sync = signal(), signal(), signal()
+local world: any = {
+	CurrentCamera = camera, FindFirstChild = function(_, key) return if key == "Wilderness" then wild else nil end,
+	GetPropertyChangedSignal = function(_, key) assert(key == "CurrentCamera"); return replaced end,
+	Raycast = function(_, start, vector, params)
+		assert(start == eye and (start+vector-tower.Position).Magnitude < 0.01)
+		assert(params.FilterType == e.RaycastFilterType.Exclude and params.FilterDescendantsInstances[1] == character)
+		rays += 1
+		return { Instance = if blocked then blade else tower }
+	end,
+}
+env.workspace = world
+local ledger = { Visible = false, IsA = function(_, key) return key == "GuiObject" end }
+local gui = { Enabled = true, FindFirstChild = function(_, key) assert(key == "Herald"); return ledger end }
+local location = { Visible = true, Parent = gui, ZIndex = 3, Destroying = signal() }
+local button: any = nil
+env.Instance = { new = function(kind)
+	if kind == "UICorner" then return {} end
+	assert(kind == "TextButton" and not button)
+	button = { Activated = signal(), Destroy = function(self) self.Parent = nil end }
+	return button
+end }
+local lens = load("client/SaltmarshLens")
+local run = { Heartbeat = beat }
+lens.start(player, world, run, location, function() return true end)()
+assert(not button and not beat.listener and writes == 0, "VR enabled the lens")
+services.VRService.VREnabled = false
+
+-- Run the same state gate and mount as the real client. An alert must
+-- take priority even before the battle banner is drawn.
+local source = fs.readFile("roblox/src/client/init.client.luau")
+local function slice(a,b)
+	local first = assert(source:find(a,1,true))
+	return source:sub(first,assert(source:find(b,first,true))-1)
+end
+local stop
+local story = false
+local client: any = {
+	player = player, workspace = world, RunService = run, gui = gui, locationLabel = location, latest = {},
+	stateSync = { OnClientEvent = sync }, holding = {}, banner = {}, holdingLabel = {}, outdatedModal = {}, battleCall = {},
+	MerlinCouncil = { isOpen = function() return story end }, refreshLocalPromptAvailability = noop, interruptStory = noop,
+	MarchColumns = { update = noop }, Paddock = { update = noop }, Villagers = { update = noop }, nowServerSeconds = noop,
+	refreshSmithy = noop, announceNewReports = noop, refreshHud = noop,
+	attach = function(name, start) assert(name == "SaltmarshLens"); stop = start(lens) end,
+}
+local setMode = luau.load("local inTableView, inBattleView = false, false\n"
+	.. slice("local function openBattle(): any", "practiceReady = function")
+	.. slice("local clearForLens = false", "-- Cosmetic modules mount")
+	.. slice('attach("SaltmarshLens"', '\nend\n\nprint(')
+	.. "\nreturn function(a,b) inTableView, inBattleView = a,b end", { environment = client })()
+local normal = { status = "online", snapshot = {} }
+local function press() button.Activated:fire() end
+local function open()
+	beat:fire(0.21)
+	assert(button.Visible and live.FieldOfView == 70 and button.Text:find("Look closer"))
+	press()
+	beat:fire(0.16)
+	assert(math.abs(live.FieldOfView-63) < 0.001)
+	beat:fire(0.16)
+	assert(live.FieldOfView == 56 and button.Text:find("Wide view"))
+end
+local function released()
+	assert(live.FieldOfView == 70 and not button.Visible, "missed camera handoff")
+end
+beat:fire(1)
+press()
+assert(not button.Visible and rays == 0 and writes == 0 and button.Parent == location and button.Size.Y.Offset >= 44)
+sync:fire(normal)
+for _ = 1, 60 do beat:fire(1/60) end
+assert(button.Visible and writes == 0 and rays <= 6, "automatic zoom or costly idle checks")
+for _, size in { {320,640}, {390,844}, {844,390}, {1150,522} } do
+	live.ViewportSize = r.Vector2.new(size[1],size[2])
+	open()
+	press()
+	beat:fire(0.35)
+end
+print("PASS  disabled in VR, quiet by default, actual tower, four viewports, eased voluntary zoom and return")
+for _, payload in {
+	{ status = "offline", snapshot = {} }, { status = "online" }, { status = "online", outdated = true, snapshot = {} },
+	{ status = "online", snapshot = { watchReports = { {} } } },
+	{ status = "online", snapshot = { battleSessions = { { status = "open" } } } },
+	{ status = "online", snapshot = { marches = { { status = "awaiting_battle" } } } },
+} do
+	open()
+	sync:fire(payload)
+	beat:fire(0.01)
+	released()
+	sync:fire(normal)
+end
+for _, tableView in { true, false } do
+	open()
+	setMode(tableView, not tableView)
+	beat:fire(0.01)
+	released()
+	setMode(false, false)
+end
+for _, case in {
+	{ledger, "Visible", true},
+	{client.battleCall, "Visible", true}, {gui, "Enabled", false}, {services.GuiService, "MenuIsOpen", true},
+	{services.UserInputService, "typing", true}, {h, "MoveDirection", v(1,0,0)}, {h, "Health", 0},
+	{root, "Position", blade.Position}, {root, "AssemblyLinearVelocity", v(0,6,0)},
+	{live, "CameraType", e.CameraType.Scriptable}, {live, "CameraSubject", {}},
+	{live, "CFrame", cf(eye)}, {crossing.Pennant, "Parent", nil},
+} do
+	open()
+	local object, key = case[1], case[2]
+	local old = object[key]
+	object[key] = case[3]
+	beat:fire(0.21)
+	released()
+	object[key] = old
+end
+open()
+story = true
+beat:fire(0.01)
+released()
+story = false
+open()
+blocked = true
+beat:fire(0.21)
+released()
+blocked = false
+print("PASS  live alerts, stale state, table, battle, story, chair, movement, menu, occlusion and stream loss")
+open()
+player.CharacterRemoving:fire(character)
+released()
+open()
+services.UserInputService.WindowFocusReleased:fire()
+released()
+services.UserInputService.WindowFocused:fire()
+open()
+world.CurrentCamera = { FieldOfView = 61 }
+replaced:fire()
+released()
+assert(world.CurrentCamera.FieldOfView == 61)
+world.CurrentCamera = camera
+open()
+live.FieldOfView = 47
+local before = writes
+beat:fire(0.01)
+beat:fire(0.4)
+assert(live.FieldOfView == 47 and writes == before and not button.Visible)
+live.FieldOfView = 70
+open()
+stop()
+stop()
+released()
+assert(not button.Parent and not beat.listener and not replaced.listener and not player.CharacterRemoving.listener)
+print("PASS  respawn, window focus, camera replacement, another FOV owner and teardown")

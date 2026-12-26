@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { createWorldHttpServer } from "../src/http.ts";
+import { SharedWorldStore, type SharedWorldSnapshot } from "../src/store.ts";
+import { startStudioDrill } from "../src/studio-drill.ts";
+
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+// Use the local launcher's fixture so a drift between it and the Luau
+// development policy fails this end-to-end exercise.
+const launcher = readFileSync(new URL("../../roblox/start-dev.ps1", import.meta.url), "utf8");
+const KEY = launcher.match(/KINGSAGE_ROBLOX_KEY='([^']+)'/)?.[1];
+assert.ok(KEY);
+const session = (robloxUserId: unknown) => ({ robloxUserId, displayName: "Ignored fixture name" });
+const order = (robloxUserId: unknown) => ({
+  robloxUserId, commandId: "bad-actor", command: { type: "march.launch", payload: {} },
+});
+function post(base: string, path: string, body: unknown, key = KEY) {
+  return fetch(base + "/api/roblox/" + path, {
+    method: "POST", headers: { "content-type": "application/json", "x-kingsage-key": key },
+    body: JSON.stringify(body),
+  });
+}
+async function state(base: string) {
+  const response = await post(base, "state", { robloxUserIds: [-2, -1, -3, 0, 1, -1.5, "-1"] });
+  assert.equal(response.status, 200);
+  const { states } = await response.json() as { states: Record<number, SharedWorldSnapshot> };
+  assert.deepEqual(Object.keys(states).sort(), ["-1", "-2", "-3"]);
+  return states;
+}
+
+test("normal server rejects signed simulation IDs even on loopback with the development key", async () => {
+  const store = new SharedWorldStore(":memory:");
+  const app = createWorldHttpServer({ store, robloxKey: KEY });
+  await new Promise<void>(ok => app.server.listen(0, "127.0.0.1", ok));
+  try {
+    const address = app.server.address();
+    assert.ok(address && typeof address !== "string");
+    const base = "http://127.0.0.1:" + address.port;
+    for (const id of [-1, -2]) {
+      assert.equal((await post(base, "session", session(id))).status, 400);
+      assert.equal((await post(base, "commands", order(id))).status, 400);
+      assert.equal(store.peekRobloxPlayer(id), null);
+    }
+    const response = await post(base, "state", { robloxUserIds: [-1, -2] });
+    assert.deepEqual((await response.json()).states, {});
+  } finally { await app.close(); store.close(); }
+});
+
+test("drill refuses missing keys, occupied ports, real IDs, invalid IDs and legacy admission", async t => {
+  await assert.rejects(startStudioDrill(undefined, 0), /KINGSAGE_ROBLOX_KEY/);
+  const app = await startStudioDrill(KEY, 0);
+  t.after(app.close);
+  const base = app.baseUrl;
+  assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
+  await assert.rejects(startStudioDrill(KEY, Number(new URL(base).port)), { code: "EADDRINUSE" });
+  assert.equal((await fetch(base + "/api/health")).status, 200);
+  assert.equal((await fetch(base + "/api/auth/register", { method: "POST" })).status, 404);
+  assert.equal((await post(base, "session", session(-1), "wrong")).status, 401);
+  for (const id of [1, 0, -99, -1.5, "-1", null]) {
+    assert.equal((await post(base, "session", session(id))).status, 400);
+    assert.equal((await post(base, "commands", order(id))).status, 400);
+  }
+  const views = await state(base);
+  assert.equal(views[-1].kingdom.id, "kingdom-1");
+  assert.equal(views[-2].kingdom.id, "kingdom-5");
+  assert.equal(new Set(Object.values(views).map(view => view.player.id)).size, 3);
+});
+
+test("simulated Studio clients scout, reconnect in reverse and attack through CommandService", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-25T08:00:00.413Z") });
+  const app = await startStudioDrill(KEY, 0);
+  try {
+    const base = app.baseUrl;
+    const exercise = async (phase: "scout" | "attack") => {
+      const { stdout } = await promisify(execFile)("lune", [
+        "run", "roblox/scripts/studio-drill-check.luau", base, phase,
+      ], { cwd: ROOT, timeout: 60_000 });
+      assert.match(stdout, /PASS  two simulated clients/);
+    };
+    await exercise("scout");
+    const away = await state(base);
+    assert.equal(away[-1].marches.length, 1);
+    assert.equal(away[-1].marches[0].kind, "scout");
+    assert.equal(away[-2].recruitmentJobs.length, 1);
+    t.mock.timers.setTime(Date.parse(away[-1].marches[0].arrivesAt));
+    const report = await state(base);
+    assert.equal(report[-1].scoutReports.length, 1);
+    t.mock.timers.setTime(Date.parse(report[-1].marches[0].arrivesAt));
+    await exercise("attack");
+    const launched = await state(base);
+    for (const id of [-1, -2, -3]) assert.equal(launched[id].player.id, away[id].player.id);
+    const attacks = launched[-1].marches.filter(m => m.kind === "attack");
+    assert.equal(attacks.length, 1);
+    const [march] = attacks;
+    assert.equal(march.route, "woods");
+    assert.equal(march.army.axe, 24);
+    assert.equal(march.targetVillageId, launched[-2].kingdom.capitalVillageId);
+    assert.equal(Date.parse(march.arrivesAt) - Date.now(), 34_000);
+    t.mock.timers.setTime(Date.parse(march.departedAt) + 24_999);
+    const seen = await state(base);
+    assert.equal(seen[-2].watchReports.length, 1);
+    assert.equal(seen[-2].watchReports[0].targetVillageId, march.targetVillageId);
+    assert.deepEqual(seen[-1].watchReports, []);
+    assert.deepEqual(seen[-3].watchReports, []);
+    assert.ok(!JSON.stringify([seen[-2], seen[-3]]).includes(march.id));
+  } finally { await app.close(); }
+  const fresh = await startStudioDrill(KEY, 0);
+  try {
+    const next = await state(fresh.baseUrl);
+    assert.deepEqual(next[-1].marches, []);
+    assert.deepEqual(next[-1].scoutReports, []);
+    assert.deepEqual(next[-2].watchReports, []);
+  } finally { await fresh.close(); }
+});

@@ -6,6 +6,7 @@ export type Action = { id: string, text: string }
 export type Page = {
 	heading: string, line: string, prompt: string, actions: { Action },
 	scale: number?, limit: number?, road: number?, woods: number?,
+	secondSight: boolean?, vision: { ferry: boolean, used: number }?,
 }
 export type State = { page: () -> Page, choose: (string) -> boolean }
 
@@ -32,25 +33,43 @@ local function readable(m: any): boolean
 		and m.chainMs <= m.road.arrivalMs - m.road.spottedMs
 end
 
-function Story.begin(memory: any, carving: boolean): State?
-	if not carving and not readable(memory) then return nil end
+function Story.begin(fixture: any, carving: boolean): State?
+	-- Hold one edition of the two nights until the reader puts the oar
+	-- back. The inscription survives even if the exercise is unavailable.
+	local memory: any = nil
+	if readable(fixture) then
+		memory = {
+			ferryMs = fixture.ferryMs, chainMs = fixture.chainMs,
+			road = { spottedMs = fixture.road.spottedMs, arrivalMs = fixture.road.arrivalMs },
+			woods = { spottedMs = fixture.woods.spottedMs, arrivalMs = fixture.woods.arrivalMs },
+		}
+	elseif not carving then
+		return nil
+	end
+	local inscription = carving
 	local night, route, ending = 1, "", false
 
 	local function page(): Page
-		if carving then
+		if inscription then
+			local actions: { Action } = {}
+			if memory then table.insert(actions, { id = "secondSight", text = "Cast Second Sight" }) end
+			table.insert(actions, { id = "leave", text = "Set the oar back" })
 			return {
 				heading = "Under the oar",
 				line = "“They say I saved a king. I saw twelve wet lads and a man in a very fine coat. I charged him for thirteen.”",
 				prompt = "Rhys, ferryman of Saltmarsh\nA little sun is carved beside his name.",
-				actions = { { id = "leave", text = "Set the oar back" } },
+				actions = actions,
 			}
 		end
 		if ending then
 			return {
+				secondSight = carving,
 				heading = "The thirteenth chair",
 				line = "“Rhys rowed back alone for Arthur. At dawn the twelve stood for their king. Arthur pulled out the thirteenth chair for Rhys.”",
-				prompt = "In my day, his chair stood just left of the stone bridge on the old road south from (19, 33).",
-				actions = { { id = "again", text = "Play again" }, { id = "leave", text = "Back to town" } },
+				prompt = if carving then "A ripple takes the hall. Only the little sun remains beneath your thumb."
+					else "In my day, his chair stood just left of the stone bridge on the old road south from (19, 33).",
+				actions = { { id = "again", text = if carving then "Cast again" else "Play again" },
+					{ id = "leave", text = if carving then "Set the oar back" else "Back to town" } },
 			}
 		end
 		local ferry = night == 1
@@ -69,25 +88,29 @@ function Story.begin(memory: any, carving: boolean): State?
 		local prompt = if ferry
 			then "Travel time   /   Ferry leaves at " .. time(limit)
 			else "Time in sight   /   Chain up at " .. time(limit)
+		local vision = nil
 		if route ~= "" then
 			local leg = memory[route]
 			local used = elapsed(leg)
+			vision = { ferry = ferry, used = used }
 			local margin = limit - used
 			local door = if route == "road" then "Road" else "Woods"
+			local rewind = if not carving then nil elseif route == "road" then "Rewind · Woods" else "Rewind · Road"
 			if margin > 0 then
 				line = if ferry then "“All twelve aboard with " .. time(margin) .. " to spare. Arthur stayed to guard the island.”"
 					else "“The trees hid them for " .. time(leg.spottedMs) .. ". They cleared the ford with " .. time(margin) .. " to spare. Arthur was still on the island.”"
 				actions = { { id = "next", text = if ferry then "The next night" else "Who sat there?" },
-					{ id = "compare", text = "Try the other way" } }
+					{ id = "compare", text = rewind or "Try the other way" } }
 			else
 				local miss = if margin == 0 then "right on the bell" else time(-margin) .. " late"
 				line = if ferry then "“We got there " .. miss .. ". All I could see was the white curl of his oar. Take the shorter way.”"
 					else "“We were " .. miss .. ". The watch saw the helmets at " .. time(leg.spottedMs) .. ". Where could we hide them longer?”"
-				actions = { { id = "compare", text = if ferry then "Try the road" else "Try the woods" } }
+				actions = { { id = "compare", text = rewind or (if ferry then "Try the road" else "Try the woods") } }
 			end
 			prompt = door .. "   /   " .. time(used) .. (if ferry then " to ferry" else " in sight") .. "   /   Beat " .. time(limit)
 		end
 		return {
+			secondSight = carving, vision = vision,
 			heading = if ferry then "I     The last ferry" else "II     The iron chain",
 			line = line, prompt = prompt, actions = actions,
 			limit = limit, scale = math.max(limit, road, woods), road = road, woods = woods,
@@ -97,13 +120,15 @@ function Story.begin(memory: any, carving: boolean): State?
 	local function choose(action: string): boolean
 		-- Only the buttons on this page can advance it. Leaving belongs to
 		-- the view, never to a quest log or a persistent completion flag.
-		if carving or action == "leave" then return false end
+		if action == "leave" then return false end
 		local allowed = false
 		for _, option in page().actions do
 			if option.id == action then allowed = true end
 		end
 		if not allowed then return false end
-		if action == "again" then
+		if action == "secondSight" then
+			inscription = false
+		elseif action == "again" then
 			night, route, ending = 1, "", false
 		elseif action == "next" then
 			if night == 2 then ending = true else night, route = 2, "" end

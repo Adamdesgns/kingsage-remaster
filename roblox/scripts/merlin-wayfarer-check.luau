@@ -113,3 +113,25 @@ home.kingdomId = "theirs"
 refresh()
 assert(not gui:FindFirstChild("MeetMerlin", true), "Previous owner kept Merlin")
 print("PASS  Merlin leaves with revoked owner detail")
+
+-- The public story has one entrance on the existing blade. Even a
+-- traveller without private detail can read it from the road on foot.
+local landmarks = r.Instance.new("Folder")
+assert(modules.SaltmarshRoad.build({
+	{ id = "village-1-capital", x = 19, y = 33 }, { id = "village-freehold-3", x = 18, y = 44 },
+}, landmarks))
+local crossing = landmarks.SaltmarshCauseway
+local blade = crossing.FerrymansChair.OarBlade
+local approach = crossing.StoneCrossing.CFrame:PointToWorldSpace(v(0, 3, -39))
+local prompts = 0
+for _, item in landmarks:GetDescendants() do
+	assert(item:GetAttribute("OwnerUserId") == nil and item:GetAttribute("Level") == nil)
+	if item:IsA("ProximityPrompt") then
+		prompts += 1
+		assert(item.Name == "ReadOar" and item.Parent == blade and item.ClickablePrompt and item.HoldDuration == 0)
+		assert((approach - blade.CFrame.Position).Magnitude < item.MaxActivationDistance)
+	end
+end
+assert(prompts == 1 and not landmarks:FindFirstChild("Merlin", true))
+assert(not gui:FindFirstChild("ReadOar", true))
+print("PASS  one reachable ReadOar on the public blade without Merlin, private levels or competing prompts")

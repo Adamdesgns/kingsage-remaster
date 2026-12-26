@@ -1,0 +1,64 @@
+# Kingsmarch | Three screens at Saltmarsh
+
+**Private development exercise** · December 25, 2026 · `feat/merlin-siege-codex`
+
+[Production plan](2026-12-25-the-watch-at-saltmarsh.md) · [Practice playtest](kingsmarch-merlin-playtest.md) · [Gate register](2026-09-07-player-first-decisions.md)
+
+## What to open
+
+Use the local development place. The single-player launcher is for exploring the town and the alternate **Multiplayer Test** launcher is for this exercise. Stop the first test and close its local server before switching. Both use port 4178. The drill refuses to displace a running service. It keeps the entire test realm in memory, accepts only its preset synthetic player numbers and discards everything on exit. Do not publish either development place. A choice in the real War Table commits test troops inside this isolated world. The Ring Fort practice never spends those troops.
+
+If you have the launcher, extract all files together on Windows and run **Multiplayer Test.cmd**. It expects Git access to this repository, Node 24, Rojo on PATH and Roblox Studio. Keep the console open. The launcher checks that its tested commit belongs to the feature branch and uses a fresh folder every time. Leave your normal checkout alone.
+
+### Without the launcher
+
+From a clean feature checkout with those same tools, run the following in PowerShell. The local drill reads the existing public development fixture used by Studio. This does not require a production secret. The place goes into a new temporary folder. The server stays attached to this console until Ctrl+C.
+
+```powershell
+$scene = Join-Path ([System.IO.Path]::GetTempPath()) ("Kingsmarch-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $scene | Out-Null
+$place = Join-Path $scene "Kingsmarch-Dev.rbxlx"
+rojo build roblox/default.project.json -o $place
+if ($LASTEXITCODE -ne 0) { throw "Rojo build failed" }
+$boot = Get-Content -Raw roblox/start-dev.ps1
+$fixture = [regex]::Match($boot, "KINGSAGE_ROBLOX_KEY='([^']+)'")
+if (-not $fixture.Success) { throw "Missing local development settings" }
+$previous = $env:KINGSAGE_ROBLOX_KEY
+try {
+    $env:KINGSAGE_ROBLOX_KEY = $fixture.Groups[1].Value
+    Write-Output $place
+    node --experimental-strip-types server/src/studio-drill.ts
+} finally {
+    $env:KINGSAGE_ROBLOX_KEY = $previous
+}
+```
+
+Wait for the loopback listening message, then open the printed place in Studio. Use the **Server & Clients** test with two simulated players. Add a third for privacy. The fixture uses the following assignments even if the clients arrive in reverse order. If a seat is unavailable or Studio supplies an unsupported ID, record that failure. Never relax the account checks to get a recording.
+
+| Test seat | Role | First action |
+|---|---|---|
+| −1 · Rowan | Attacker in the first capital | Take a scout report on Elin using one scout |
+| −2 · Elin | Defender in the fifth capital | Open the table and recruit a militia while the scout is away |
+| −3 · Bryn | Independent observer in the second capital | Keep a separate screen and check that neither order appears |
+
+## The first run
+
+1. With no attack pending, look at Merlin's staff, the hall shield and the two street lamps. Walk between buildings and verify that the table, doors, folk and prompts have all arrived. Rejoin during first load and make sure there is one set of prompts. Check from another player's view for owner-only details.
+2. In practice, change the Riders' bend at Ring Fort. Pause an Echo and use a second finger while scrolling. The first vision must stay visible until a deliberate order changes it. Ask the player to describe the route and whose army fought. Record their explanation without offering the answer.
+3. At the public crossing, stop on the approach with the tower in view. **Look closer** should appear only with a clear view and enough distance from the oar. Walk to release it. Repeat while moving, reading the carving, opening the menu, losing focus, or receiving an attack alert. Record a stuck field of view as a failure. Check from the boat looking home. Read the oar, hear Rhys, then cast Second Sight. Try woods on the first night and road on the second. Watch where the twelve stop. Rewind each night to get them through. Check that putting the oar back closes the scene immediately, with no new city orders.
+4. As Rowan, scout Elin. Once the report returns, choose the woods and review 24 axemen. Read the remaining guard, risk and target before confirming. A double tap must never send a second force. Have Elin watch her own capital. Record the countdown at the first readable warning. Bryn should receive no private watch, order or research levels. Try an early recall on the first run.
+5. Start a fresh drill, repeat and let this one arrive. Check the field report, losses and return under the existing battle rules. The arrival clock and the battle resolution clock are separate. If the defender rejoins, keep the server running. Closing the server deliberately erases this fixture.
+6. Stop the Studio clients. Stop the local server with Ctrl+C. Do not attach account identifiers, private records, secret configuration or an entire workspace to the test report.
+
+## What the offline evidence means
+
+At `98c6c81` the district, private delivery, warning and replay changes passed the offline cycle. The follow-up adds the standalone developer drill, sightline controls, hills and local wildlife. Use the exact checkout under test for every new record. The HTTP tests run the actual Luau command path using simulated players and a loopback server. The controlled 34-second woods march first shows a legal signal at 22 seconds. One reader saw it at 24.999 seconds and an intentionally late one at 31.999 seconds. Those timings describe a controlled sample phase. A person may see a later warning. The ordinary non-Studio cadence is unchanged.
+
+| Evidence to record | Still open |
+|---|---|
+| Studio | Exact commit, operator, client count, fresh vs returning seat, arrival frame, first displayed warning, outcome, recovery and private views |
+| Phone | Device, orientation, safe area, graphics, frame spikes, time to first action, missed taps, zoom release and text readability |
+| Unfamiliar players | Four of five complete and explain their changed route without coaching. All five identify practice troops correctly. Include failures. |
+| Release decisions | First-war protection and consent, admission, defense persistence, recovery, public operations, moderation, trading and paid features remain gated |
+
+Keep the development drill separate from public admission. Local checks do not verify Studio networking, real-device performance or any public launch criterion.

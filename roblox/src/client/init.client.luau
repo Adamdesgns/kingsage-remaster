@@ -3003,7 +3003,10 @@ task.spawn(function()
 	end
 end)
 
+-- Check live orders on receipt, never by scanning march lists each frame.
+local clearForLens = false
 stateSync.OnClientEvent:Connect(function(payload: { snapshot: any?, status: string, clockOffset: number, outdated: boolean?, sessionError: string? })
+	clearForLens = false
 	latest.snapshot = payload.snapshot or latest.snapshot
 	latest.status = tostring(payload.status)
 	latest.clockOffset = tonumber(payload.clockOffset) or latest.clockOffset
@@ -3023,6 +3026,7 @@ stateSync.OnClientEvent:Connect(function(payload: { snapshot: any?, status: stri
 	-- An offline banner may keep the last report readable. Only a current
 	-- owner snapshot can put moving troops, villagers or horses in the world.
 	local current = if latest.status == "online" and not latest.outdated then payload.snapshot else nil
+	clearForLens = current ~= nil and not latest.sessionError and not dangerPending()
 	MarchColumns.update(current, nowServerSeconds)
 	Paddock.update(current)
 	Villagers.update(current, nowServerSeconds())
@@ -3054,6 +3058,20 @@ do
 	end)
 	attach("Heraldry", function(heraldry)
 		return heraldry.start(RunService, workspace, localDetails, player.UserId, ownsHere)
+	end)
+	attach("MarshGulls", function(gulls)
+		return gulls.start(RunService, workspace, function()
+			return gui.Enabled and not holding.Visible and not inTableView and not inBattleView
+				and latest.status == "online" and not latest.outdated
+		end)
+	end)
+	attach("SaltmarshLens", function(lens)
+		local ledger = gui:FindFirstChild("Herald")
+		return lens.start(player, workspace, RunService, locationLabel, function()
+			return clearForLens and gui.Enabled and not holding.Visible and not battleCall.Visible
+				and not inTableView and not inBattleView and not MerlinCouncil.isOpen()
+				and not (ledger and ledger:IsA("GuiObject") and ledger.Visible)
+		end)
 	end)
 end
 

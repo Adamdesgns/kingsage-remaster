@@ -6,6 +6,6 @@
   "scripts": {
     "start": "node --experimental-strip-types src/index.ts",
     "test": "node --experimental-strip-types --test test/*.test.ts",
-    "test:roblox": "node --experimental-strip-types --test test/roblox-link.test.ts test/roblox-api.test.ts test/roblox-scouting.test.ts test/roblox-battles.test.ts test/roblox-attend.test.ts test/roblox-conquest.test.ts test/roblox-luau-contract.test.ts test/road-to-saltmarsh.test.ts test/merlin.test.ts test/merlin-trial.test.ts test/practice-siege-api.test.ts test/practice-siege-luau-contract.test.ts test/road-offline-recovery.test.ts"
+    "test:roblox": "node --experimental-strip-types --test test/roblox-link.test.ts test/roblox-api.test.ts test/roblox-scouting.test.ts test/roblox-battles.test.ts test/roblox-attend.test.ts test/roblox-conquest.test.ts test/roblox-luau-contract.test.ts test/road-to-saltmarsh.test.ts test/merlin.test.ts test/merlin-trial.test.ts test/practice-siege-api.test.ts test/practice-siege-luau-contract.test.ts test/road-offline-recovery.test.ts test/studio-drill.test.ts test/watch-at-saltmarsh.test.ts"
   }
 }

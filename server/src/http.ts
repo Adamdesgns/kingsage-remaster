@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, normalize, resolve } from "node:path";
 import { scheduleAiKingdomTick } from "./ai.ts";
 import { createRateLimiter, type RateLimiter } from "./rate-limit.ts";
-import { SharedWorldStore, StoreError, isRobloxUserId, type SessionPlayer } from "./store.ts";
+import { SharedWorldStore, StoreError, type SessionPlayer } from "./store.ts";
 import { GAME_CONTRACT_VERSION, makeCommandEnvelope, type CommandEnvelope, type GameCommand } from "../../packages/game-core/src/contracts.ts";
 import { PracticeSiegeValidationError, resolvePracticeSiege, type PracticeSiegeRequest } from "../../packages/game-core/src/practice-siege.ts";
 
@@ -21,6 +21,8 @@ type ServerOptions = {
   /** Per-player door for /api/roblox/commands (default 30/min). The state
    * heartbeat is deliberately never limited. */
   commandRateLimit?: RateLimiter;
+  /** Keep throwaway rehearsals independent of the host's AI configuration. */
+  disableAi?: boolean;
 };
 
 type JsonObject = Record<string, unknown>;
@@ -152,7 +154,7 @@ export function createWorldHttpServer(options: ServerOptions): {
   const commandRateLimit = options.commandRateLimit ?? createRateLimiter({ limit: 30, windowMs: 60_000 });
   const materializeTimer = setInterval(() => store.materializeDueJobs(), options.materializeIntervalMs ?? 500);
   materializeTimer.unref();
-  const aiTickTimer = scheduleAiKingdomTick(store);
+  const aiTickTimer = options.disableAi ? undefined : scheduleAiKingdomTick(store);
 
   const server = createServer(async (request, response) => {
     try {
@@ -275,7 +277,7 @@ export function createWorldHttpServer(options: ServerOptions): {
 
       if (request.method === "POST" && path === "/api/roblox/session") {
         const body = await readJson(request);
-        if (!isRobloxUserId(body.robloxUserId)) throw new StoreError("INVALID_ROBLOX_USER", "A valid player is required.", 400);
+        if (!store.acceptsRobloxUserId(body.robloxUserId)) throw new StoreError("INVALID_ROBLOX_USER", "A valid player is required.", 400);
         const linked = store.linkRobloxPlayer({
           robloxUserId: body.robloxUserId,
           displayName: String(body.displayName ?? ""),
@@ -308,7 +310,7 @@ export function createWorldHttpServer(options: ServerOptions): {
         }
         const states: Record<string, unknown> = {};
         for (const robloxUserId of ids) {
-          if (!isRobloxUserId(robloxUserId)) continue;
+          if (!store.acceptsRobloxUserId(robloxUserId)) continue;
           const linked = store.peekRobloxPlayer(robloxUserId);
           if (!linked) continue;
           try {
@@ -332,7 +334,7 @@ export function createWorldHttpServer(options: ServerOptions): {
           throw new StoreError("INVALID_COMMAND", "This command is unavailable in Roblox.", 400);
         }
         const userId = body.robloxUserId;
-        if (!isRobloxUserId(userId)) {
+        if (!store.acceptsRobloxUserId(userId)) {
           throw new StoreError("INVALID_ROBLOX_USER", "A valid player is required.", 400);
         }
         // Per-player command door. Refused in the command.rejected shape the

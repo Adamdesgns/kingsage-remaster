@@ -112,7 +112,7 @@ local function bannerClient(now: () -> number)
 		localDetails = { { GetDescendants = function() return prompts end } },
 		refreshSmithy = ignore, MarchColumns = { update = capture("marches") },
 		Paddock = { update = capture("herd") }, Villagers = { update = capture("town") },
-		openBattle = ignore, waitingMarch = ignore, nowServerSeconds = now,
+		nowServerSeconds = now, villageLabel = tostring,
 		TimeUtil = { isoToEpoch = tonumber }, watchText = function() return "approaching" end,
 		MarchBriefing = luau.load(fs.readFile("roblox/src/shared/MarchBriefing.luau"))(),
 	}
@@ -120,9 +120,16 @@ local function bannerClient(now: () -> number)
 	local refresh = assert(string.match(client, "local function refreshBattleCall%(%).-\nend"))
 	local sync = assert(string.match(client, "stateSync%.OnClientEvent:Connect%(function.-\nend%)"))
 	local arming = assert(string.match(client, "local armedRecallId:.-local function recallArmed.-\nend"))
-	luau.load(table.concat({ availability, arming, refresh, "local refreshHud = refreshBattleCall", sync }, "\n"),
+	-- Use the real danger predicate and pending battle lookups. A reconnect
+	-- can carry both the first warning and a request to restore scenery.
+	local battle = assert(string.match(client, "local function openBattle%(%)..-\nend"))
+	local waiting = assert(string.match(client, "local function waitingMarch%(%)..-\nend"))
+	local danger = assert(string.match(client, "local function dangerPending%(%)..-\nend"))
+	local observeLens = luau.load(table.concat({ availability, arming, battle, waiting, danger, refresh,
+		"local refreshHud = refreshBattleCall", "local clearForLens = false", sync,
+		"return function() return clearForLens end" }, "\n"),
 		{ environment = environment })()
-	return listener, battleCall, banner, prompts, visible
+	return listener, battleCall, banner, prompts, visible, observeLens
 end
 
 local function heartbeatCheck(count: number)
@@ -241,10 +248,17 @@ local function heartbeatCheck(count: number)
 	end
 end
 do
-	local sync, _, _, prompts, visible = bannerClient(function() return 0 end)
+	local sync, _, _, prompts, visible, available = bannerClient(function() return 0 end)
 	local current = { kingdom = { id = "ours" }, marches = {}, watchReports = {} }
 	sync({ status = "online", snapshot = current })
 	assert(visible.town == current)
+	check("an online quiet town allows a closer look", available())
+	for _, snapshot in { { watchReports = { {} } }, { battleSessions = { {status="open"} } },
+		{ marches = { {status="awaiting_battle"} } } } do
+		sync({ status = "online", snapshot = snapshot })
+		assert(not available())
+	end
+	check("watch, active battle and waiting army each preempt the lens", not available())
 	sync({ status = "online", outdated = true, snapshot = current })
 	check("an incompatible snapshot clears private animation", visible.herd == false and visible.town == false and visible.marches == false)
 	check("an incompatible snapshot disables owner prompts", not prompts[1].Enabled and not prompts[2].Enabled)

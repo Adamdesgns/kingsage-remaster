@@ -862,9 +862,15 @@ export class SharedWorldStore {
     return { token, player: { id: playerId, username, kingdomId } };
   }
 
+  // Session, state, rallies and commands must all agree on the identity
+  // namespace. Only the isolated Studio drill overrides this predicate.
+  acceptsRobloxUserId(value: unknown): value is number {
+    return isRobloxUserId(value);
+  }
+
   linkRobloxPlayer(input: { robloxUserId: number; displayName: string }): { player: SessionPlayer; created: boolean } {
     const robloxUserId = input.robloxUserId;
-    if (!isRobloxUserId(robloxUserId)) {
+    if (!this.acceptsRobloxUserId(robloxUserId)) {
       throw new StoreError("INVALID_ROBLOX_USER", "robloxUserId must be a positive integer.", 400);
     }
     const existing = this.peekRobloxPlayer(robloxUserId);
@@ -932,7 +938,7 @@ export class SharedWorldStore {
     const sequence = Math.trunc(Number(claim.sequence));
     const x = Math.trunc(Number(claim.x));
     const y = Math.trunc(Number(claim.y));
-    if (!isRobloxUserId(robloxUserId) || !battleId || !Number.isInteger(sequence) || sequence < 1) return;
+    if (!this.acceptsRobloxUserId(robloxUserId) || !battleId || !Number.isInteger(sequence) || sequence < 1) return;
     if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x > 5000 || y > 5000) return;
     const player = this.peekRobloxPlayer(robloxUserId);
     if (!player) return;
@@ -963,7 +969,7 @@ export class SharedWorldStore {
   }
 
   peekRobloxPlayer(robloxUserId: number): SessionPlayer | null {
-    if (!isRobloxUserId(robloxUserId)) return null;
+    if (!this.acceptsRobloxUserId(robloxUserId)) return null;
     const row = this.db.prepare(`
       SELECT p.id, p.username, p.kingdom_id
       FROM roblox_players r JOIN local_players p ON p.id = r.player_id

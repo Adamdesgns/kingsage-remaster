@@ -1667,6 +1667,7 @@ local function buildWilderness(villages: { any })
 
 	local roadClearance = SaltmarshRoad.build(villages, wildernessFolder)
 	local bankClearance: ((number, number) -> boolean)? = nil
+	local hillClearance: ((number, number) -> boolean)? = nil
 	if roadClearance then
 		-- A new map without this crossing gets no cliffs. Missing optional
 		-- scenery must never prevent spawning, access to the road or the table.
@@ -1679,6 +1680,27 @@ local function buildWilderness(villages: { any })
 			return nil
 		end)
 		if ok then bankClearance = reserve else warn("Saltmarsh banks unavailable: " .. tostring(reserve)) end
+		-- The downland module checks the seed, map bounds and crossing
+		-- before building. A missing backdrop must leave the landing intact.
+		local built, slope = pcall(function()
+			local crossing = wildernessFolder:FindFirstChild("StoneCrossing", true)
+			local module = script.Parent:FindFirstChild("SaltmarshHills")
+			if crossing and crossing:IsA("BasePart") and module then
+				return require(module).build(crossing.CFrame, wildernessFolder, villages)
+			end
+			return nil
+		end)
+		if built then hillClearance = slope else warn("Saltmarsh hillside unavailable: " .. tostring(slope)) end
+		if hillClearance then
+			local planted, message = pcall(function()
+				local crossing = wildernessFolder:FindFirstChild("StoneCrossing", true)
+				local module = script.Parent:FindFirstChild("SaltmarshWoodland")
+				if crossing and crossing:IsA("BasePart") and module then
+					require(module).build(crossing.CFrame, wildernessFolder)
+				end
+			end)
+			if not planted then warn("Saltmarsh woodland unavailable: " .. tostring(message)) end
+		end
 	end
 
 	-- Reserve the whole paved town plus the battle apron. The old 140-stud
@@ -1704,7 +1726,8 @@ local function buildWilderness(villages: { any })
 					end
 				end
 				if not nearVillage and not (roadClearance and roadClearance(x, z))
-					and not (bankClearance and bankClearance(x, z)) then
+					and not (bankClearance and bankClearance(x, z))
+					and not (hillClearance and hillClearance(x, z)) then
 					treeCount += 1
 					local seed = (gx * 2141 + gz * 131 + gx * gz * 31) % 12289
 					woodlandTree(x, z, seed)

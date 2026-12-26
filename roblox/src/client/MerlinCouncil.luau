@@ -131,6 +131,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 	local story = scene :: Story.State
 	local chapter = if carving then nil else Beacon.begin(lantern, Story.time)
 	local reading = false
+	local secondSight = false
 	local tale: any = nil
 	local volume: any = nil
 	local library = {}
@@ -160,13 +161,21 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 	originalSelection = GuiService.SelectedObject
 	prompt.Enabled = false
 
+	local function fitCrossing(relief: Frame)
+		local width = frame.Size.X.Offset - 32
+		relief.Visible = width >= 176 and frame.Size.Y.Offset >= 372
+		relief.Size = UDim2.new(1, -8, 0, math.clamp(math.floor(width * 0.43), 76, 118))
+	end
 	local function resize()
 		local a, b = GuiService:GetGuiInset()
 		local size = camera.ViewportSize - a - b
 		local width = math.clamp(math.floor(size.X) - 20, 1, 464)
-		local height = math.clamp(math.floor(size.Y) - 20, 1, if carving then 298 elseif reading or tale or #library > 2 then 524 else 428)
+		local height = math.clamp(math.floor(size.Y) - 20, 1, if secondSight then 524
+			elseif carving then 298 elseif reading or tale or #library > 2 then 524 else 428)
 		frame.Size = UDim2.fromOffset(width, height)
 		frame.Position = UDim2.fromOffset(a.X + math.floor((size.X - width) / 2), a.Y + size.Y - height - 10)
+		local relief = frame:FindFirstChild("Crossing", true)
+		if relief and relief:IsA("Frame") then fitCrossing(relief) end
 	end
 	resize()
 	table.insert(cleanup, camera:GetPropertyChangedSignal("ViewportSize"):Connect(resize))
@@ -186,7 +195,6 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 	local function draw()
 		revision += 1
 		local current = revision
-		resize()
 		local winter = volume and volume.id == "WinterRoad"
 		local lake = volume and volume.id == "LakeDebt"
 		local supper = volume and volume.id == "ColdSupper"
@@ -196,19 +204,26 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		local seal = volume and volume.id == "CountSeal"
 		local baker = volume and volume.id == "BakerBell"
 		local page: any = if tale then tale.page() elseif reading and chapter then chapter.page() else story.page()
+		secondSight = carving and page.secondSight == true
+		resize()
 		local old = frame:FindFirstChild("Leaf")
 		if old then old:Destroy() end
 		local leaf = box(frame, "Leaf", ink, 6)
 		leaf.BackgroundTransparency = 1
 		leaf.Size = UDim2.new(1, -24, 1, -16)
 		leaf.Position = UDim2.fromOffset(12, 8)
-		local close = button(leaf, "CloseStory", "Close", false, function()
+		-- Keep the two path choices full size. At the crossing the fixed
+		-- close button also lets the reader set the oar down mid-spell.
+		local putBack = secondSight and page.scale ~= nil
+		local closeWidth = if putBack then 126 else 66
+		local close = button(leaf, "CloseStory", if putBack then "Set the oar back" else "Close", false, function()
 			if revision == current then Council.close() end
 		end)
-		close.Size = UDim2.fromOffset(66, 44)
-		close.Position = UDim2.new(1, -66, 0, 0)
-		local speaker = label(leaf, "Speaker", if volume then "MERLIN    /    " .. volume.title elseif reading then "MERLIN    /    BEACON" elseif carving then "SALTMARSH" else "MERLIN    /    SALTMARSH", 12, gold)
-		speaker.Size = UDim2.new(1, -70, 0, 24)
+		close.Size = UDim2.fromOffset(closeWidth, 44)
+		close.Position = UDim2.new(1, -closeWidth, 0, 0)
+		local speaker = label(leaf, "Speaker", if volume then "MERLIN    /    " .. volume.title elseif reading then "MERLIN    /    BEACON"
+			elseif secondSight then "SECOND SIGHT" elseif carving then "SALTMARSH" else "MERLIN    /    SALTMARSH", 12, gold)
+		speaker.Size = UDim2.new(1, -closeWidth - 4, 0, 24)
 		if tale then
 			local note = label(leaf, if saddle then "StableCount" elseif supper then "Watch" elseif lake then "Riders" else "FirstRide", page.note, 13, sage)
 			note.Position, note.Size = UDim2.fromOffset(0, 24), UDim2.new(1, -70, 0, 21)
@@ -257,6 +272,19 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			chart.Size = UDim2.new(1, -8, 0, 55)
 			bar(chart, "Road", page.road, page.limit, page.scale, 0)
 			bar(chart, "Woods", page.woods, page.limit, page.scale, 28)
+		end
+		-- The replay is optional. Keep the two clocks and verdict accessible
+		-- even with no module, no graphics, or a very short landscape view.
+		if page.vision and page.limit and page.scale then
+			local vision = optional("CrossingVision")
+			if vision and type(vision.mount) == "function" then
+				local width = frame.Size.X.Offset - 32
+				local relief = box(body, "Crossing", ink, 6)
+				relief.LayoutOrder = 0
+				fitCrossing(relief)
+				local ok, shown = pcall(vision.mount, relief, page, width)
+				if not (ok and shown) then relief:Destroy() end
+			end
 		end
 		local function taleChoice(id: string)
 			if current ~= revision or not tale then return end
@@ -403,7 +431,9 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 				if split then light.Position = UDim2.new(0.5, 3, 0, 0) end
 			end
 		end
-		local hint = if carving then "A carving on the old road"
+		local hint = if secondSight then "Merlin’s memory · No troops sent."
+			elseif carving and #page.actions > 1 then "See two nights through Merlin’s eyes."
+			elseif carving then "A carving on the old road"
 			elseif baker then "Practice only. No supplies spent."
 			elseif seal then "Practice only. No land changes hands."
 			elseif pennant then "Practice only. Borrowed mounts."

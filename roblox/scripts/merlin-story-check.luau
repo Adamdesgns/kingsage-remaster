@@ -155,18 +155,28 @@ do
 end
 local BeaconMemory = require("../src/client/BeaconMemory")
 local Story = require("../src/client/MerlinStory")
+local function inscriptionOnly(value: any)
+	local text = assert(Story.begin(value, true))
+	local page = text.page()
+	assert(page.line:find("fine coat") and #page.actions == 1 and page.actions[1].id == "leave")
+	assert(not text.choose("secondSight") and not text.choose("road") and not page.vision)
+end
+inscriptionOnly(nil)
 for _, broken in { {}, { version = 99 }, false, "stale" } do
 	assert(not Story.begin(broken, false))
+	inscriptionOnly(broken)
 end
 for _, problem in { -1, 0/0, math.huge, 0.1, "25000", memory.road.arrivalMs + 1 } do
 	local changed = table.clone(memory)
 	changed.road = table.clone(memory.road)
 	changed.road.spottedMs = problem
 	assert(not Story.begin(changed, false))
+	inscriptionOnly(changed)
 end
 local changed = table.clone(memory)
 changed.ferryMs = memory.road.arrivalMs
 assert(not Story.begin(changed, false), "Tied arrival cannot clear the deadline")
+inscriptionOnly(changed)
 changed.ferryMs = memory.woods.arrivalMs
 local tie = assert(Story.begin(changed, false))
 assert(not tie.choose("next") and tie.choose("woods") and not tie.choose("next"))
@@ -174,6 +184,36 @@ assert(tie.page().line:find("bell", 1, true))
 assert(tie.choose("compare") and tie.choose("next"))
 assert(not tie.choose("again") and not tie.choose("leave"))
 print("PASS  version, malformed timelines, strict ties and illegal transitions")
+
+-- Compare both entrances with a changed fixture so hard-coded seconds
+-- and a night-two vision using total travel time both fail.
+for _, carving in { true, false } do
+	local supplied = {
+		version = 1, ferryMs = 29000, chainMs = 12000,
+		road = { arrivalMs = 24000, spottedMs = 8000 },
+		woods = { arrivalMs = 32000, spottedMs = 22000 },
+	}
+	local story = assert(Story.begin(supplied, carving))
+	if carving then
+		assert(not story.choose("road") and not story.choose("again") and not story.page().vision)
+		assert(story.choose("secondSight"))
+	end
+	supplied.road.arrivalMs = 999999
+	assert(not story.choose("secondSight") and not story.page().vision)
+	local function result(action, ferry, used)
+		assert(story.choose(action))
+		local view = assert(story.page().vision)
+		assert(view.ferry == ferry and view.used == used)
+	end
+	result("woods", true, 32000)
+	result("compare", true, 24000)
+	assert(story.choose("next") and not story.page().vision)
+	result("road", false, 16000)
+	result("compare", false, 10000)
+	assert(story.choose("next") and not story.page().vision)
+	assert(story.choose("again") and not story.page().vision and story.page().road == 24000)
+end
+print("PASS  two entrances share one pinned clock, rewind, chosen-time visions and reset")
 
 local function signal(): any
 	local event: any = { listeners = {} }
@@ -257,10 +297,25 @@ local actualBaker = loadArt("BakerScene")
 local actualPennant, actualSeal = loadArt("PennantScene"), loadArt("SealScene")
 local actualSupper, actualStable = loadArt("SupperScene"), loadArt("StableScene")
 local actualLake, actualMap = loadArt("LakeScene"), loadArt("WinterMap")
+local visionFault = false
+local crossing = luau.load(fs.readFile("roblox/src/client/CrossingVision.luau"), {
+	environment = {
+		game = { GetService = function(_, name)
+			if name == "GuiService" then return { ReducedMotionEnabled = true } end
+			assert(name == "RunService") return {}
+		end },
+		Instance = { new = create }, Color3 = rb.Color3, Vector3 = rb.Vector3, CFrame = rb.CFrame,
+		Enum = rb.Enum, UDim2 = rb.UDim2,
+	},
+})()
 local env: any = {
 	game = { GetService = function(_, key) return assert(services[key], key) end },
 	workspace = world, script = { Parent = { WaitForChild = function(_, key) return key end, FindFirstChild = function(_, key) return key end } },
 	require = function(key)
+		if key == "CrossingVision" then
+			if visionFault then error("Missing optional projection") end
+			return crossing
+		end
 		if key == "BakerMemory" then return Baker end
 		if key == "BakerScene" then return actualBaker end
 		if key == "SealMemory" then return Seal end
@@ -357,6 +412,7 @@ assert(#info == 1 and merlin.Enabled)
 closed()
 promptEvent:fire(oar, avatar)
 assert(not oar.Enabled and node("Line").Text:find("fine coat") and not find("road") and not find("MagicLesson"))
+assert(not find("secondSight") and node("leave").Text == "Set the oar back")
 press("leave")
 assert(oar.Enabled)
 closed()
@@ -961,8 +1017,92 @@ closed()
 speak()
 avatar.CharacterRemoving:fire()
 closed()
+
+-- At the public bridge Rhys speaks first, even when the exercise is
+-- unavailable. A visitor needs no private wizard or training access.
+do
+	local beforeTrials, beforeDrills = trials, drills
+	local function readOar()
+		promptEvent:fire(oar, avatar)
+		assert(node("Line").Text:find("fine coat") and node("Prompt").Text:find("Rhys"))
+		assert(node("leave").Text == "Set the oar back" and not find("road") and not find("Compare"))
+		assert(not find("MagicLesson") and not find("LastLight") and not find("RoadTales"))
+	end
+	root.OwnerUserId = 99
+	local bad = table.clone(memory)
+	bad.chainMs = 0
+	latest.snapshot.merlinMemory = bad
+	readOar()
+	assert(not find("secondSight"))
+	press("leave")
+	closed()
+	latest.snapshot.merlinMemory = memory
+	readOar()
+	local missed = node("secondSight")
+	press("leave")
+	missed.Activated:fire()
+	closed()
+	readOar()
+	assert(node("secondSight").Text == "Cast Second Sight" and node("MerlinCouncil").Size.Y.Offset == 298)
+	press("secondSight")
+	assert(node("Speaker").Text == "SECOND SIGHT" and node("Foot").Text:find("Merlin"))
+	assert(node("CloseStory").Text == "Set the oar back" and node("MerlinCouncil").Size.Y.Offset == 524)
+	assert(not find("MagicLesson") and not find("RoadTales") and not find("LastLight"))
+	assert(node("road").Text:find("25s") and node("woods").Text:find("34s"))
+	local staleRoad = node("road")
+	press("woods")
+	assert(node("CrossingVision") and node("Ferry") and node("Guard").CFrame.X < 0)
+	visionFault = true
+	assert(node("Line").Text:find("4s late") and node("compare").Text:find("Road") and not find("next"))
+	press("compare")
+	assert(node("Line").Text:find("5s to spare") and not find("Crossing"))
+	visionFault = false
+	press("next")
+	staleRoad.Activated:fire()
+	assert(node("Heading").Text:find("iron chain") and node("road").Text:find("18.75s") and node("woods").Text:find("12s"))
+	press("road")
+	assert(node("Chain") and not find("Ferry") and node("Guard").CFrame.X < 0)
+	assert(node("Line").Text:find("3.75s late") and node("compare").Text:find("Woods"))
+	press("compare")
+	assert(node("Line").Text:find("3s to spare") and node("Guard").CFrame.X > 1)
+	press("next")
+	assert(node("Heading").Text == "The thirteenth chair" and not node("Prompt").Text:find("19, 33"))
+	assert(node("leave").Text == "Set the oar back" and node("again").Text == "Cast again")
+	press("again")
+	assert(node("Heading").Text:find("last ferry") and not find("secondSight"))
+	press("road")
+	for _, dim in { {320,568}, {568,320} } do
+		camera.ViewportSize = rb.Vector2.new(dim[1],dim[2])
+		resize:fire()
+		assert(node("Crossing").Visible == (dim[2] > 400), "storyboard hid the small landscape controls")
+		assert(node("MerlinCouncil").Size.Y.Offset <= dim[2] - 68 and node("Story").AutomaticCanvasSize == rb.Enum.AutomaticSize.Y)
+		assert(node("CloseStory").Size.Y.Offset >= 44 and node("next").Size.Y.Offset >= 44)
+	end
+	press("CloseStory")
+	assert(oar.Enabled)
+	closed()
+	for _, cause in { "watch", "distance", "reconnect", "respawn" } do
+		readOar()
+		press("secondSight")
+		press("road")
+		local late = node("next")
+		if cause == "watch" then latest.snapshot.watchReports = { { status = "approaching" } }; refresh()
+		elseif cause == "distance" then stand(16); quarterTick()
+		elseif cause == "reconnect" then latest.status = "reconnecting"; refresh()
+		else avatar.CharacterRemoving:fire() end
+		late.Activated:fire()
+		closed()
+		latest.status, latest.snapshot.watchReports = "online", nil
+		stand(4)
+		refresh()
+	end
+	assert(trials == beforeTrials and drills == beforeDrills and not env.inTableView and not env.practiceOpen)
+	root.OwnerUserId = avatar.UserId
+	print("PASS  public Second Sight, Rhys first, malformed clock, rewind, replay, leave, close and live interruptions")
+end
 promptEvent:fire(oar, avatar)
 assert(find("MerlinCouncil"))
+press("secondSight")
 chair.Parent = nil
 oar.AncestryChanged:fire()
 closed()

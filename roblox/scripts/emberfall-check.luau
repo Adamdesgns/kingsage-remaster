@@ -30,7 +30,7 @@ local env = {
 	script = { Parent = container }, require = function(key) return assert(modules[key], key) end,
 	task = { spawn = noop, defer = function(callback, ...) callback(...) end },
 }
-for _, name in { "WorldStyle", "SaltmarshRoad", "SaltmarshBanks", "SettlementBuilder", "MerlinWayfarer", "CaptainElin", "WarTable" } do
+for _, name in { "WorldStyle", "SaltmarshRoad", "SaltmarshBanks", "SaltmarshHills", "SaltmarshWoodland", "SettlementBuilder", "MerlinWayfarer", "CaptainElin", "WarTable" } do
 	local file = "roblox/src/server/" .. name .. ".luau"
 	modules[name] = luau.load(fs.readFile(file), { debugName = file, environment = env })()
 end
@@ -160,6 +160,8 @@ assert(not callback and count(world,"HearthFlue") == 0 and lit(new)==0)
 print("PASS  hearth removal, replacement, ownership, range and teardown")
 
 assert(world.Wilderness:FindFirstChild("SaltmarshBanks"),"Missing banks")
+assert(world.Wilderness:FindFirstChild("SaltmarshHills"), "Missing hills")
+assert(world.Wilderness:FindFirstChild("SaltmarshWoodland"),"Missing hill woodland")
 local trunks, crowns, shaded, profiles = 0, 0, 0, {}
 for _, part in world.Wilderness:GetChildren() do
 	if part.Name == "TreeTrunk" then
