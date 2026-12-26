@@ -677,6 +677,46 @@ local function firstWarning()
 	assert(resumed < 24 and cargo < 17, "snapped back to the route after a brief warning")
 end
 firstWarning()
+-- Two warnings interrupt the last step before the workman reaches
+-- the stall. Start the pivot from his actual facing after the return.
+local function interruptedCorner()
+	local watch = { targetVillageId = home.id, status = "approaching" }
+	for _, hz in { 30, 60, 120 } do
+		local dt, now = 1 / hz, 1
+		villagers.update(snapshot, now)
+		local step = assert(next(callbacks))
+		local function advance(seconds, warned)
+			snapshot.watchReports = if warned then { watch } else nil
+			villagers.update(snapshot, now)
+			local whole = math.floor(seconds * hz)
+			for _ = 1, whole do step(dt) end
+			if seconds > whole * dt then step(seconds - whole * dt) end
+			now += seconds
+		end
+		advance(8.708362, false)
+		advance(1.33, true)
+		advance(1.33 * 9/7 * 0.4, false)
+		advance(0.015, true)
+		advance((1.33 * 0.6 + 0.015) * 9/7 + 0.000001, false)
+		local worst, load = 0, 0
+		for _ = 1, hz do
+			local before = {}
+			for i, part in streetParts do before[i] = part.CFrame.Position end
+			step(dt)
+			for i, part in streetParts do
+				local speed = (part.CFrame.Position - before[i]).Magnitude * hz
+				worst = math.max(worst, speed)
+				if part.Name == "TimberBundle" then load = math.max(load, speed) end
+			end
+		end
+		print(("Interrupted corner  %d Hz, %.3f peak, %.3f timber"):format(hz, worst, load))
+		assert(worst < 24 and load > 0 and load < 17, "resumed a turn from the wrong heading")
+		villagers.update(nil, now + 2)
+		assert(not next(callbacks))
+	end
+end
+interruptedCorner()
+
 
 -- A whole return journey can finish outside the camera radius. A fresh
 -- alarm there must start at each errand, even while the last pose is stale.

@@ -149,7 +149,9 @@ local function errand(v: Villager, dt: number): (Point, Point, number, number)
 		dt -= seconds
 		v.leg, v.progress = nextLeg, 0
 		v.pausing = VillagerSpec.pause(v.archetype, b.z)
-		v.arrivedHeading = math.atan2(b.x - a.x, b.z - a.z)
+		-- A return can end one frame short of a stop. Turn from the
+		-- shoulders' current bearing even when still facing the shelter.
+		v.arrivedHeading = v.facing
 		if v.carry then v.carry.quiet = false end
 	end
 end
@@ -236,7 +238,10 @@ local function stopPose(v: Villager, a: Point, position: Vector3, heading: numbe
 		-- Offer bread at the keep door before crossing the lane.
 		local doorway = math.atan2(-a.x, 40 - a.z)
 		carry.offering = smooth((time - 0.40) / 0.55) * smooth((1.82 - time) / 0.44)
-		if time < 1.78 then return pivot(v, position, from, doorway - from, time / 0.40, 1) end
+		if time < 1.78 then
+			local arc = math.atan2(math.sin(doorway - from), math.cos(doorway - from))
+			return pivot(v, position, from, arc, time / 0.40, 1)
+		end
 		return pivot(v, position, doorway, heading - doorway, (time - 1.78) / (pause - 1.78), 2)
 	end
 	if carry and carry.sleeve and a.z == 128 then
