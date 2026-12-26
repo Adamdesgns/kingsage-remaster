@@ -4,6 +4,16 @@
 
 [Production plan](2026-12-25-the-watch-at-saltmarsh.md) · [Practice playtest](kingsmarch-merlin-playtest.md) · [Gate register](2026-09-07-player-first-decisions.md)
 
+## Checkpoint after `c5366ef`
+
+**At the stable.** In the local two-client drill, each fresh seat starts with 12 horses in a level-two stable. One animal represents them. Approach the rail at your own home and look sideways into the yard. Let it step, graze, lift its nose and shift back. Find the water inside the two iron bands and the rope on the bale. Look from the visitor's seat too. A visitor must never see another owner's private horse or stable fittings.
+
+* The ten-piece silhouette is available first. Studio clients can attempt a locally shaped version of the same ten pieces with a split mane, ears, eyes, muzzle, pasterns and hooves. This is an art trial confined to Studio. It uses no uploaded mesh, external ID, inventory grant or change to breeding. If it cannot build, retain the simpler version. Do not enable services, change account permissions or publish to run this trial.
+* Inspect startup and the first model change in Output and the performance tools. Note any stall, flash, color shift, missing surface, turned normals, floating foot, sunken nose or duplicate horse. Repeat at a distance, with reduced motion, during a fresh owner snapshot and on disconnect. Check that a revoked herd vanishes without waiting for pending artwork. Keep the animal visible in profile and record the first and worst frame times. Measure memory across ten visits before considering wider use.
+* Run `lune run roblox/scripts/courser-check.luau` for the actual vertices and animated poses, `lune run roblox/scripts/paddock-gallery-check.luau` for the simulated engine handoff, and `lune run roblox/scripts/stable-yard-check.luau` for private geometry across levels 0 through 20. All run in `npm run verify:kingsmarch`.
+
+**Offline evidence.** Each sculpt contains 2,302 vertices, 4,460 triangles and 36 closed shells. The original hoof sole drifted vertically by 0.0232 studs during a planted pose. Fitting the toe and heel to the pitch calculation reduced the largest measured gap to 0.0008 studs in the 192-pose sample. All 1,728 sampled joint contacts held. The separate building check reached 170 of 170 parts at level 20. The simulated engine refused an allocation, stopped during a pending build and failed the 49th replacement without leaving a partial herd. These checks do not establish native mesh availability, rendering quality, performance or input feel. Review footage uses an offline camera, renderer, lighting and shadows.
+
 ## Checkpoint after `3c1763b`
 
 After the uncoached run, record these four scenes on a fresh local test. Keep the input and UI in frame.

@@ -987,12 +987,33 @@ local function decorateBuilding(
 			add("PracticeSpear", Vector3.new(0.7, 9, 0.7), CFrame.new(sx * 5, 4.5, front + 3) * CFrame.Angles(0, 0, math.rad(12 * sx)), PALETTE.iron, MATERIAL.iron)
 		end
 	elseif building == "stable" then
-		add("WaterTrough", Vector3.new(12, 2.5, 5), CFrame.new(0, 1.25, front + 3), PALETTE.timberDark, MATERIAL.timber)
+		-- Keep both fittings inside the old trough and bale footprints.
+		-- At level 20 the stable has four architectural parts to spare.
+		local trough = add("WaterTrough", Vector3.new(11.76, 2.38, 4.76),
+			CFrame.new(0, 1.19, front + 3), PALETTE.timberLight, MATERIAL.timber)
+		if trough then
+			-- The two iron hoops are trim on the timber, included in the
+			-- same building count as the frame and the rest of the lot.
+			for _, y in { 0.39, 2.09 } do
+				decorative(WorldStyle.part("TroughHoop", Vector3.new(12, 0.2, 5),
+					root * CFrame.new(0, y, front + 3), trough, PALETTE.stoneDark, MATERIAL.iron))
+			end
+			local water = add("TroughWater", Vector3.new(10.92, 0.06, 3.94),
+				CFrame.new(0, 2.37, front + 3), Color3.fromRGB(90, 158, 170), MATERIAL.glass)
+			if water then water.Reflectance = 0.14 end
+		end
 		for _, sx in { -1, 1 } do
 			add("PaddockPost", Vector3.new(1.5, 6, 1.5), CFrame.new(sx * 16, 3, front + 8), PALETTE.timber, MATERIAL.timber)
 			add("PaddockRail", Vector3.new(15, 1.2, 1.2), CFrame.new(sx * 8, 3.5, front + 8), PALETTE.timberLight, MATERIAL.timber)
 		end
-		add("HayBale", Vector3.new(6, 4, 4), CFrame.new(w * 0.3, 2, front + 2), PALETTE.straw, MATERIAL.thatch)
+		local bale = add("HayBale", Vector3.new(6, 3.8, 3.8),
+			CFrame.new(w * 0.3, 1.9, front + 2), PALETTE.straw, MATERIAL.thatch)
+		if bale then
+			bale.Shape = Enum.PartType.Cylinder
+			local cord = add("HayTwine", Vector3.new(0.22, 3.94, 3.94),
+				CFrame.new(w * 0.3 - 0.6, 1.97, front + 2), PALETTE.timber, MATERIAL.cloth)
+			if cord then cord.Shape = Enum.PartType.Cylinder end
+		end
 	elseif building == "workshop" then
 		add("WorkBench", Vector3.new(14, 3, 5), CFrame.new(0, 1.5, front + 3), PALETTE.timber, MATERIAL.timber)
 		add("ToolRack", Vector3.new(10, 6, 1.5), CFrame.new(-w * 0.25, 3, front + 2), PALETTE.iron, MATERIAL.iron)

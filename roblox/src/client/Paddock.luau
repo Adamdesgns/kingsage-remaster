@@ -42,6 +42,8 @@ local SLEEP_DISTANCE = 120
 local cf, turn, v = CFrame.new, CFrame.Angles, Vector3.new
 local parts: { BasePart } = {}
 local frames: { CFrame } = {}
+local centers: { CFrame } = {}
+local stopGallery: (() -> ())? = nil
 
 type Piece = { slot: number, rest: CFrame, size: Vector3 }
 type Horse = {
@@ -66,6 +68,12 @@ local function clearHerd()
 		state.connection:Disconnect()
 		state.connection = nil
 	end
+	if stopGallery then
+		local stop = stopGallery
+		stopGallery = nil
+		pcall(stop)
+	end
+	table.clear(centers)
 	if state.folder then
 		state.folder:Destroy()
 		state.folder = nil
@@ -134,6 +142,7 @@ local function draw(horse: Horse, index: number)
 end
 
 local function tick(dt: number)
+	if state.folder and state.folder.Parent ~= workspace then clearHerd(); return end
 	if not state.folder or #parts == 0 or GuiService.ReducedMotionEnabled == true then return end
 	local camera = workspace.CurrentCamera
 	if camera and (camera.CFrame.Position - state.stableCFrame.Position).Magnitude > SLEEP_DISTANCE then return end
@@ -142,6 +151,9 @@ local function tick(dt: number)
 		horse.clock = (horse.clock + dt) % (horse.interval * #horse.stops)
 		draw(horse, index)
 	end
+	-- Every canonical pose has just been rebuilt. Apply a mesh's bounds
+	-- center once, in the moving joint's own frame.
+	for slot, center in centers do frames[slot] = frames[slot] * center end
 	workspace:BulkMoveTo(parts, frames, Enum.BulkMoveMode.FireCFrameChanged)
 end
 
@@ -199,6 +211,20 @@ local function buildHerd(stable: CFrame, village: any, worldId: string?, count: 
 	folder.Parent = workspace
 	state.folder = folder
 	state.connection = RunService.Heartbeat:Connect(tick)
+	-- Never wait for local art in the private state listener. Ownership can
+	-- change while require yields. Only the same live folder may install it.
+	if RunService.IsStudio and RunService:IsStudio() then
+		task.defer(function()
+			local ok, err = pcall(function()
+				local module = script.Parent:FindFirstChild("PaddockGallery")
+				if not module or state.folder ~= folder then return end
+				local gallery = require(module)
+				if state.folder ~= folder or folder.Parent ~= workspace then return end
+				stopGallery = gallery.start(folder, parts, frames, centers)
+			end)
+			if not ok then warn("[World] retaining simple paddock: " .. tostring(err)) end
+		end)
+	end
 end
 
 -- Called on every applied snapshot. Rebuilds only when the DISPLAYED count
@@ -226,7 +252,7 @@ function Paddock.update(snapshot: any)
 	local count = PaddockSpec.displayCount(tonumber(mine.horses))
 	local origin = CFrame.new(x * Config.TILE_STUDS, 0, y * Config.TILE_STUDS)
 	local stable = origin * CFrame.new(STABLE_AT) * CFrame.Angles(0, STABLE_YAW, 0)
-	if count == state.count and mine.id == state.villageId and myKingdomId == state.kingdomId
+	if state.folder and state.folder.Parent == workspace and count == state.count and mine.id == state.villageId and myKingdomId == state.kingdomId
 		and snapshot.world.id == state.worldId and stable == state.stableCFrame then
 		return
 	end
