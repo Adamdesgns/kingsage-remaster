@@ -28,7 +28,7 @@ for _, secrets in { {}, {KEY = "dev-secret-local-0001", BASE_URL = liveSecrets.B
 	check("invalid production credentials/origin refuse", Policy.resolve("production", false, "", secrets) == nil)
 end
 
-local function exercise(mode: string, isStudio: boolean)
+local function exercise(mode: string, isStudio: boolean, dropReply: boolean?)
 	local secretReads = 0
 	local requests = {}
 	local configToken, policyToken, secretsToken = {}, {}, {}
@@ -43,6 +43,7 @@ local function exercise(mode: string, isStudio: boolean)
 		JSONDecode = function(_self, value) return serde.decode("json", value) end,
 		RequestAsync = function(_self, options)
 			table.insert(requests, options)
+			if dropReply and #requests == 1 then error("lost launch reply") end
 			return { StatusCode = 200, Body = '{"ok":true}' }
 		end,
 	}
@@ -57,7 +58,7 @@ local function exercise(mode: string, isStudio: boolean)
 			game = { GetService = function(_self, name) return services[name] end },
 			script = { Parent = parent },
 			warn = function() end,
-			task = { wait = function() error("unexpected retry") end },
+			task = { wait = function(delay) assert(dropReply and delay == 1, "unexpected retry") end },
 			require = function(token)
 				if token == configToken then return config end
 				if token == policyToken then return Policy end
@@ -66,10 +67,23 @@ local function exercise(mode: string, isStudio: boolean)
 			end,
 		},
 	})()
+	if dropReply then
+		local answered = api.postFull("/api/roblox/commands", {
+			robloxUserId = -1, commandId = "scout-first", expectedWorldVersion = 2,
+			command = { type = "march.launch", payload = {
+				kind = "scout", fromVillageId = "home", targetVillageId = "salt", army = { scout = 1 },
+			} },
+		})
+		return answered, requests, secretReads
+	end
 	local answered = api.postFull("/api/roblox/session", { robloxUserId = 1 })
 	return answered, requests, secretReads
 end
 
+local retried, attempts = exercise("development", true, true)
+check("transport retries a dropped launch with the identical command ID and body",
+	retried and #attempts == 2 and attempts[1].Body == attempts[2].Body
+		and serde.decode("json", attempts[1].Body).commandId == "scout-first")
 local answered, sent, reads = exercise("development", true)
 check("real ApiClient development request is local", answered and #sent == 1 and sent[1].Url == "http://127.0.0.1:4178/api/roblox/session")
 check("real ApiClient never reads/sees the production credential in development", reads == 0 and sent[1].Headers["x-kingsage-key"] == "dev-secret-local-0001")

@@ -4,6 +4,15 @@
 
 [Production plan](2026-12-25-the-watch-at-saltmarsh.md) · [Practice playtest](kingsmarch-merlin-playtest.md) · [Gate register](2026-09-07-player-first-decisions.md)
 
+## Checkpoint after `a7b739e`
+
+**Lost scout reply.** A stale second tap could spend the last spy. In an isolated two-spy world, the first launch committed, all three answers were withheld, and a tap after the two-second receipt window hit a version conflict. The old correction generated a fresh launch. Five HTTP posts produced two departures. With the correction guard the fourth post receives the conflict, the player sees the changed roster and the server refuses to dispatch a second party. The first scout is on the road, one remains at home, and the other seat's private march list is empty.
+
+* Run `node --experimental-strip-types --test --test-name-pattern="lost scout" server/test/studio-drill.test.ts` from the project root. The regression drives the War buttons, actual command bridge, loopback HTTP and in-memory SQLite. Buttons, players, post-commit loss and the retry clock are simulated. The regular Studio exercise still starts with one spy.
+* Repeat `lune run roblox/scripts/war-table-check.luau`, `lune run roblox/scripts/order-feedback-check.luau` and `lune run roblox/scripts/connection-check.luau`. Check a stale second seat, roster replenishment, return, unrelated corrections and a new order after review. The Roblox server uses its own snapshots across the correction even when older clients omit their view. A client observation can only stop a launch. The world gets no roster observation or list of prior trips.
+* The comparison covers active marches and the 30 most recent completed private marches, keyed by home, destination, kind and owner. A diverted return on a different road may require another look. The guard cannot reconstruct an order that aged out of this history. There is no new durable intent ledger. The world service still owns the order, timing and receipt.
+* Native follow-up is in the [Studio handback](saltmarsh/HANDBACK.md). Inspect the route text with the phone viewport, and verify a scout away from home produces a return hint on a second tap. Studio transport, real devices and human comprehension remain open.
+
 ## Checkpoint after `02f361d`
 
 Use the [current handback](saltmarsh/HANDBACK.md) first. Keep both games private and reserve Studio once. This pass targets Elin's gate court, the first lesson a defender takes away, and the trip home.

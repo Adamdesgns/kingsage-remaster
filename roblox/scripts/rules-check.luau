@@ -158,6 +158,7 @@ do
 	local modules = {
 		Buildings = Buildings,
 		OrderFeedback = require("../src/shared/OrderFeedback"),
+		MarchBriefing = require("../src/shared/MarchBriefing"),
 		PracticeSiegeConfig = require("../src/shared/PracticeSiegeConfig"),
 		BattleConfig = {},
 		WorldSession = {

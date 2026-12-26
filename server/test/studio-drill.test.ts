@@ -70,6 +70,32 @@ test("drill refuses missing keys, occupied ports, real IDs, invalid IDs and lega
   assert.equal(new Set(Object.values(views).map(view => view.player.id)).size, 3);
 });
 
+test("a lost scout reply and stale tap send one spy even with a second available", async t => {
+  // Local fixture only. The public server still rejects every negative ID.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-25T08:00:00.413Z") });
+  class TwoScouts extends SharedWorldStore {
+    override acceptsRobloxUserId(value: unknown): value is number { return value === -1 || value === -2; }
+  }
+  const store = new TwoScouts(":memory:", { devSeedArmy: { scout: 2 }, devSeedBuildingLevel: 2 });
+  const app = createWorldHttpServer({ store, robloxKey: KEY, disableAi: true });
+  await new Promise<void>(ok => app.server.listen(0, "127.0.0.1", ok));
+  try {
+    const address = app.server.address();
+    assert.ok(address && typeof address !== "string");
+    const { stdout } = await promisify(execFile)("lune", [
+      "run", "roblox/scripts/studio-drill-check.luau", "http://127.0.0.1:" + address.port, "scout", "lost",
+    ], { cwd: ROOT, timeout: 60_000 });
+    assert.match(stdout, /PASS  three lost receipts, one departure/);
+    const own = store.getSnapshot(store.peekRobloxPlayer(-1)!);
+    const other = store.getSnapshot(store.peekRobloxPlayer(-2)!);
+    assert.equal(own.marches.length, 1);
+    assert.equal(own.marches[0].status, "outbound");
+    assert.equal(own.marches[0].army.scout, 1);
+    assert.equal(own.world.villages.find(v => v.id === own.kingdom.capitalVillageId)?.army.scout, 1);
+    assert.deepEqual(other.marches, []);
+  } finally { await app.close(); store.close(); }
+});
+
 for (const drill of ["steady", "levy"]) test(`simulated War tab, reversed rejoin and Take field with ${drill === "levy" ? "stale" : "current"} intel`, async t => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-25T08:00:00.413Z") });
   const app = await startStudioDrill(KEY, 0);

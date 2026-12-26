@@ -266,16 +266,35 @@ do
 	current()
 	assert(#requests == 0, "a held scouting order crossed a disconnect")
 	refresh()
+	-- The roster changed but enough spies remain for a second launch.
+	local withThree = assert(button("Scout")).click
+	home.army.scout = 2
+	withThree()
+	assert(#requests == 0 and messages[#messages]:find("Review"), "retired spy count dispatched a second party")
+	refresh()
 	press("Scout")
 	assert(#requests == 1 and requests[1].kind == "scout" and requests[1].targetVillageId == "unknown"
-		and requests[1].expectedOwner == "other" and requests[1].quantity == 1)
+		and requests[1].expectedOwner == "other" and requests[1].quantity == 1 and requests[1].expectedScouts == 2)
 	table.clear(requests)
 	harbor.kingdomId = "theirs"
 	press("Back")
 	press("Scout")
-	assert(#requests == 1 and requests[1].expectedOwner == "theirs")
+	assert(#requests == 1 and requests[1].expectedOwner == "theirs" and requests[1].expectedScouts == 2)
+	table.clear(requests)
+	local replenished = assert(button("Scout")).click
+	snapshot.marches = { { kind = "scout", id = "new-spy", kingdomId = "ours", status = "outbound",
+		fromVillageId = "home", targetVillageId = "unknown", arrivesAt = tostring(now + 12) } }
+	replenished()
+	assert(#requests == 0 and messages[#messages]:find("Review"), "a replacement spy hid a departure")
+	refresh()
+	assert(hasText("Scout party on the road"))
+	press("Scout")
+	assert(#requests == 1 and requests[1].expectedDepartures["new-spy"] and requests[1].expectedScouts == 2)
 	table.clear(requests)
 	home.army.scout = 0
+	refresh()
+	press("Scout")
+	assert(#requests == 0 and messages[#messages]:find("On the March"), "an outbound spy was treated as missing")
 	snapshot.marches = { { kind = "scout", kingdomId = "ours", status = "returning",
 		fromVillageId = "home", targetVillageId = "unknown", arrivesAt = tostring(now + 12) } }
 	press("Scout")
@@ -366,6 +385,25 @@ assert(button("9 march") and button("12 guard"), "Partial force did not preserve
 assert(button("Woods").Text:find("0:30", 1, true), "A ram left at home slowed the march")
 print("PASS  scout gate, target selection, half muster, home guard and woods ETA")
 
+-- Troops trained during a lost reply can restore the same force count.
+-- A new departure to this castle is still a reason to look again.
+do
+	local first = assert(button("Send now")).click
+	snapshot.marches = { { id = "another", kind = "attack", kingdomId = "ours", fromVillageId = "home",
+		targetVillageId = "salt", status = "complete" } }
+	refresh()
+	first()
+	assert(button("Review") and not button("Send now") and #requests == 0, "unseen attack kept prior approval")
+	snapshot.marches[1].status = "outbound"
+	snapshot.marches[1].army = { axe = 7 }
+	snapshot.marches[1].arrivesAt = tostring(now + 20)
+	refresh()
+	assert(hasText("Another force") and button("Review"))
+	press("Review")
+	refresh()
+	assert(button("Send now"), "an already reviewed march keeps resetting consent")
+	snapshot.marches = nil
+end
 -- A heartbeat preserves a valid confirmation. A different roster of the
 -- same size must invalidate it, even if the user still has nine fighters.
 refresh()

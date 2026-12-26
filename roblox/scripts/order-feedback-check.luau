@@ -15,6 +15,7 @@ local state = {
 }
 local posts, logs, replies = {}, {}, {} :: { any }
 local refetches, guid = 0, 0
+local now = 0
 local function log(line) table.insert(logs, line) end
 local owner = { kingdomId = "ours", robloxUserId = 1 }
 local modules: any = {
@@ -38,6 +39,7 @@ local stub = {
 }
 local service = luau.load(fs.readFile("roblox/src/server/CommandService.luau"), {
 	environment = {
+		os = { clock = function() return now end },
 		game = { GetService = function() return stub end }, script = { Parent = stub },
 		require = function(module) return module end, warn = log, print = log,
 	},
@@ -151,6 +153,47 @@ assert(not denied.ok and #logs == 1)
 assert(not logs[1]:find("salt") and not logs[1]:find("ours") and not logs[1]:find("theirs"))
 print("PASS  diagnostics record the result without naming the ruler, villages or private feedback")
 
+-- The server can learn about a departure before the client sees the
+-- replacement view. Enough scouts for another party does not imply consent.
+do
+	local scout = { kind = "scout", villageId = "home", targetVillageId = "salt", quantity = 1, expectedOwner = "theirs" }
+	army.scout = 1
+	for _, seen in { 2, 0, -1, "1", 1.25 } do
+		local order = table.clone(scout)
+		order.expectedScouts = seen
+		table.clear(posts)
+		replies = {accept}
+		local result = service.queue({Name="Commander"}, order)
+		assert(not result.ok and #posts == 0 and result.message:find("Review"), "stale scout count spent another spy")
+	end
+	scout.expectedScouts = 1
+	state.marches = { { kind="scout", kingdomId="ours", id="new", fromVillageId="home", targetVillageId="salt", status="complete" } }
+	for _, seen in { {}, {old=true}, {new=1}, "new" } do
+		scout.expectedDepartures = seen
+		table.clear(posts)
+		replies = {accept}
+		local stale = service.queue({Name="Commander"}, scout)
+		assert(not stale.ok and #posts == 0 and stale.message:find("Review"), "restored count bypassed review")
+	end
+	army.scout = 0
+	state.marches[1].status = "outbound"
+	scout.expectedDepartures = {}
+	table.clear(posts)
+	local missing = service.queue({Name="Commander"}, scout)
+	assert(not missing.ok and missing.message:find("Review") and #posts == 0, "the departed scout was treated as missing")
+	army.scout = 1
+	scout.expectedDepartures = {new=true}
+	table.clear(posts)
+	replies = {accept}
+	local fresh = service.queue({Name="Commander"}, scout)
+	assert(fresh.ok and #posts == 1 and posts[1].command.payload.army.scout == 1)
+	assert(posts[1].command.payload.expectedScouts == nil and posts[1].expectedScouts == nil)
+	assert(posts[1].command.payload.expectedDepartures == nil and posts[1].expectedDepartures == nil)
+	state.marches = nil
+	army.scout = nil
+	print("PASS  Scout honors the displayed count before the first post, and a newly reviewed spy may leave")
+end
+
 -- A conflict can mean that a different ruler now holds the target. A
 -- scout is a real troop even if the visible spy count has not changed.
 do
@@ -188,6 +231,67 @@ do
 	assert(service.queue(officer, scout).ok and service.queue(officer, scout).ok and #posts == 1)
 	target.kingdomId, army.scout = "theirs", nil
 	print("PASS  scouts stay bound to the observed owner on dispatch and corrective retries")
+end
+
+-- Two scouts at home. The first leaves, but the reply is lost. The
+-- two-second replay window cannot protect a stale second seat, or a
+-- retry after it expires but before the next heartbeat.
+do
+	local scout = { kind = "scout", villageId = "home", targetVillageId = "salt", quantity = 1, expectedOwner = "theirs" }
+	local original = modules.WorldSession.refetch
+	local old = { id = "prior", kingdomId = "ours", fromVillageId = "home", targetVillageId = "salt",
+		kind = "scout", status = "outbound", army = { scout = 1 } }
+	for _, scenario in { "late", "second", "returning", "complete", "replenished attack",
+		"known", "home again", "aged out", "other target", "other home", "other kind", "other ruler" } do
+		local officer, second = { Name = "Officer" }, { Name = "New seat" }
+		local intent = if scenario == "replenished attack" then watched else scout
+		local seen = table.clone(old)
+		seen.id = "unexpected"
+		local block = true
+		if scenario == "returning" or scenario == "complete" then seen.status = scenario
+		elseif scenario == "replenished attack" then seen.kind, seen.army = "attack", { axe = 8 }
+		elseif scenario == "known" then seen.id, seen.status, block = old.id, "returning", false
+		elseif scenario == "home again" or scenario == "aged out" then seen.id, seen.status, block = old.id, "complete", false
+		elseif scenario == "other target" then seen.targetVillageId, block = "south", false
+		elseif scenario == "other home" then seen.fromVillageId, block = "north", false
+		elseif scenario == "other kind" then seen.kind, block = "attack", false
+		elseif scenario == "other ruler" then seen.kingdomId, block = "theirs", false end
+		army.scout = 2
+		state.marches = if scenario == "aged out" then { seen } elseif seen.id == old.id then { old } else {}
+		table.clear(posts)
+		local pulls = 0
+		modules.WorldSession.refetch = function()
+			pulls += 1
+			state.world.version += 1
+			if scenario == "late" or scenario == "second" or scenario == "returning" then army.scout = 1 end
+			state.marches = if scenario == "aged out" then {} else { seen }
+		end
+		replies = {
+			function() return false, nil, "UNREACHABLE" end,
+			reject("WORLD_VERSION_CONFLICT", "Refresh."), accept,
+		}
+		local lost = service.queue(officer, intent)
+		assert(not lost.ok and lost.message == OrderFeedback.UNCERTAIN and pulls == 0)
+		assert(service.queue(officer, intent) == lost and #posts == 1)
+		local retry = if scenario == "second" then second else officer
+		if retry == officer then now += 2.1 end
+		local result = service.queue(retry, intent)
+		assert(posts[1].commandId ~= posts[2].commandId)
+		if block then
+			assert(not result.ok and result.message:find("Review") and #posts == 2 and pulls == 1,
+				scenario .. " resubmitted a newly visible march")
+			assert(service.queue(retry, intent) == result and #posts == 2)
+			now += 2.1
+			-- After review, a fresh order can send a matching party.
+			assert(service.queue(retry, intent).ok and #posts == 3)
+		else
+			assert(result.ok and #posts == 3, scenario .. " incorrectly suppressed the correction")
+		end
+		assert(posts[3].commandId ~= posts[2].commandId and posts[3].expectedWorldVersion == posts[2].expectedWorldVersion + 1)
+	end
+	modules.WorldSession.refetch = original
+	army.scout = nil
+	print("PASS  newly seen launches require review across lost replies, stale seats and returns; fresh and unrelated orders proceed")
 end
 
 local column = {

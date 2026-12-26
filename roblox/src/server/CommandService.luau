@@ -9,9 +9,8 @@
 --   2. same-intent window — an identical request within REPEAT_SECONDS of a
 --      completed one returns the first result instead of re-charging;
 --   3. commandId reuse inside ApiClient covers transport retries;
---   4. the version-conflict retry below NEVER fires for same-player repeats
---      (layers 1-2 catch those first) — it exists for cross-player version
---      bumps under the 10s heartbeat.
+--   4. a version-conflict correction gets a new commandId. A late tap
+--      or a second seat may have missed a launch in the private view.
 local HttpService = game:GetService("HttpService")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -72,6 +71,8 @@ type QueueRequest = {
 	musterDivisor: number?,
 	expectedArmy: { [string]: number }?,
 	expectedOwner: string?,
+	expectedScouts: number?,
+	expectedDepartures: { [string]: boolean }?,
 	expectedReport: string?,
 	expectedGuard: number?,
 	expectedTravelSeconds: number?,
@@ -201,6 +202,15 @@ local function findMarch(snapshot: any, marchId: string): any
 	return nil
 end
 
+-- The optional panel view can only veto an order. It never replaces the
+-- Roblox server's own before/after comparison or reaches the world service.
+local function roadFor(request: QueueRequest, kingdomId: string, marches: any)
+	local roads = MarchBriefing.departures(marches, kingdomId, request.villageId :: string, request.kind)
+	return roads[request.targetVillageId :: string]
+end
+
+local COPY_SENT = "Your marches changed. Review your orders before sending again."
+
 -- The scout report this player holds on a village, if any.
 local function reportFor(snapshot: any, villageId: string): any
 	for _, report in ((snapshot and snapshot.scoutReports) or {}) do
@@ -328,6 +338,11 @@ local function buildCommand(request: QueueRequest, snapshot: any, kingdomId: str
 		local from = findVillage(snapshot, villageId)
 		local quantity = math.clamp(math.floor(tonumber(request.quantity) or Buildings.SCOUT_PARTY), 1, 50)
 		local onHand = math.floor(tonumber(from and from.army and from.army.scout) or 0)
+		-- The owner's server view can advance before the replacement
+		-- War panel reaches the player. Only the displayed count was reviewed.
+		if request.expectedScouts ~= nil and request.expectedScouts ~= onHand then
+			return nil, nil, "Spy count changed. Review the road before sending another party."
+		end
 		if onHand < quantity then
 			return nil, nil, if onHand == 0
 				then "No scouts in this village — recruit some first."
@@ -682,6 +697,10 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 	if not command or not fingerprint then
 		return { ok = false, message = "That order made no sense." }
 	end
+	if (request.kind == "attack" or request.kind == "scout") and request.expectedDepartures ~= nil
+		and MarchBriefing.unseen(request.expectedDepartures, roadFor(request, identity.kingdomId, snapshot.marches)) then
+		return { ok = false, message = COPY_SENT }
+	end
 	-- Older callers do not supply an observed ruler. Pin the validated
 	-- target before posting, without changing the duplicate receipt key.
 	if request.kind == "scout" and request.expectedOwner == nil then
@@ -762,9 +781,9 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 		if body.type == "command.rejected" then
 			local code = body.payload.code
 			if code == "WORLD_VERSION_CONFLICT" and attempt == 1 then
-				-- Our snapshot went stale under the heartbeat (someone else
-				-- acted). Refresh and try once more; same-player double-taps
-				-- never reach here (layers 1-2).
+				-- The version bump could be our own earlier order. Keep the
+				-- private list from the snapshot used for the first post.
+				local previousMarches = snapshot.marches or {}
 				WorldSession.refetch(player)
 				if not stillConnected() then
 					result = { ok = false, message = COPY_CONNECTION_CHANGED }
@@ -792,6 +811,12 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 					local _, refreshed, reason = buildCommand(request, snapshot, identity.kingdomId)
 					if refreshed ~= fingerprint then
 						result = { ok = false, message = reason or COPY_KEPT_CHANGING }
+						break
+					end
+					local before = roadFor(request, identity.kingdomId, previousMarches)
+					local refreshedRoad = roadFor(request, identity.kingdomId, snapshot.marches)
+					if MarchBriefing.unseen(if before then before.seen else {}, refreshedRoad) then
+						result = { ok = false, message = COPY_SENT }
 						break
 					end
 				end

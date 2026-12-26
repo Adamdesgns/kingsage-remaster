@@ -12,6 +12,9 @@ end
 local players = { PlayerAdded = signal(), PlayerRemoving = signal(), GetPlayers = function() return {} end }
 local remotes, delivered, posts = {}, {}, {}
 local receipt
+local lost, clock = drill == "lost", 0
+local firstBody: string? = nil
+local withheld = 0
 local function instance()
 	local obj = {
 		Fire = function() end,
@@ -45,7 +48,15 @@ local services = {
 			assert(req.Method == "POST" and req.Url:sub(1, #prefix) == prefix)
 			if req.Url == base .. "/api/roblox/commands" then table.insert(posts, serde.decode("json", req.Body)) end
 			local res = net.request({ url = req.Url, method = req.Method, headers = req.Headers, body = req.Body })
-			if req.Url == base .. "/api/roblox/commands" then receipt = serde.decode("json", res.body) end
+			if req.Url == base .. "/api/roblox/commands" then
+				receipt = serde.decode("json", res.body)
+				if lost and #posts <= 3 then
+					firstBody = firstBody or req.Body
+					assert(req.Body == firstBody and receipt.type == "command.accepted")
+					withheld += 1
+					error("Simulated reply loss after commit")
+				end
+			end
 			return { StatusCode = res.statusCode, Body = res.body }
 		end,
 	},
@@ -66,11 +77,15 @@ local environment = {
 	task = {
 		-- Run the actual join callbacks, leaving the repeating heartbeat parked.
 		spawn = function(fn, ...) if select("#", ...) > 0 then fn(...) end end,
-		wait = function() error("unexpected retry") end,
+		wait = function(seconds)
+			assert(lost and (seconds == 1 or seconds == 2), "unexpected retry")
+			clock += seconds
+		end,
 	},
 	require = function(name) return assert(modules[name], name) end,
 	print = function() end, warn = function() end,
 }
+if lost then environment.os = { clock = function() return clock end } end
 local function load(folder, names)
 	for _, name in names do
 		modules[name] = luau.load(fs.readFile("roblox/src/" .. folder .. "/" .. name .. ".luau"), { environment = environment })()
@@ -88,6 +103,9 @@ local function join(id)
 end
 local a, b
 if phase == "scout" then a, b = join(-1), join(-2) else b, a = join(-2), join(-1) end
+-- The second join can itself advance the world. Drop the reply only
+-- after the first player has a current panel to dispatch from.
+if lost then assert(modules.WorldSession.refetch(a)) end
 local here, there = delivered[a].kingdom.capitalVillageId, delivered[b].kingdom.capitalVillageId
 assert(here ~= there)
 assert(not queue(a, { kind = "scout", villageId = there, targetVillageId = here, robloxUserId = -2 }).ok and #posts == 0)
@@ -192,8 +210,31 @@ if phase == "contact" or phase == "recover" then
 		assert(feedback.ok)
 	end
 else
-	local target = delivered[b].kingdom.name
+	local target
+	for _, village in snapshot.world.villages do
+		if village.id == there then target = village.name; break end
+	end
+	assert(target, "missing target")
 	local again = press(if phase == "scout" then "Scout" else "Plan", target)
+	if lost then
+		assert(not result.ok and feedback.message == modules.OrderFeedback.UNCERTAIN and clock == 3)
+		assert(withheld == 3 and receipt.type == "command.accepted", tostring(receipt.payload.code))
+		assert(posts[1].command.payload.targetVillageId == there, "wrong scout target")
+		assert(#posts == 3 and #delivered[a].marches == 0 and #delivered[b].marches == 0)
+		again()
+		assert(#posts == 3 and not result.ok)
+		clock += 2.1 -- Beyond receipt reuse, still before the normal poll.
+		again()
+		assert(#posts == 4 and posts[4].commandId ~= posts[1].commandId,
+			string.format("%d posts, %s, %s, %d orders", #posts, tostring(receipt.payload.code), tostring(feedback.message), #delivered[a].marches))
+		assert(receipt.payload.code == "WORLD_VERSION_CONFLICT" and not result.ok and feedback.message:find("Review"))
+		assert(#delivered[a].marches == 1 and #delivered[b].marches == 0)
+		latest.snapshot = delivered[a]
+		refresh()
+		assert(hasText("Scout party on the road"))
+		print("PASS  three lost receipts, one departure, visible review and no second dispatch")
+		return
+	end
 	if phase == "attack" then
 		assert(snapshot.scoutReports[1].targetVillageId == there and #delivered[b].scoutReports == 0)
 		press("Woods")

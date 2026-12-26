@@ -38,6 +38,40 @@ function MarchBriefing.window(report: any, now: number, parse: (string?) -> numb
 	return string.format("%d–%ds", math.floor(early - now), math.ceil(late - now))
 end
 
+-- Only this owner's marches on the reviewed road. Keep recent completed
+-- trips as well, so a return to the previous troop count cannot hide a
+-- departure. Advancing phase or aging out of history adds no new trip.
+type Orders = { [string]: boolean }
+type Road = { seen: Orders, travelling: number }
+function MarchBriefing.departures(marches: any, kingdom: string, home: string, kind: string): { [string]: Road }
+	local roads: { [string]: Road } = {}
+	for _, march in marches or {} do
+		local target = march.targetVillageId
+		if march.kingdomId ~= kingdom or march.fromVillageId ~= home or march.kind ~= kind
+			or typeof(target) ~= "string" or typeof(march.id) ~= "string" then continue end
+		local road = roads[target]
+		if not road then
+			road = { seen = {}, travelling = 0 }
+			roads[target] = road
+		end
+		road.seen[march.id] = true
+		if march.status == "outbound" or march.status == "returning" or march.status == "awaiting_battle" then
+			road.travelling += 1
+		end
+	end
+	return roads
+end
+
+function MarchBriefing.unseen(known: Orders, current: Road?): boolean
+	if typeof(known) ~= "table" then return true end
+	if current then
+		for id in current.seen do
+			if known[id] ~= true then return true end
+		end
+	end
+	return false
+end
+
 -- Bind consent to the actual column, not a changing countdown. Roster keys
 -- are sorted so a new snapshot can reorder its fields without losing consent.
 function MarchBriefing.recallKey(march: any): string

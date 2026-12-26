@@ -1013,11 +1013,13 @@ local orders = {
 	target = nil :: string?, route = "road", size = 1, scrollTop = false,
 	army = nil :: { [string]: number }?, armedAt = 0,
 	reviewOwner = nil :: string?, reviewReport = nil :: string?, reviewEta = 0, reviewGuard = 0,
+	reviewDepartures = {} :: { [string]: boolean },
 }
 local rideWithNobles = false
 
 local function disarmAttack()
 	orders.army = nil
+	orders.reviewDepartures = {}
 end
 
 local function selectTarget(id: string?)
@@ -1713,6 +1715,7 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 	local snapshot = latest.snapshot
 	local kingdomId = myKingdomId()
 	nextRecallChange = math.huge
+	if not kingdomId then return end
 	local order = 0
 	local function nextOrder(): number
 		order += 1
@@ -1786,6 +1789,12 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 	local scoutsOnHand = math.floor(tonumber(village.army and village.army.scout) or 0)
 	-- A scout rides immediately. A queued tap on a retired row must not
 	-- send a real spy to a new ruler or survive a reconnect.
+	local scoutRoads = MarchBriefing.departures(snapshot.marches, kingdomId, villageId, "scout")
+	local function scoutNote(id: string): string
+		local road = scoutRoads[id]
+		if not road or road.travelling == 0 then return "" end
+		return if road.travelling == 1 then "\nScout party on the road" else "\n" .. road.travelling .. " scout parties on the road"
+	end
 	local scoutRevision = connectionRevision
 	local function scout(id: string, ownerId: string)
 		if scroll.Parent ~= tablePanel or not inTableView or activeTab ~= "war" or practiceOpen
@@ -1796,19 +1805,33 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 			toast("The map changed. Review the target before scouting.", false)
 			return
 		end
-		if (tonumber(home.army and home.army.scout) or 0) < Buildings.SCOUT_PARTY then
+		local available = math.floor(tonumber(home.army and home.army.scout) or 0)
+		if available < Buildings.SCOUT_PARTY then
 			for _, march in latest.snapshot.marches or {} do
-				if march.kind == "scout" and march.status == "returning" and march.fromVillageId == villageId
+				if march.kind == "scout" and (march.status == "returning" or march.status == "outbound")
+					and march.fromVillageId == villageId
 					and march.kingdomId == myKingdomId() then
-					toast("No spies here yet. Check On the March for their return.", false)
+					toast("Spies are away. Check On the March for their return.", false)
 					return
 				end
 			end
 			toast("Train spies at the Barracks with a Stable standing.", false)
 			return
 		end
+		if available ~= scoutsOnHand then
+			toast("Spy count changed. Review the road before sending another party.", false)
+			buildTablePanel()
+			return
+		end
+		local known = if scoutRoads[id] then scoutRoads[id].seen else {}
+		local current = MarchBriefing.departures(latest.snapshot.marches, kingdomId, villageId, "scout")
+		if MarchBriefing.unseen(known, current[id]) then
+			toast("Scout movements changed. Review your orders first.", false)
+			buildTablePanel()
+			return
+		end
 		invokeQueue({ kind = "scout", villageId = villageId, targetVillageId = id, quantity = Buildings.SCOUT_PARTY,
-			expectedOwner = ownerId })
+			expectedOwner = ownerId, expectedScouts = scoutsOnHand, expectedDepartures = known })
 	end
 
 	local targets: { any } = {}
@@ -1832,7 +1855,7 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 		sectionHeader(scroll, nextOrder(), string.upper(tostring(selected.name)) .. "  ·  " .. math.round(distance) .. " TILES")
 		local targetOwner = tostring(selected.kingdomId)
 		local owner = kingdomNameFor(targetOwner)
-		dualActionRow(scroll, nextOrder(), owner, {
+		dualActionRow(scroll, nextOrder(), owner .. "  ·  Spies at home " .. scoutsOnHand .. scoutNote(targetId), {
 			label = "Scout", color = Color3.fromRGB(62, 92, 138), onClick = function() scout(targetId, targetOwner) end,
 		}, {
 			label = "Back", color = Color3.fromRGB(68, 64, 58), onClick = function() selectTarget(nil) end,
@@ -1864,10 +1887,15 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 
 			local eta = if not forecast then 0 elseif orders.route == "road" then forecast.road else forecast.woods
 			local reportId = tostring(report.id)
+			local road = MarchBriefing.departures(snapshot.marches, kingdomId, villageId, "attack")[targetId]
+			if road and road.travelling > 0 then
+				noteRow(scroll, nextOrder(), "Another force is on this route. Check On the March before sending more.", 44)
+			end
 			if fighters < 1 or not forecast or (orders.army and
 				(Buildings.armyKey(orders.army) ~= Buildings.armyKey(army) or os.clock() - orders.armedAt >= 8
 				or orders.reviewOwner ~= targetOwner or orders.reviewReport ~= reportId
-				or orders.reviewEta ~= eta or orders.reviewGuard ~= total - fighters)) then
+				or orders.reviewEta ~= eta or orders.reviewGuard ~= total - fighters
+				or MarchBriefing.unseen(orders.reviewDepartures, road))) then
 				disarmAttack()
 			end
 			if fighters > 0 and forecast then
@@ -1901,6 +1929,7 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 							orders.army, orders.armedAt = army, os.clock()
 							orders.reviewOwner, orders.reviewReport = targetOwner, reportId
 							orders.reviewEta, orders.reviewGuard = eta, total - fighters
+							orders.reviewDepartures = if road then road.seen else {}
 							buildTablePanel()
 							task.delay(8.05, function()
 								if inTableView and orders.army == army then
@@ -1910,13 +1939,13 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 							end)
 							return
 						end
-						local expected = reviewedArmy
+						local expected, seen = reviewedArmy, orders.reviewDepartures
 						disarmAttack()
 						invokeQueue({
 							kind = "attack", villageId = villageId, targetVillageId = targetId, plan = table.clone(attackPlan),
 							withNobles = conquering, musterDivisor = divisor, route = orders.route, expectedArmy = expected,
 							expectedOwner = targetOwner, expectedReport = report.id, expectedGuard = total - fighters,
-							expectedTravelSeconds = eta,
+							expectedTravelSeconds = eta, expectedDepartures = seen,
 						})
 						buildTablePanel()
 					end)
@@ -1952,7 +1981,7 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 			local targetId, targetOwner = tostring(target.id), tostring(target.kingdomId)
 			local scouted = reportFor(targetId) ~= nil
 			local text = string.format("%s\n%d tiles  ·  %s", tostring(target.name), math.round(tileDistance(village, target)),
-				if scouted then "Scouted" else "Unknown")
+				if scouted then "Scouted" else "Unknown") .. scoutNote(targetId)
 			local row = dualActionRow(scroll, nextOrder(), text, {
 				label = "Scout", color = Color3.fromRGB(62, 92, 138), onClick = function() scout(targetId, targetOwner) end,
 			}, {
