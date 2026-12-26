@@ -19,6 +19,7 @@
 -- randomness from the battle's own seed, so everyone watching sees the same
 -- fight without a byte of syncing.
 local Players = game:GetService("Players")
+local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
@@ -80,6 +81,9 @@ local state: {
 	elapsed: number,
 	rallySquadId: string?,
 	rallyCharacter: Model?,
+	orderViewer: string?,
+	observedOrders: number?,
+	dipAt: number?,
 }? = nil
 
 local function seedNumber(seed: string): number
@@ -404,6 +408,17 @@ local function tick(dt: number)
 		end
 	end
 
+	-- The leading standard salutes the whole army's orders. No destination
+	-- or squad is implied. Pivot at the foot, leaving the marching root intact.
+	local dip: CFrame? = nil
+	if scene.dipAt then
+		local phase = (scene.elapsed - scene.dipAt) / 0.8
+		if phase >= 1 or scene.status ~= "open" or GuiService.ReducedMotionEnabled then
+			scene.dipAt = nil
+		else
+			dip = CFrame.Angles(0, 0, math.rad(26) * math.sin(math.pi * phase) ^ 2)
+		end
+	end
 	for _, banner in scene.banners do
 		local followed = false
 		for _, block in scene.blocks do
@@ -421,9 +436,10 @@ local function tick(dt: number)
 				end
 			end
 		end
+		local pose = if dip and banner.squadId == "vanguard" then banner.root * dip else banner.root
 		for index, part in banner.parts do
 			table.insert(parts, part)
-			table.insert(cframes, banner.root * banner.offsets[index])
+			table.insert(cframes, pose * banner.offsets[index])
 		end
 	end
 
@@ -546,6 +562,30 @@ function BattleScene.renderedCount(): number
 	return state and state.rendered or 0
 end
 
+-- Only the participating kingdoms receive this aggregate. Seed silently
+-- on entry and reconnect. A batch of orders carries one signal, never a
+-- replay of earlier taps or a speculative reaction to a local request.
+function BattleScene.observeOrders(battle: any, viewer: string?): number?
+	local scene = state
+	if not scene then return nil end
+	if not viewer or not battle or scene.battleId ~= battle.id or scene.status ~= "open"
+		or battle.status ~= "open" or scene.resolvedApplied
+		or (battle.attackerKingdomId ~= viewer and battle.defenderKingdomId ~= viewer) then
+		scene.orderViewer, scene.observedOrders, scene.dipAt = nil, nil, nil
+		return nil
+	end
+	local count = battle.acceptedOrders
+	if typeof(count) ~= "number" or count % 1 ~= 0 or count < 0 or count > BattleConfig.ORDER_CAP then return nil end
+	local previous = scene.observedOrders
+	if scene.orderViewer ~= viewer or not previous then
+		scene.orderViewer, scene.observedOrders, scene.dipAt = viewer, count, nil
+	elseif count > previous then
+		scene.observedOrders = count
+		if not scene.dipAt and not GuiService.ReducedMotionEnabled then scene.dipAt = scene.elapsed end
+	end
+	return scene.observedOrders
+end
+
 function BattleScene.stop()
 	local scene = state
 	state = nil
@@ -656,6 +696,9 @@ function BattleScene.start(battle: any, village: any): boolean
 		elapsed = 0,
 		rallySquadId = nil,
 		rallyCharacter = nil,
+		orderViewer = nil,
+		observedOrders = nil,
+		dipAt = nil,
 	}
 	state.connection = RunService.Heartbeat:Connect(tick)
 

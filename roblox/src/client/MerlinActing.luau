@@ -14,7 +14,12 @@ local still: {[string]: boolean} = {Boot=true, Robe=true, Hem=true, Coat=true, B
 local book: {[string]: boolean} = {Pages=true, LeatherCover=true, BookHand=true}
 local staff: {[string]: boolean} = {RowanStaff=true, BrassBand=true, Fork=true, Amber=true}
 
+type PoseSet = {
+	whole: {BasePart}, parts: {BasePart}, localPose: {CFrame}, frames: {CFrame},
+	originals: {BasePart}, offsets: {CFrame},
+}
 type Rig = {
+	gallery: any?, display: PoseSet?,
 	model: Model, detail: Model, anchor: CFrame, prompt: ProximityPrompt,
 	whole: {BasePart}, parts: {BasePart}, rest: {CFrame}, localPose: {CFrame}, frames: {CFrame},
 	sleeve: BasePart, shoulder: Vector3, elbow: Vector3, reach: number, radius: number,
@@ -97,6 +102,9 @@ local function openBook(rig: Rig, arm: CFrame, lift: number)
 		else
 			part.CFrame = at
 		end
+		-- The sculpted sleeve includes its own folded cuff. This also
+		-- handles a swap that completed while the book was already open.
+		if name == "Cuff" and rig.display then part.Transparency = 1 end
 	end
 	-- Extend the lining as the wrist rolls over the square sleeve end.
 	local cuff = rig.anchor * arm * rig.cuff * cf(0,0,0.13 - 0.20 * ease(lift/0.24))
@@ -144,7 +152,11 @@ local function pose(rig: Rig, world: Workspace, eye: Vector3, watch: boolean, dt
 	rig.page += math.clamp(read - rig.page, -1.8 * step, 1.4 * step)
 	rig.alarm += ((if watch then 1 else 0) - rig.alarm) * blend * (if watch then 0.60 else 0.35)
 	local alarm = rig.alarm
+	-- Lean over the open pages as the chin dips, keeping the beard
+	-- clear of the collar. A level or upward glance stays at the pivot.
+	local bend = math.max(0, rig.pitch)
 	local head = neck * turn(0, rig.yaw, 0) * turn(rig.pitch, 0, 0) * neck:Inverse()
+		* cf(-0.23*bend, 0, 0.86*bend)
 	-- Raise the closed book clear of the mantle before unfolding. Reverse
 	-- the same motion from any point when a visitor or the watch interrupts.
 	local lift = ease(rig.page / 0.74)
@@ -157,11 +169,16 @@ local function pose(rig: Rig, world: Workspace, eye: Vector3, watch: boolean, dt
 	local a, b = rig.shoulder, hand.Position
 	local axis, span = (b-a).Unit, (b-a).Magnitude
 	local along = (rig.reach^2 - rig.radius^2 + span^2) / (2 * span)
-	local bend = rig.elbow - a
-	local normal = (bend - axis * bend:Dot(axis)).Unit
+	local elbowBend = rig.elbow - a
+	local normal = (elbowBend - axis * elbowBend:Dot(axis)).Unit
 	local joint = a + axis * along + normal * math.sqrt(math.max(0, rig.reach^2 - along^2))
-	for i, part in rig.parts do
-		local name, rest = part.Name, rig.localPose[i]
+	local costume = rig.display
+	local display = costume or rig
+	for i, visible in display.parts do
+		-- Preserve each joint identity, especially the two sleeves. A
+		-- bounds offset belongs to the final pose, never the arm solver.
+		local part = if costume then costume.originals[i] else visible
+		local name, rest = part.Name, display.localPose[i]
 		local relative
 		if part == rig.sleeve then relative = CFrame.lookAt((a + joint)/2, joint)
 		elseif name == "Forearm" then relative = CFrame.lookAt((joint + b)/2, b)
@@ -170,9 +187,11 @@ local function pose(rig: Rig, world: Workspace, eye: Vector3, watch: boolean, dt
 		elseif name == "Sleeve" then relative = arm * rest
 		elseif book[name] then relative = pages * rest
 		else relative = head * rest end
-		rig.frames[i] = rig.anchor * relative
+		local offset = costume and costume.offsets[i]
+		local frame = rig.anchor * relative
+		display.frames[i] = if offset then frame * offset else frame
 	end
-	world:BulkMoveTo(rig.parts, rig.frames, Enum.BulkMoveMode.FireCFrameChanged)
+	world:BulkMoveTo(display.parts, display.frames, Enum.BulkMoveMode.FireCFrameChanged)
 	openBook(rig, arm, lift)
 end
 
@@ -195,6 +214,15 @@ local function restore(part: BasePart, model: Model, detail: Model, rest: CFrame
 end
 
 function Acting.start(run: RunService, world: Workspace, details: {[string]: Model}, player: Player, current: () -> any)
+	-- Optional Studio artwork never waits for a module on the live path.
+	local gallery: any = nil
+	if run.IsStudio and run:IsStudio() then
+		local module = script.Parent:FindFirstChild("MerlinGallery")
+		if module then
+			local ok, loader = pcall(require, module)
+			if ok and type(loader) == "table" and type(loader.start) == "function" then gallery = loader end
+		end
+	end
 	local active: Rig? = nil
 	local seen, mine, watch = nil :: any, nil :: any, false
 	local function clear()
@@ -202,6 +230,7 @@ function Acting.start(run: RunService, world: Workspace, details: {[string]: Mod
 		active, seen, mine, watch = nil, nil, nil, false
 		if old then
 			trimBook(old, 0)
+			if old.gallery then pcall(old.gallery.stop) end
 			for i, part in old.parts do pcall(restore, part, old.model, old.detail, old.rest[i]) end
 		end
 	end
@@ -222,7 +251,7 @@ function Acting.start(run: RunService, world: Workspace, details: {[string]: Mod
 				or (mantle.CFrame.Position - root.CFrame.Position).Magnitude > 55
 				or (mantle.CFrame.Position - camera.CFrame.Position).Magnitude > 80 then continue end
 			local rig = active
-			if rig and (rig.detail ~= detail or rig.model ~= model or rig.prompt.Parent ~= mantle or rig.anchor ~= mantle.CFrame) then
+			if rig and (rig.detail ~= detail or rig.model ~= model or rig.prompt.Parent ~= mantle or model.PrimaryPart ~= mantle or rig.anchor ~= mantle.CFrame) then
 				clear()
 				rig = nil
 			end
@@ -238,12 +267,28 @@ function Acting.start(run: RunService, world: Workspace, details: {[string]: Mod
 				rig = rigFor(detail, model, mantle)
 				if not rig then return end
 				active = rig
+				if gallery then
+					local ok, session = pcall(gallery.start, rig)
+					if ok then rig.gallery = session end
+				end
 			end
-			for _, part in rig.whole do
+			local display = rig.display or rig
+			for _, part in display.whole do
 				if part.Parent ~= model or not part.Anchored then clear(); return end
 			end
 			for _, part in rig.leaves do
 				if part.Parent ~= rig.paper or not part.Anchored then clear(); return end
+			end
+			-- Only this validated heartbeat may exchange art. The async
+			-- worker never parents anything, even on a delayed completion.
+			if rig.gallery and not rig.display and rig.gallery.ready then
+				local success, visible = pcall(rig.gallery.install)
+				if success and visible then
+					rig.display = visible
+				else
+					pcall(rig.gallery.stop)
+					rig.gallery = nil
+				end
 			end
 			local head = character and character:FindFirstChild("Head")
 			local eye = if head and head:IsA("BasePart") then head.CFrame.Position else root.CFrame.Position + v(0,1.5,0)

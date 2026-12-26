@@ -177,7 +177,7 @@ local function closed()
 	for _,part in made do assert(not live(part), "stale prop") end
 end
 local function contact()
-	assert(actor.Mantle.CFrame == base and prompt.Parent == actor.Mantle and prompt.MaxActivationDistance == 9)
+	assert(actor.Mantle.CFrame == base and prompt.Parent == actor.Mantle and prompt.MaxActivationDistance == 11.5)
 	for part, pose in rest do
 		if part.Name == "Boot" or part.Name == "Robe" then assert(part.CFrame == pose) end
 	end

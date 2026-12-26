@@ -330,17 +330,20 @@ local function renderStreetscape(model: Model, origin: CFrame): number
 			CFrame.new(0, 0.22, side * 12), PALETTE.pathEdge, MATERIAL.dirt)
 	end
 
-	-- A cart leaves a pair of faint parallel tracks, bending around
-	-- foot traffic. Keep the marks just above the existing cobbles.
+	-- The gate cart has turned west to unload at the market. The two
+	-- wheels straddle Elin's post and stop short of the first planter.
+	-- Keep the marks just above both the court and the central street.
 	for index, rut in {
-		{ -0.5, 155, 42, 1.5 }, { 0.6, 105, 48, -3.0 },
+		{ -6, 154, 40, 18 }, { 0.6, 105, 48, -3.0 },
 		{ 1.2, 64, 26, 1.7 }, { -0.8, -79, 63, -1.5 },
 	} do
 		local root = CFrame.new(rut[1], 0.577, rut[2]) * CFrame.Angles(0, math.rad(rut[4]), 0)
+		local wear = if index == 1 then PALETTE.cobbleDark:Lerp(PALETTE.pathEdge, 0.55)
+			else PALETTE.cobbleLight:Lerp(PALETTE.cobbleDark, 0.4)
 		for _, side in { -1, 1 } do
 			local mark = addDetail("WheelRut" .. index, Vector3.new(0.062, 0.66, rut[3]),
 				root * CFrame.new(side * 2.45, 0, 0) * CFrame.Angles(0, 0, math.rad(90)),
-				PALETTE.cobbleLight:Lerp(PALETTE.cobbleDark, 0.4), MATERIAL.road)
+				wear, MATERIAL.road)
 			mark.Shape = Enum.PartType.Cylinder
 		end
 	end
@@ -382,28 +385,35 @@ local function renderStreetscape(model: Model, origin: CFrame): number
 	} do
 		addDetail("StreetPlanter", Vector3.new(5.2, 1.3, 5.2),
 			CFrame.new(position.X, 0.65, position.Z), PALETTE.stoneWarm, MATERIAL.stone)
-		local shrub = addDetail("StreetShrub", Vector3.new(4.2 + index % 2, 3.6, 4.2 + index % 2),
-			CFrame.new(position.X, 2.6, position.Z),
-			if index % 3 == 0 then PALETTE.moss else PALETTE.foliage, MATERIAL.grass)
+		-- Low, wind-shaped clumps leave a view of the seated court.
+		-- Each leans a little up the street and roots in the stone trough.
+		local high = if index <= 2 then 3.2 elseif index <= 4 then 2.8 else 2.15
+		local hand = if index % 2 == 0 then -1 else 1
+		local crown = CFrame.new(position.X - 0.4 * hand, 1 + high/2, position.Z + 0.24)
+		local shrub = addDetail("StreetShrub", Vector3.new(4.15, high, 4.9 - 0.15 * index),
+			crown * CFrame.Angles(-0.16, 0.21 * hand, -0.08 * hand),
+			if hand == 1 then PALETTE.moss else PALETTE.foliage, MATERIAL.grass)
 		shrub.Shape = Enum.PartType.Ball
-		local sideOffset = if index % 2 == 0 then -1.5 else 1.5
-		local shrubCluster = addDetail("StreetShrubCluster", Vector3.new(3.1, 2.8, 3.1),
-			CFrame.new(position.X + sideOffset, 2.9, position.Z + sideOffset * 0.45),
-			if index % 3 == 0 then PALETTE.foliage else PALETTE.moss, MATERIAL.grass)
-		shrubCluster.Shape = Enum.PartType.Ball
+		local clusterHeight = high * (if hand == 1 then 0.64 else 0.82)
+		local cluster = addDetail("StreetShrubCluster", Vector3.new(2.85, clusterHeight, 3.6),
+			CFrame.new(position.X + 1.24 * hand, 1 + clusterHeight/2, position.Z - 0.74)
+				* CFrame.Angles(-0.13, -0.4 * hand, 0.2 * hand),
+			if hand == 1 then PALETTE.foliage else PALETTE.moss, MATERIAL.grass)
+		cluster.Shape = Enum.PartType.Ball
 	end
 
-	-- Two inward-facing benches make the keep court feel used while keeping the
-	-- full central aisle clear for the WarTable route and interaction prompts.
+	-- Someone pulled the east bench round to hear Merlin through
+	-- the gap in the rails. Turn the whole frame about its centre.
 	for _, side in { -1, 1 } do
-		local x = side * 33
+		local bench = if side == 1 then CFrame.new(33, 0, 66) * CFrame.Angles(0, math.rad(8), 0)
+			else CFrame.new(-33, 0, 69)
 		addDetail("CourtBenchSeat", Vector3.new(2.5, 0.8, 9),
-			CFrame.new(x, 2.1, 69), PALETTE.timberLight, MATERIAL.timber)
+			bench * CFrame.new(0, 2.1, 0), PALETTE.timberLight, MATERIAL.timber)
 		addDetail("CourtBenchBack", Vector3.new(0.8, 3.2, 9),
-			CFrame.new(x + side * 1.1, 3.4, 69), PALETTE.timber, MATERIAL.timber)
+			bench * CFrame.new(side * 1.1, 3.4, 0), PALETTE.timber, MATERIAL.timber)
 		for _, zOffset in { -3.2, 3.2 } do
 			addDetail("CourtBenchLeg", Vector3.new(1.1, 2, 1.1),
-				CFrame.new(x, 1, 69 + zOffset), PALETTE.timberDark, MATERIAL.timber)
+				bench * CFrame.new(0, 1, zOffset), PALETTE.timberDark, MATERIAL.timber)
 		end
 	end
 
@@ -601,9 +611,14 @@ local function renderShellWalls(model: Model, origin: CFrame, detailed: boolean)
 			{ "LaneNorth", Vector3.new(170, 0.5, 11), Vector3.new(0, 0.31, -94) },
 			{ "RampartLane", Vector3.new(110, 0.5, 9), Vector3.new(-88, 0.31, 130) },
 		}
+		-- Ochre traffic stains at the market give way to cooler cut
+		-- stone under the keep. The road surface itself stays continuous.
 		for _, path in paving do
+			local tint = if path[1] == "GateCourt" then PALETTE.cobbleDark:Lerp(PALETTE.road, 0.62)
+				elseif path[1] == "KeepPlaza" then PALETTE.road:Lerp(PALETTE.roofSlate, 0.54)
+				else PALETTE.cobbleDark
 			local lane = WorldStyle.part(path[1] :: string, path[2] :: Vector3,
-				origin * CFrame.new(path[3] :: Vector3), model, PALETTE.cobbleDark, MATERIAL.road)
+				origin * CFrame.new(path[3] :: Vector3), model, tint, MATERIAL.road)
 			lane.CastShadow = false
 		end
 		renderStreetscape(model, origin)

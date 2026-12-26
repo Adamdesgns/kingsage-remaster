@@ -5,6 +5,20 @@ local TweenService = game:GetService("TweenService")
 local Effigy = {}
 local NAME = "MerlinPortrait"
 
+-- A story can open one frame before the street animation relinquishes
+-- its Studio meshes. Clone the original parts so this portrait never
+-- shares an editable mesh whose lifetime belongs to another view.
+local function originals(source: Model): any
+	local face = source:FindFirstChild("Face")
+	if not face or not face:IsA("MeshPart") then return nil end
+	local ok, record = pcall(function()
+		if not game:GetService("RunService"):IsStudio() then return nil end
+		local module = script.Parent:FindFirstChild("MerlinGallery")
+		return if module then require(module).originals(source) else nil
+	end)
+	return if ok then record else nil
+end
+
 function Effigy.mount(parent: Frame, source: Model?, casting: boolean)
 	local previous = parent:FindFirstChild(NAME)
 	if previous and previous:IsA("ViewportFrame") then previous:Destroy() end
@@ -23,16 +37,17 @@ function Effigy.mount(parent: Frame, source: Model?, casting: boolean)
 	view.LightDirection = Vector3.new(0.55, -0.6, -1).Unit
 
 	local amber: BasePart? = nil
-	for _, item in source:GetChildren() do
-		if not item:IsA("BasePart") or not item.Archivable
-			or item.Transparency >= 1 or item.LocalTransparencyModifier >= 1 then
-			continue
-		end
+	local record = originals(source)
+	for _, item in (if record then record.whole else source:GetChildren()) do
+		if not item:IsA("BasePart") or not item.Archivable or item.Transparency >= 1 then continue end
+		local fade = if record and item == source.PrimaryPart then record.fade else item.LocalTransparencyModifier
+		if fade >= 1 then continue end
 		local copy = item:Clone()
 		-- Clear the detached part before parenting it anywhere. The mantle's
 		-- prompt and the staff's light must stay in the settlement.
 		copy:ClearAllChildren()
-		copy.CFrame = origin:ToObjectSpace(item.CFrame)
+		copy.LocalTransparencyModifier = fade
+		copy.CFrame = origin:ToObjectSpace(if record then record.rest[item] else item.CFrame)
 		copy.Anchored = true
 		copy.CanCollide, copy.CanTouch, copy.CanQuery = false, false, false
 		copy.Parent = view

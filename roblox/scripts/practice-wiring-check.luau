@@ -111,9 +111,10 @@ local function dim2(xs, xo, ys, yo) return { X = dim(xs, xo), Y = dim(ys, yo) } 
 local executable = between(client, 'local PracticeSiege = require(script:WaitForChild("PracticeSiege"))', "local Celebration")
 	.. between(client, 'local queueCommand = remotes:WaitForChild("QueueCommand")', "local toastRemote")
 	.. between(client, "local inTableView = false", "type ShellPartState")
-	.. between(client, "local function hookLocalPrompt", "local function installPrivateDetail")
+	.. between(client, "local invitation =", "local function installPrivateDetail")
 	.. between(client, "local inBattleView = false", "local herald = Herald.new(")
 	.. between(client, "local camera = workspace.CurrentCamera", "local function refreshLocationVisibility")
+	.. between(client, "local function villageById(", "local function battleById(")
 	.. between(client, "local function makeLabel", "-- The world stays visually quiet")
 	.. between(client, "local function addCorner", "local function compactAmount")
 	.. between(client, "local orders = {", "-- Defined down in the battle-view")
@@ -124,7 +125,7 @@ local executable = between(client, 'local PracticeSiege = require(script:WaitFor
 	.. between(client, "function buildTablePanel()", "local function openTableView")
 	.. between(client, "local function openTableView", "requestOpenLocalTable = openTableView")
 	.. between(client, 'local function refreshViewport()', 'banner:GetPropertyChangedSignal("Visible"):Connect(')
-	.. between(client, "local function interruptStory()", 'battleCall:GetPropertyChangedSignal("Visible"):Connect(interruptStory)')
+	.. between(client, "invitation.ready = function()", 'battleCall:GetPropertyChangedSignal("Visible"):Connect(function()')
 	.. [[
 buildBattlePanel = guardProduction
 return {
@@ -182,7 +183,7 @@ local function context(width: number, screen: any?): any
 	local camera = { ViewportSize = { X = width, Y = if screen then screen.height else 844 }, CameraType = "Scriptable" }
 	function camera:GetPropertyChangedSignal(name) assert(name == "ViewportSize"); return resized end
 	local input = { InputChanged = signal(), InputEnded = signal(), WindowFocusReleased = signal() }
-	local village = { id = "home", kingdomId = "mine", army = { scout = 5 } }
+	local village = { id = "home", name = "Emberfall", kingdomId = "mine", army = { scout = 5 } }
 	local latest = { status = "online", snapshot = { world = { villages = { village } } } }
 	local detail = instance("Model")
 	detail:SetAttribute("VillageId", "home")
@@ -442,7 +443,7 @@ for field, warning in {
 	check(field .. " leaves live controls in charge", ctx.api.state().inTable and #ctx.sent == 0)
 	ctx.snapshot[field] = {}
 	ctx.snapshot.battleSessions = { { status = "resolved" } }
-	ctx.snapshot.marches = { { status = "returning", targetVillageId = "fort", arrivesAt = "125" } }
+	ctx.snapshot.marches = { { status = "returning", fromVillageId = "home", targetVillageId = "fort", arrivesAt = "125" } }
 	ctx.api.heartbeat()
 	ctx.flush()
 	assert(findText(ctx.api.state().panel, "Play as Merlin")).Activated:Fire()
@@ -640,7 +641,7 @@ for _, change in { "reset", "watch", "capture", "offline", "ordinary" } do
 			elseif change == "watch" then ctx.snapshot.watchReports = { { targetVillageId = "home" } }
 			elseif change == "capture" then ctx.loseVillage()
 			elseif change == "offline" then ctx.setStatus("offline")
-			else ctx.snapshot.marches = { { status = "returning", targetVillageId = "fort", arrivesAt = "125" } } end
+			else ctx.snapshot.marches = { { status = "returning", fromVillageId = "home", targetVillageId = "fort", arrivesAt = "125" } } end
 		end
 		if during then ctx.onReply(interrupt) end
 		assert(findText(ctx.api.state().panel, "Try this plan")).Activated:Fire()
@@ -697,6 +698,24 @@ for _, name in { "RecruitPrompt", "InteractPrompt" } do
 		test.flush()
 		check(name .. " declines stale activations after " .. change, #test.sent == 0)
 	end
+end
+do
+	local ctx = context(320)
+	local captain = ctx.buildPrompt("TrainDefense")
+	local tablePrompt = ctx.prompt
+	local door = ctx.buildPrompt("InteractPrompt")
+	for _, danger in {{"watchReports",{status="approaching"}},{"battleSessions",{status="open"}},
+		{"marches",{status="awaiting_battle"}}} do
+		ctx.snapshot[danger[1]] = {danger[2]}
+		local wizard = ctx.buildPrompt("MeetMerlin")
+		assert(not wizard.Enabled, "A new publication showed training during a warning")
+		ctx.api.refreshPrompts()
+		assert(not captain.Enabled and not wizard.Enabled and tablePrompt.Enabled and door.Enabled)
+		ctx.snapshot[danger[1]] = {}
+		ctx.api.refreshPrompts()
+		assert(captain.Enabled and wizard.Enabled and not ctx.api.state().inTable and #ctx.sent == 0)
+	end
+	check("new and existing invitations yield to danger, preserve real controls, and recover", #ctx.sent == 0)
 end
 local prompts = context(390)
 local tableInfo = { centerX = 0, centerZ = 0, boundsHalf = 200, villageId = "home" }

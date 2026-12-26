@@ -51,7 +51,7 @@ local function check()
 	local prompt = assert(merlin:FindFirstChild("MeetMerlin", true))
 	local anchor = merlin.PrimaryPart
 	assert(prompt.Parent == anchor and anchor.Name == "Mantle")
-	assert(prompt.ActionText == "Hear Arthur’s story" and prompt.ObjectText == "Merlin")
+	assert(prompt.ObjectText == "Merlin")
 	assert(prompt.KeyboardKeyCode == r.Enum.KeyCode.E and prompt.GamepadKeyCode == r.Enum.KeyCode.ButtonX)
 	assert(prompt.ClickablePrompt and prompt.HoldDuration == 0 and not prompt.RequiresLineOfSight)
 	local at, reach = anchor.CFrame.Position, prompt.MaxActivationDistance
@@ -60,6 +60,17 @@ local function check()
 	local paving = street.CFrame.Y + street.Size.Y / 2
 	local fromGate = v(street.CFrame.X, paving + 3, at.Z)
 	assert((at - fromGate).Magnitude < reach - 1 and at.Z < detail.GateSpawn.CFrame.Z and at.Z > tableModel.TableTop.CFrame.Z)
+	-- Follow the real centre lane and both wheel ruts from the first
+	-- arrival and a later gate respawn. A 16 stud/s walk is a test speed.
+	local arrival = modules.Config.WALL_HALF - 40
+	for _, lane in { -2, 0, 2 } do
+		local here = fromGate + v(lane, 0, 0)
+		local span = 2 * math.sqrt(math.max(0, reach^2 - (at-here).Magnitude^2))
+		assert(span >= 14, string.format("Merlin is reachable for only %.2f studs on lane %d",span,lane))
+		assert(here.Z + span/2 < street.CFrame.Z + arrival and street.CFrame.Z + arrival < detail.GateSpawn.CFrame.Z)
+		if lane == 0 then assert(span / 16 > 1, "Less than a second to meet Merlin") end
+	end
+	assert(reach == 11.5 and prompt.ActionText == "Learn magic")
 	local prompts, merlins = 0, 0
 	for _, item in gui:GetDescendants() do
 		if item.Name == "Merlin" then merlins += 1 end
@@ -102,7 +113,7 @@ local function check()
 	return parts
 end
 
-for _, level in { 0, 1, 20 } do
+for level = 0, 20 do
 	for _, building in modules.Buildings.ORDER do home.buildings[building] = level end
 	home.stateVersion += 1
 	refresh()

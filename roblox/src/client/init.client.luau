@@ -174,10 +174,17 @@ local function ownerDetailRoot(instance: Instance): Model?
 	return nil
 end
 
+-- Owner copies can arrive before the HUD and the first valid snapshot.
+-- Keep story prompts unavailable until the real warning checks are bound.
+local invitation = { ready = function(): boolean return false end, oar = nil :: ProximityPrompt? }
+
 local function hookLocalPrompt(prompt: ProximityPrompt)
 	prompt.Enabled = latest.status == "online" and not latest.outdated and not inTableView
 	-- The same local story listener handles owner and streamed public prompts.
-	if prompt.Name == "MeetMerlin" or prompt.Name == "TrainDefense" then return end
+	if prompt.Name == "MeetMerlin" or prompt.Name == "TrainDefense" then
+		prompt.Enabled = invitation.ready()
+		return
+	end
 	local function currentOwner(): Model?
 		if not prompt.Enabled or latest.status ~= "online" or latest.outdated or inTableView then return nil end
 		local root = ownerDetailRoot(prompt)
@@ -240,12 +247,20 @@ end
 
 local function refreshLocalPromptAvailability()
 	local enabled = latest.status == "online" and not latest.outdated and not inTableView
+	local offered = invitation.ready()
 	for _, detail in localDetails do
 		for _, descendant in detail:GetDescendants() do
 			if descendant:IsA("ProximityPrompt") then
-				descendant.Enabled = enabled and not MerlinCouncil.holds(descendant)
+				local story = descendant.Name == "MeetMerlin" or descendant.Name == "TrainDefense"
+				descendant.Enabled = (if story then offered else enabled) and not MerlinCouncil.holds(descendant)
 			end
 		end
+	end
+	-- This is a client-local change to the one visible oar. Never scan
+	-- the wilderness or change another player's copy or a world order.
+	local oar = invitation.oar
+	if oar and oar.Parent and oar:FindFirstAncestor("FerrymansChair") then
+		oar.Enabled = offered and not MerlinCouncil.holds(oar)
 	end
 end
 
@@ -457,14 +472,20 @@ local function clockText(seconds: number): string
 	return string.format("%d:%02d", whole // 60, whole % 60)
 end
 
-local function ageText(iso: string?): string
+local function ageText(iso: string?, now: number?): string
 	local at = TimeUtil.isoToEpoch(iso)
 	if not at then
 		return "time unknown"
 	end
-	local elapsed = math.max(nowServerSeconds() - at, 0)
-	if elapsed < 90 then
+	local elapsed = (now or nowServerSeconds()) - at
+	if elapsed < 0 then
+		return "time unknown"
+	end
+	if elapsed < 1 then
 		return "just now"
+	end
+	if elapsed < 60 then
+		return string.format("%ds ago", math.floor(elapsed))
 	end
 	if elapsed < 3600 then
 		return string.format("%d min ago", math.floor(elapsed / 60))
@@ -1576,6 +1597,21 @@ local function scoutPowerText(report: any): string
 	return string.format("Realm of Power: %d / %d (observed)", math.floor(power), math.floor(maximum))
 end
 
+-- A whole march can fit inside a minute. Let report ages follow the shared
+-- clock without rebuilding buttons or deciding whether intel is still valid.
+local function stampReport(label: TextLabel, prefix: string, date: string?, suffix: string?)
+	local previous: string? = nil
+	local function paint(now: number?)
+		local age = ageText(date, now)
+		if age ~= previous then
+			previous = age
+			label.Text = prefix .. age .. (suffix or "")
+		end
+	end
+	paint(nil)
+	table.insert(panelRows, { label = label, baseText = prefix, refresh = paint })
+end
+
 -- A battle of mine that is still being fought.
 local function openBattle(): any
 	for _, battle in ((latest.snapshot and latest.snapshot.battleSessions) or {}) do
@@ -1622,7 +1658,9 @@ local function inStoryRange(prompt: ProximityPrompt): boolean
 		if not prompt:FindFirstAncestor("FerrymansChair") then return false end
 	else
 		local detail = ownerDetailRoot(prompt)
-		if not detail or not myVillage(tostring(detail:GetAttribute("VillageId"))) then return false end
+		if not detail or detail:GetAttribute("PrivatePlayerGuiSource") or detail:GetAttribute("Foreign") then return false end
+		local id = detail:GetAttribute("VillageId")
+		if type(id) ~= "string" or localDetails[id] ~= detail or not myVillage(id) then return false end
 	end
 	return (anchor.Position - root.Position).Magnitude <= prompt.MaxActivationDistance
 end
@@ -1716,12 +1754,31 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 	end
 
 	local scoutsOnHand = math.floor(tonumber(village.army and village.army.scout) or 0)
-	local function scout(id: string)
-		if scoutsOnHand < Buildings.SCOUT_PARTY then
+	-- A scout rides immediately. A queued tap on a retired row must not
+	-- send a real spy to a new ruler or survive a reconnect.
+	local scoutRevision = connectionRevision
+	local function scout(id: string, ownerId: string)
+		if scroll.Parent ~= tablePanel or not inTableView or activeTab ~= "war" or practiceOpen
+			or latest.status ~= "online" or latest.outdated or latest.sessionError
+			or connectionRevision ~= scoutRevision then return end
+		local home, target = myVillage(villageId), villageById(id)
+		if not home or not target or target.kingdomId ~= ownerId or target.kingdomId == myKingdomId() then
+			toast("The map changed. Review the target before scouting.", false)
+			return
+		end
+		if (tonumber(home.army and home.army.scout) or 0) < Buildings.SCOUT_PARTY then
+			for _, march in latest.snapshot.marches or {} do
+				if march.kind == "scout" and march.status == "returning" and march.fromVillageId == villageId
+					and march.kingdomId == myKingdomId() then
+					toast("No spies here yet. Check On the March for their return.", false)
+					return
+				end
+			end
 			toast("Train spies at the Barracks with a Stable standing.", false)
 			return
 		end
-		invokeQueue({ kind = "scout", villageId = villageId, targetVillageId = id, quantity = Buildings.SCOUT_PARTY })
+		invokeQueue({ kind = "scout", villageId = villageId, targetVillageId = id, quantity = Buildings.SCOUT_PARTY,
+			expectedOwner = ownerId })
 	end
 
 	local targets: { any } = {}
@@ -1743,9 +1800,10 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 		local distance = tileDistance(village, selected)
 		local report = reportFor(targetId)
 		sectionHeader(scroll, nextOrder(), string.upper(tostring(selected.name)) .. "  ·  " .. math.round(distance) .. " TILES")
-		local owner = kingdomNameFor(tostring(selected.kingdomId))
+		local targetOwner = tostring(selected.kingdomId)
+		local owner = kingdomNameFor(targetOwner)
 		dualActionRow(scroll, nextOrder(), owner, {
-			label = "Scout", color = Color3.fromRGB(62, 92, 138), onClick = function() scout(targetId) end,
+			label = "Scout", color = Color3.fromRGB(62, 92, 138), onClick = function() scout(targetId, targetOwner) end,
 		}, {
 			label = "Back", color = Color3.fromRGB(68, 64, 58), onClick = function() selectTarget(nil) end,
 		})
@@ -1753,12 +1811,12 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 			local seen = report.targetKingdomName
 			local identified = typeof(seen) == "string" and seen ~= ""
 			local caption = if identified then "Scout saw " .. seen else "Scouted"
+			local observation = "\n" .. armySummary(report.observedArmy, "empty garrison")
 			if identified and kingdomFor(tostring(selected.kingdomId)) and owner ~= seen then
-				caption ..= "  ·  Map shows " .. owner
+				observation ..= "\nMap shows " .. owner
 			end
-			local intel = noteRow(scroll, nextOrder(), caption .. "  ·  " .. ageText(report.createdAt) .. "\n" ..
-				armySummary(report.observedArmy, "empty garrison"), 32)
-			intel.AutomaticSize = Enum.AutomaticSize.Y
+			local intel = noteRow(scroll, nextOrder(), "", 32)
+			stampReport(intel, "  " .. caption .. "  ·  ", report.createdAt, observation)
 			local divisor = Buildings.MUSTER_DIVISORS[orders.size]
 			local army, fighters, counts = Buildings.musterFrom(village.army, conquering, divisor)
 			local forecast = MarchBriefing.estimate(snapshot.attackTravel, army, distance)
@@ -1775,7 +1833,7 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 			roster.AutomaticSize = Enum.AutomaticSize.Y
 
 			local eta = if not forecast then 0 elseif orders.route == "road" then forecast.road else forecast.woods
-			local targetOwner, reportId = tostring(selected.kingdomId), tostring(report.id)
+			local reportId = tostring(report.id)
 			if fighters < 1 or not forecast or (orders.army and
 				(Buildings.armyKey(orders.army) ~= Buildings.armyKey(army) or os.clock() - orders.armedAt >= 8
 				or orders.reviewOwner ~= targetOwner or orders.reviewReport ~= reportId
@@ -1861,12 +1919,12 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 		sectionHeader(scroll, nextOrder(), string.format("DESTINATIONS  ·  %d spies", scoutsOnHand))
 		if #targets == 0 then noteRow(scroll, nextOrder(), "No foreign settlements in this world yet.") end
 		for _, target in targets do
-			local targetId = tostring(target.id)
+			local targetId, targetOwner = tostring(target.id), tostring(target.kingdomId)
 			local scouted = reportFor(targetId) ~= nil
 			local text = string.format("%s\n%d tiles  ·  %s", tostring(target.name), math.round(tileDistance(village, target)),
 				if scouted then "Scouted" else "Unknown")
 			local row = dualActionRow(scroll, nextOrder(), text, {
-				label = "Scout", color = Color3.fromRGB(62, 92, 138), onClick = function() scout(targetId) end,
+				label = "Scout", color = Color3.fromRGB(62, 92, 138), onClick = function() scout(targetId, targetOwner) end,
 			}, {
 				label = if scouted then "Plan" else "Inspect",
 				color = if scouted then Color3.fromRGB(134, 88, 51) else Color3.fromRGB(66, 65, 75),
@@ -1946,6 +2004,14 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 			local heading = if status == "returning"
 				then string.format("%s returning from %s", what, where)
 				else string.format("%s → %s", what, where)
+			if status == "returning" then
+				local home = villageById(march.fromVillageId)
+				if home and home.kingdomId ~= kingdomId then
+					heading = string.format("%s approaching the gate · %s has fallen", what, home.name)
+				elseif home then
+					heading ..= " to " .. tostring(home.name)
+				end
+			end
 			countdownRow(scroll, nextOrder(), heading, TimeUtil.isoToEpoch(march.arrivesAt))
 			if status == "outbound" then
 				-- Recall is two taps (arm, confirm) - the cost of a stray tap
@@ -2022,8 +2088,8 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 		if realm and realm.name and realm.name ~= "" and realm.name ~= seen then
 			caption ..= "\nCurrent map: " .. realm.name
 		end
-		body.Text = string.format(
-			"%s\n%s\n%s\nWood %d · Stone %d · Iron %d\nRampart Lv %d · Headquarters Lv %d\n%s\nseen %s",
+		local details = string.format(
+			"%s\n%s\n%s\nWood %d · Stone %d · Iron %d\nRampart Lv %d · Headquarters Lv %d\n%s\nseen ",
 			tostring(report.targetVillageName),
 			caption,
 			armySummary(report.observedArmy),
@@ -2032,9 +2098,9 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 			math.floor(tonumber(report.observedResources and report.observedResources.iron) or 0),
 			math.floor(tonumber(observed.wall) or 0),
 			math.floor(tonumber(observed.hq) or 0),
-			scoutPowerText(report),
-			ageText(report.createdAt)
+			scoutPowerText(report)
 		)
+		stampReport(body, details, report.createdAt)
 	end
 
 	-- --- battle reports ---
@@ -2109,11 +2175,17 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 				yieldedCount, if yieldedCount == 1 then "soldier" else "soldiers", if iAttacked then "you" else "them"))
 		end
 		local returnDue: number? = nil
+		local returnHome = nil
 		local settlement = battle.settlement
 		if settlement and settlement.claim then
 			local claim = settlement.claim
 			if claim.kind == "captured" then
-				table.insert(lines, string.format("Ownership changed · New hold %d / %d", claim.newHold, claim.maximum))
+				table.insert(lines, string.format("Ownership changed · New hold %d / %d at capture", claim.newHold, claim.maximum))
+				local city = villageById(battle.defenderVillageId)
+				local realm = city and kingdomFor(city.kingdomId)
+				if realm and realm.name and realm.name ~= "" and city.kingdomId ~= battle.attackerKingdomId then
+					table.insert(lines, "Map now: " .. realm.name)
+				end
 			elseif claim.kind == "shaken" then
 				table.insert(lines, string.format("Hold after battle · %d → %d / %d", claim.before, claim.remaining, claim.maximum))
 			elseif claim.kind == "held" then
@@ -2134,25 +2206,29 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 				for _, march in marches do
 					if march.id == battle.marchId and march.status == "returning" then
 						returnDue = TimeUtil.isoToEpoch(march.arrivesAt)
+						returnHome = villageById(march.fromVillageId)
 						break
 					end
 				end
 			end
 		end
-		local age = ageText(battle.resolvedAt)
+		local base = table.concat(lines, "\n")
 		if returnDue then
 			local due = returnDue
-			local base = table.concat(lines, "\n")
+			local fallen = returnHome and returnHome.kingdomId ~= kingdomId
+			if fallen then base ..= "\n" .. returnHome.name .. " has fallen" end
 			local function paintReturn(now: number)
 				local left = math.ceil(due - now)
-				local detail = if left > 0 then string.format(" · %ds to return", left) else " · See reports for arrival"
-				body.Text = base .. detail .. "\n" .. age
+				local detail = if left <= 0 then " · Awaiting news"
+					elseif fallen then string.format(" · %ds to the gate", left)
+					elseif returnHome then string.format(" · %ds to return to %s", left, returnHome.name)
+					else string.format(" · %ds to return", left)
+				body.Text = base .. detail .. "\nBattle · " .. ageText(battle.resolvedAt, now)
 			end
 			paintReturn(nowServerSeconds())
 			table.insert(panelRows, { label = body, baseText = base, refresh = paintReturn })
 		else
-			table.insert(lines, age)
-			body.Text = table.concat(lines, "\n")
+			stampReport(body, base .. "\nBattle · ", battle.resolvedAt)
 		end
 	end
 
@@ -2519,6 +2595,10 @@ local function beginFieldTap(position: Vector2): (() -> ())?
 end
 
 function enterBattle(battle: any): boolean
+	local viewer = myKingdomId()
+	if not viewer or not battle or (viewer ~= battle.attackerKingdomId and viewer ~= battle.defenderKingdomId) then
+		return false
+	end
 	local village = villageById(tostring(battle and battle.defenderVillageId))
 	if not battle or not village then
 		toast("That battlefield is not on your map yet.", false)
@@ -2530,6 +2610,7 @@ function enterBattle(battle: any): boolean
 		return false
 	end
 	inBattleView = true
+	refreshLocalPromptAvailability()
 	refreshHudModeVisibility()
 	battleViewId = tostring(battle.id)
 	selectedSquad = BattleConfig.SQUADS[1].id
@@ -2555,11 +2636,13 @@ function buildBattlePanel()
 		return
 	end
 	local battle = battleById(battleViewId)
+	local kingdomId = myKingdomId()
+	local connected = latest.status == "online" and not latest.outdated and not latest.sessionError
+	local observed = BattleScene.observeOrders(battle, if connected then kingdomId else nil)
 	if not battle then
 		return
 	end
 	local live = tostring(battle.status) == "open"
-	local kingdomId = myKingdomId()
 	local iAttack = tostring(battle.attackerKingdomId) == kingdomId
 	local viewport = camera.ViewportSize
 	local topLeftInset, bottomRightInset = GuiService:GetGuiInset()
@@ -2589,7 +2672,7 @@ function buildBattlePanel()
 	heading.TextXAlignment, heading.TextScaled = Enum.TextXAlignment.Left, false
 	heading.TextSize, heading.TextTruncate = if compact then 14 else 16, Enum.TextTruncate.AtEnd
 	heading.TextColor3 = Color3.fromRGB(250, 222, 158)
-	local orders = math.floor(tonumber(battle.acceptedOrders) or 0)
+	local orders = observed or math.floor(tonumber(battle.acceptedOrders) or 0)
 	local left = math.max(0, BattleConfig.ORDER_CAP - orders)
 	local village = villageLabel(tostring(battle.defenderVillageId))
 	if directs then
@@ -2606,6 +2689,7 @@ function buildBattlePanel()
 	hint.TextSize, hint.TextTruncate = 13, Enum.TextTruncate.AtEnd
 	hint.Text = if directs and left == 0 then "All orders carried"
 		elseif directs then BattleScene.squadLabel(selectedSquad) .. "   /   Tap ground"
+		elseif live and observed and observed > 0 then string.format("Attacker: %d %s", observed, if observed == 1 then "order" else "orders")
 		elseif live then "Your garrison is fighting"
 		else "Battle replay"
 	if live and not compact then hint.Text ..= "   ·   " .. BattleScene.renderedCount() .. " on the field" end
@@ -2800,21 +2884,36 @@ end
 restoreFieldCall = function()
 	table.clear(presses)
 	refreshBattleCall()
+	refreshLocalPromptAvailability()
 end
 
 -- One listener also handles the chair streaming out and back in. Stories
 -- always yield to real orders, sightings, respawns and connection failures.
+invitation.ready = function(): boolean
+	return latest.status == "online" and not latest.outdated and not latest.sessionError and latest.snapshot ~= nil
+		and not inTableView and not inBattleView and not battleCall.Visible and not dangerPending()
+end
 local function interruptStory()
 	local origin = MerlinCouncil.currentPrompt() or (practiceOpen and practiceSiege.originPrompt)
 	local urgent = battleCall.Visible or dangerPending() or (origin and not inStoryRange(origin))
-	if latest.status ~= "online" or latest.outdated or urgent then
+	if latest.status ~= "online" or latest.outdated or latest.sessionError or urgent then
 		MerlinCouncil.close()
 		if inTableView and practiceOpen and (practiceSiege.trial or urgent) then
 			exitTableView()
 		end
 	end
 end
-battleCall:GetPropertyChangedSignal("Visible"):Connect(interruptStory)
+battleCall:GetPropertyChangedSignal("Visible"):Connect(function()
+	interruptStory()
+	-- A cleared warning can repaint after the snapshot enabled recovery.
+	refreshLocalPromptAvailability()
+end)
+game:GetService("ProximityPromptService").PromptShown:Connect(function(prompt: ProximityPrompt)
+	if prompt.Name == "ReadOar" and prompt:FindFirstAncestor("FerrymansChair") then
+		invitation.oar = prompt
+		if not invitation.ready() then prompt.Enabled = false end
+	end
+end)
 player.CharacterRemoving:Connect(function()
 	MerlinCouncil.close()
 	if inTableView and practiceOpen then exitTableView() end
@@ -2824,8 +2923,7 @@ player.CharacterRemoving:Connect(function()
 	end
 end)
 game:GetService("ProximityPromptService").PromptTriggered:Connect(function(prompt: ProximityPrompt, who: Player)
-	if who ~= player or not prompt.Enabled or inTableView or inBattleView or battleCall.Visible
-		or latest.outdated or latest.status ~= "online" or not latest.snapshot or dangerPending() or MerlinCouncil.isOpen() then return end
+	if who ~= player or not prompt.Enabled or MerlinCouncil.isOpen() then return end
 	local defend = prompt.Name == "TrainDefense"
 	if defend or prompt.Name == "MeetMerlin" then
 		if not ownerDetailRoot(prompt) or (defend and not prompt:FindFirstAncestor("CaptainElin")) then return end
@@ -2834,9 +2932,9 @@ game:GetService("ProximityPromptService").PromptTriggered:Connect(function(promp
 	else
 		return
 	end
-	if not inStoryRange(prompt) then return end
+	if not invitation.ready() or not inStoryRange(prompt) then return end
 	local function train()
-		if not inStoryRange(prompt) then return end
+		if not invitation.ready() or not inStoryRange(prompt) then return end
 		local home = ownerDetailRoot(prompt)
 		if not home or not home:IsDescendantOf(workspace) or inTableView or inBattleView or battleCall.Visible
 			or latest.status ~= "online" or latest.outdated or not latest.snapshot then return end
@@ -2954,7 +3052,7 @@ local function announceNewReports(snapshot: any)
 			if not seenReports[id] then
 				seenReports[id] = true
 				if seededReports then
-					toast(string.format("Scouts are back from %s.", tostring(report.targetVillageName)), true)
+					toast(string.format("Scout report ready for %s.", tostring(report.targetVillageName)), true)
 				end
 			end
 		end

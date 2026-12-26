@@ -116,7 +116,29 @@ for (const drill of ["steady", "levy"]) test(`simulated War tab, reversed rejoin
     assert.equal(gate[-1].scoutReports[0].observedArmy.militia, 0);
     assert.equal(guard.army.militia, drill === "levy" ? 1 : 0);
     assert.equal(gate[-1].battleSessions.length, drill === "levy" ? 0 : 1);
-    if (drill === "steady") assert.equal(gate[-1].battleSessions[0].status, "open");
+    if (drill === "steady") {
+      // The local standards respond to a confirmed count. Neither the
+      // squad nor the order point is part of the shared battle view.
+      const battle = gate[-1].battleSessions[0];
+      assert.equal(battle.status, "open");
+      assert.equal(battle.acceptedOrders, 0);
+      const giveOrder = (actor: number) => post(base, "commands", {
+        robloxUserId: actor, commandId: "field-order-" + actor, expectedWorldVersion: gate[-1].world.version,
+        command: { type: "battle.order", payload: {
+          battleId: battle.id, sequence: 1, squad: "vanguard", x: 1367, y: 3529, atMs: 0,
+        } },
+      });
+      assert.equal((await giveOrder(-2)).status, 409);
+      assert.equal((await state(base))[-2].battleSessions[0].acceptedOrders, 0);
+      assert.equal((await giveOrder(-1)).status, 200);
+      assert.equal((await giveOrder(-1)).status, 200);
+      const orders = await state(base);
+      for (const actor of [-1, -2]) {
+        assert.deepEqual(orders[actor].battleSessions, [{ ...battle, acceptedOrders: 1 }]);
+      }
+      assert.deepEqual(orders[-3].battleSessions, []);
+      assert.ok(!JSON.stringify(orders[-3]).includes(battle.id));
+    }
     assert.deepEqual(gate[-3].battleSessions, []);
     if (drill === "levy") {
       // The rejection hasn't released the garrison or committed another army.

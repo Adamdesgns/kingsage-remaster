@@ -43,6 +43,9 @@ local function sculpt(mesh: EditableMesh, data: Sculpture): (CFrame, Vector3)
 	return CFrame.new(middle), size
 end
 
+-- Shared local conversion only. No herd, animation or asset lookup.
+Gallery.sculpt = sculpt
+
 local function destroy(item: any)
 	item:Destroy()
 end

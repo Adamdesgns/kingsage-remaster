@@ -86,14 +86,14 @@ function MerlinWayfarer.build(settlement: Model, origin: CFrame)
 
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "MeetMerlin"
-	prompt.ActionText = "Hear Arthur’s story"
+	prompt.ActionText = "Learn magic"
 	prompt.ObjectText = "Merlin"
 	prompt.KeyboardKeyCode = Enum.KeyCode.E
 	prompt.GamepadKeyCode = Enum.KeyCode.ButtonX
 	prompt.ClickablePrompt = true
 	prompt.RequiresLineOfSight = false
 	prompt.HoldDuration = 0
-	prompt.MaxActivationDistance = 9
+	prompt.MaxActivationDistance = 11.5
 	prompt.Parent = mantle
 
 	model.PrimaryPart = mantle

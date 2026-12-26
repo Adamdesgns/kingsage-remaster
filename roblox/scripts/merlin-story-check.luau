@@ -274,11 +274,11 @@ local function stand(distance)
 end
 stand(4)
 merlin.Parent.Position, oar.Parent.Position = rb.Vector3.new(0, 3, 0), rb.Vector3.new(0, 3, 0)
-merlin.MaxActivationDistance, oar.MaxActivationDistance = 9, 15
+merlin.MaxActivationDistance, oar.MaxActivationDistance = 11.5, 15
 local input = { InputBegan = signal(), GetLastInputType = function() return rb.Enum.UserInputType.Gamepad1 end }
 local selection: any = { GetGuiInset = function() return rb.Vector2.new(0, 36), rb.Vector2.new(0, 12) end }
-local promptEvent, warning, resize = signal(), signal(), signal()
-local services = { GuiService = selection, UserInputService = input, ProximityPromptService = { PromptTriggered = promptEvent } }
+local promptEvent, shown, warning, resize = signal(), signal(), signal(), signal()
+local services = { GuiService = selection, UserInputService = input, ProximityPromptService = { PromptTriggered = promptEvent, PromptShown = shown } }
 local camera = { ViewportSize = rb.Vector2.new(360, 780), GetPropertyChangedSignal = function() return resize end }
 world.CurrentCamera = camera
 local battleCall = { Visible = false, GetPropertyChangedSignal = function() return warning end }
@@ -363,7 +363,7 @@ local env: any = {
 		assert(key == "MerlinStory") return Story
 	end,
 	Instance = { new = create }, Color3 = rb.Color3, Vector2 = rb.Vector2, Enum = rb.Enum,
-	UDim = rb.UDim, UDim2 = rb.UDim2, latest = latest, player = avatar, gui = gui, localDetails = { root },
+	UDim = rb.UDim, UDim2 = rb.UDim2, latest = latest, player = avatar, gui = gui, localDetails = { home = root },
 	battleCall = battleCall, toast = function(line) table.insert(info, line) end,
 }
 env.myVillage = function(id) return if id == "home" then root else nil end
@@ -390,7 +390,7 @@ local function exitTableView() leave() inTableView, practiceOpen = false, false 
 	section("local function ownerDetailRoot(", "local function hookLocalPrompt("),
 	section("local function refreshLocalPromptAvailability(", "local function installPrivateDetail("),
 	section("local function openBattle(): any", "local function openTableTraining("),
-	section("local function interruptStory()", "battleCall.Activated:Connect("),
+	section("invitation.ready = function()", "battleCall.Activated:Connect("),
 	"return function() interruptStory() refreshLocalPromptAvailability() end, function()",
 	section("if MerlinCouncil.isOpen() or (practiceOpen", "local now = nowServerSeconds()"),
 	"end",
@@ -410,6 +410,7 @@ local function closed()
 end
 root.VisibilityLayer, root.OwnerUserId, root.VillageId = "OwnerDetail", 99, "home"
 merlin.Enabled, oar.Enabled = true, true
+shown:fire(oar)
 speak()
 closed()
 root.OwnerUserId = avatar.UserId
@@ -467,6 +468,7 @@ latest.snapshot.watchReports = { { status = "approaching" } }
 refresh()
 assert(not env.practiceOpen and not env.inTableView, "a hidden warning must interrupt the spell")
 latest.snapshot.watchReports = nil
+refresh()
 train.Activated:fire()
 assert(trials == 1, "late tap reopened training")
 speak()
@@ -475,6 +477,17 @@ press("MagicLesson")
 closed()
 assert(trials == 1, "transferred keep opened magic training")
 root.OwnerUserId = avatar.UserId
+local former = env.localDetails.home
+env.localDetails.home = create("Model","Replacement",world)
+speak()
+closed()
+env.localDetails.home = former
+for _, key in {"PrivatePlayerGuiSource","Foreign"} do
+	root[key] = true
+	speak()
+	closed()
+	root[key] = nil
+end
 print("PASS  the owned wizard alone can open training, a real warning interrupts, stale and transferred prompts cannot reopen")
 -- Running need not fire a second time if the player was already walking
 -- when a prompt opened. Simulate displacement without a speed change.
@@ -928,6 +941,12 @@ for _, danger in {
 	latest.snapshot[danger[1]] = { danger[2] }
 	assert(not battleCall.Visible)
 	refresh()
+	assert(not merlin.Enabled and not drill.Enabled and not oar.Enabled, "A blocked invitation stayed visible")
+	-- The same public oar can stream back after the snapshot. Its
+	-- visibility must still yield locally without touching other actions.
+	oar.Enabled = true
+	shown:fire(oar)
+	assert(not oar.Enabled and not find("MerlinCouncil"))
 	lateInput.Activated:fire()
 	closed()
 	speak()
@@ -936,6 +955,7 @@ for _, danger in {
 	closed()
 	latest.snapshot[danger[1]] = nil
 	refresh()
+	assert(merlin.Enabled and drill.Enabled and oar.Enabled, "A cleared warning kept training unavailable")
 end
 print("PASS  all three urgent snapshots interrupt stories and block late inputs before a banner paints")
 speak()
@@ -1078,7 +1098,10 @@ battleCall.Visible = true
 warning:fire()
 speak()
 closed()
+assert(not merlin.Enabled and not drill.Enabled and not oar.Enabled)
 battleCall.Visible = false
+warning:fire()
+assert(merlin.Enabled and drill.Enabled and oar.Enabled)
 speak()
 stale.Activated:fire()
 assert(find("MerlinCouncil"))

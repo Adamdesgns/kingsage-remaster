@@ -38,6 +38,14 @@ local function checkFolder(folder: any, directory: string)
 	end
 end
 
+-- Validate serialized intent. Actual shadows and draw distance still
+-- depend on the device. Neither flag belongs in the gameplay bootstrap.
+if project ~= "spike" then
+	local light = child(place, "Lighting")
+	assert(light.LightingStyle == roblox.Enum.LightingStyle.Realistic, "Missing realistic light style")
+	assert(not light.PrioritizeLightingQuality and light.GlobalShadows, "Keep view distance under load")
+end
+
 local client = child(child(place, "StarterPlayer"), "StarterPlayerScripts")
 local server = child(place, "ServerScriptService")
 checkFolder(child(child(place, "ReplicatedStorage"), "WorldShared"), "roblox/src/shared")

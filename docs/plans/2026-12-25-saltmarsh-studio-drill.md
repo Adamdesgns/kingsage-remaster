@@ -4,6 +4,15 @@
 
 [Production plan](2026-12-25-the-watch-at-saltmarsh.md) · [Practice playtest](kingsmarch-merlin-playtest.md) · [Gate register](2026-09-07-player-first-decisions.md)
 
+## Checkpoint after `8485f77`
+
+[Native Studio handback](saltmarsh/HANDBACK.md) · [Baseline audit and art direction](2026-12-25-saltmarsh-art-direction.md)
+
+* Follow the cart tracks toward the market, then approach Merlin from both sides of the lane. At an assumed 16 studs/s the center invitation covered 0.70 seconds. The revised **Learn magic** radius gives 1.13 seconds in the center and 0.89 two studs to the left in the geometry test. The old left approach missed him. The warning, open field and waiting army should suppress the three story invitations while leaving city actions available. Try a retired prompt after an owner change.
+* In Studio look at the grip, light, cuff, leaves, hood and beard from the side. Compare the reading lean with the interrupted pose. The high-detail version is local, optional and may fall back if resources or APIs are unavailable. Opening Ring Fort must still show the original independent portrait. Toggle reduced motion and walk out of range. Do not change permissions. The development and demo places now select Realistic lighting with distance favored as graphics quality decreases. Check the street at both extremes.
+* With the synthetic seats, retire a Scout button, change the target ruler and reconnect. No retired press should commit a scout. The report can arrive while a spy is still travelling. Watch the age advance without closing a review. If the home falls, check the approach to its gate, then wait for authority to name the destination. Both field participants should read the accepted order count. Watch the leading standard dip once on receipt. It should stay still on rejoin and in reduced motion. Squad placement remains local.
+* Run `lune run roblox/scripts/wayfarer-sculpt-check.luau`, `merlin-gallery-check.luau` and `court-yard-check.luau` from the same scripts directory using the repository root as the working directory. The actor test uses 6,205 vertices, 12,018 triangles, 98 closed shells and 69 poses. A control using the old reading pivot left just 11 of 453 forward beard points clear. Tapering the lining cleared six sampled near-closed overlaps. The optional conversion matched 55 paired poses, retained 15 direct parts and peaked at 27 with the book. Two courtyard sizes retained 80 pieces with at least 2.68 studs of measured clearance through 288 resident frames. The command-bar sampler has synthetic tests only. Use the handback for native takes.
+
 ## Checkpoint after `16cf494`
 
 **Merlin's chair and the first ride.** Keep this section out of sight during the five independent first visits. Use the steps below in a separate guided exercise.

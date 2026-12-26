@@ -116,6 +116,8 @@ local function bannerClient(now: () -> number)
 		TimeUtil = { isoToEpoch = tonumber }, watchText = function() return "approaching" end,
 		MarchBriefing = luau.load(fs.readFile("roblox/src/shared/MarchBriefing.luau"))(),
 	}
+	local initial = assert(string.match(client, "local invitation = [^\n]+"))
+	local ready = assert(string.match(client, "invitation%.ready = function%(%).-\nend"))
 	local availability = assert(string.match(client, "local function refreshLocalPromptAvailability%(%).-\nend"))
 	local refresh = assert(string.match(client, "local function refreshBattleCall%(%).-\nend"))
 	local sync = assert(string.match(client, "stateSync%.OnClientEvent:Connect%(function.-\nend%)"))
@@ -125,8 +127,9 @@ local function bannerClient(now: () -> number)
 	local battle = assert(string.match(client, "local function openBattle%(%)..-\nend"))
 	local waiting = assert(string.match(client, "local function waitingMarch%(%)..-\nend"))
 	local danger = assert(string.match(client, "local function dangerPending%(%)..-\nend"))
-	local observeLens = luau.load(table.concat({ availability, arming, battle, waiting, danger, refresh,
-		"local refreshHud = refreshBattleCall", "local clearForLens = false", sync,
+	local observeLens = luau.load(table.concat({ initial, availability, arming, battle, waiting, danger, ready, refresh,
+		-- Model the actual Visible signal once the new banner has painted.
+		"local function refreshHud() local old = battleCall.Visible refreshBattleCall() if old ~= battleCall.Visible then refreshLocalPromptAvailability() end end", "local clearForLens = false", sync,
 		"return function() return clearForLens end" }, "\n"),
 		{ environment = environment })()
 	return listener, battleCall, banner, prompts, visible, observeLens
@@ -230,6 +233,7 @@ local function heartbeatCheck(count: number)
 			visible.herd == fresh and visible.town == fresh and visible.marches == fresh)
 		check("first recovery sync immediately exposes the short watch", deliveries[users[1]].status == "online"
 			and deliveries[users[1]].snapshot.tick == 30 and not offline.Visible and watch.Visible)
+		check("the recovering watch takes precedence over both invitations", not prompts[1].Enabled and not prompts[2].Enabled)
 		check("the short watch offers a recall while the column can still return", string.find(watch.Text, "Recall 5", 1, true) ~= nil)
 		tick()
 		check("the next snapshot clears the expired watch and leaves both prompts available",
@@ -257,6 +261,7 @@ do
 		{ marches = { {status="awaiting_battle"} } } } do
 		sync({ status = "online", snapshot = snapshot })
 		assert(not available())
+		assert(not prompts[1].Enabled and not prompts[2].Enabled, "An emergency offered a dead training prompt")
 	end
 	check("watch, active battle and waiting army each preempt the lens", not available())
 	sync({ status = "online", outdated = true, snapshot = current })

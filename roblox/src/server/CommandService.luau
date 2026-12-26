@@ -322,6 +322,9 @@ local function buildCommand(request: QueueRequest, snapshot: any, kingdomId: str
 		if target.kingdomId == kingdomId then
 			return nil, nil, "That is your own village."
 		end
+		if request.expectedOwner ~= nil and request.expectedOwner ~= target.kingdomId then
+			return nil, nil, "The map changed. Review the target before scouting."
+		end
 		local from = findVillage(snapshot, villageId)
 		local quantity = math.clamp(math.floor(tonumber(request.quantity) or Buildings.SCOUT_PARTY), 1, 50)
 		local onHand = math.floor(tonumber(from and from.army and from.army.scout) or 0)
@@ -679,6 +682,12 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 	if not command or not fingerprint then
 		return { ok = false, message = "That order made no sense." }
 	end
+	-- Older callers do not supply an observed ruler. Pin the validated
+	-- target before posting, without changing the duplicate receipt key.
+	if request.kind == "scout" and request.expectedOwner == nil then
+		request = table.clone(request)
+		request.expectedOwner = findVillage(snapshot, request.targetVillageId :: string).kingdomId
+	end
 
 	-- Layer 2: identical intent within the repeat window replays the first
 	-- outcome instead of charging again.
@@ -774,7 +783,12 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 					result = { ok = false, message = "The world changed. Review the recall again." }
 					break
 				end
-				if request.kind == "attack" then
+				if request.kind == "attack" or request.kind == "scout" then
+					-- A corrective post is a new command. Recheck both ends.
+					if not ownsVillage(snapshot, identity.kingdomId, request.villageId :: string) then
+						result = { ok = false, message = "That is not your village." }
+						break
+					end
 					local _, refreshed, reason = buildCommand(request, snapshot, identity.kingdomId)
 					if refreshed ~= fingerprint then
 						result = { ok = false, message = reason or COPY_KEPT_CHANGING }

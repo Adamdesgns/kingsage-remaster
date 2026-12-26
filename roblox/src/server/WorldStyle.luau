@@ -87,8 +87,8 @@ function WorldStyle.applyLighting()
 	-- no settlement, and the player spawned at the world origin over open sky
 	-- and fell to their death on a loop.
 	--
-	-- Technology is a PLACE property now, set in default.project.json and
-	-- demo.project.json where it belongs.
+	-- The development and demo places select Realistic lighting in their
+	-- project files. Keep style and quality selection out of the server.
 	Lighting.Ambient = Color3.fromRGB(88, 84, 96)
 	Lighting.OutdoorAmbient = Color3.fromRGB(112, 116, 132)
 	Lighting.Brightness = 2.6

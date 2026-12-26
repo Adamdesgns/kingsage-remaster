@@ -151,6 +151,45 @@ assert(not denied.ok and #logs == 1)
 assert(not logs[1]:find("salt") and not logs[1]:find("ours") and not logs[1]:find("theirs"))
 print("PASS  diagnostics record the result without naming the ruler, villages or private feedback")
 
+-- A conflict can mean that a different ruler now holds the target. A
+-- scout is a real troop even if the visible spy count has not changed.
+do
+	local scout = { kind = "scout", villageId = "home", targetVillageId = "salt", quantity = 1, expectedOwner = "theirs" }
+	local home, target = state.world.villages[1], state.world.villages[2]
+	local original = modules.WorldSession.refetch
+	for _, change in { "target", "legacy", "departure", "spy", "unrelated" } do
+		army.scout, home.kingdomId, target.kingdomId = 2, "ours", "theirs"
+		local intent = table.clone(scout)
+		if change == "legacy" then intent.expectedOwner = nil end
+		modules.WorldSession.refetch = function()
+			state.world.version += 1
+			if change == "target" or change == "legacy" then target.kingdomId = "third"
+			elseif change == "departure" then home.kingdomId = "third"
+			elseif change == "spy" then army.scout = 0 end
+		end
+		table.clear(posts)
+		replies = { reject("WORLD_VERSION_CONFLICT", "Refresh."), accept }
+		local current = service.queue({ Name = "Commander" }, intent)
+		if change == "unrelated" then
+			assert(current.ok and #posts == 2 and posts[2].command.payload.army.scout == 1)
+			assert(not posts[2].command.payload.expectedOwner)
+		else
+			assert(not current.ok and #posts == 1, "Scout retried after " .. change .. " changed")
+		end
+	end
+	modules.WorldSession.refetch = original
+	target.kingdomId = "third"
+	table.clear(posts)
+	replies = { accept }
+	local old = service.queue({ Name = "Commander" }, scout)
+	assert(not old.ok and #posts == 0 and old.message:find("Review"), "A stale scout tap reached the world")
+	scout.expectedOwner = "third"
+	local officer = { Name = "Commander" }
+	assert(service.queue(officer, scout).ok and service.queue(officer, scout).ok and #posts == 1)
+	target.kingdomId, army.scout = "theirs", nil
+	print("PASS  scouts stay bound to the observed owner on dispatch and corrective retries")
+end
+
 local column = {
 	id = "column", kingdomId = "ours", fromVillageId = "home", targetVillageId = "salt", kind = "attack",
 	route = "woods", status = "outbound", army = { axe = 8, spear = 2 }, departedAt = "100", arrivesAt = "130",

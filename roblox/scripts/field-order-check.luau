@@ -56,7 +56,7 @@ end
 local swap, sizeChanged = signal(), signal()
 function camera:GetPropertyChangedSignal(name) assert(name == "ViewportSize"); return sizeChanged end
 local scene = {
-	start = function() return true end, stop = ignore,
+	start = function() return true end, stop = ignore, observeOrders = ignore,
 	center = function() return v(0,0,0) end, footAnchor = function() return v(0,0,34) end,
 	renderedCount = function() return 150 end, squadLabel = tostring,
 	orderSquad = function(id, point)
@@ -90,7 +90,7 @@ local env = {
 	os = { clock = function() return clock end }, nowServerSeconds = function() return clock end,
 	battleById = function(id) return if id == battle.id then battle else nil end, villageById = function() return {} end,
 	villageLabel = tostring, myKingdomId = function() return "ours" end, battleVerdict = function() return "Held" end,
-	MerlinCouncil = { close = ignore }, exitTableView = ignore, refreshHudModeVisibility = ignore, latest = latest,
+	MerlinCouncil = { close = ignore }, exitTableView = ignore, refreshLocalPromptAvailability = ignore, refreshHudModeVisibility = ignore, latest = latest,
 	OrderFeedback = { UNCERTAIN = "unknown" }, toast = function(line) table.insert(messages, line) end,
 	queueCommand = { InvokeServer = invoke }, task = { spawn = function(fn) coroutine.wrap(fn)() end },
 }
@@ -288,3 +288,84 @@ sample.status = "resolved"
 animate()
 assert(#moves == n + 3, "A closed field still accepted local movement")
 print("PASS  visible rally freezes outside the field, on death, on replacement and after settlement")
+
+-- Run the actual scene with real part offsets and the same narrow panel.
+-- A participant learns only the total from the battle row. The salute does
+-- not identify which squad, which order, or where the attacker pointed.
+do
+	local world = rb.Instance.new("Workspace")
+	local beat, batches = signal(), 0
+	local parts = {}
+	rb.implementMethod("Workspace", "BulkMoveTo", function(_, items, poses, mode)
+		assert(#items == 2 * 6 + 9 and #items == #poses and mode == rb.Enum.BulkMoveMode.FireCFrameChanged)
+		batches += 1
+		for i, part in items do parts[part.Name] = poses[i] end
+	end)
+	local shared = { WaitForChild = function(self, key) return if key == "WorldShared" then self else key end }
+	local services = { ReplicatedStorage = shared, GuiService = guiService, RunService = { Heartbeat = beat },
+		Players = { LocalPlayer = { CharacterRemoving = signal() } } }
+	local modules = { BattleConfig = config, Config = require("../src/shared/Config"),
+		BattlefieldDressing = require("../src/shared/BattlefieldDressing") }
+	local runtime = { game = { GetService = function(_, key) return assert(services[key]) end },
+		workspace = world, Instance = rb.Instance, Enum = rb.Enum, Color3 = rb.Color3, Vector3 = rb.Vector3,
+		CFrame = rb.CFrame, Random = { new = function() return {} end }, require = function(name) return assert(modules[name]) end }
+	modules.SoldierBuild = luau.load(fs.readFile("roblox/src/shared/SoldierBuild.luau"), { environment = runtime })()
+	local actual = luau.load(movie, { environment = runtime, debugName = "BattleScene" })()
+	scene.start, scene.stop, scene.observeOrders = actual.start, actual.stop, actual.observeOrders
+	local function pose(dt, expected)
+		local before = batches
+		beat.fire(dt)
+		assert(batches == before + 1 and actual.renderedCount() == 2)
+		for _, squad in config.SQUADS do
+			local pole = parts[squad.id .. "BannerPole"]
+			local tip = parts[squad.id .. "BannerFinial"]
+			local foot = pole.Position - pole.RightVector * 5.5
+			local angle = if squad.id == "vanguard" then expected else 0
+			assert(math.abs(foot.Y) < 0.001 and math.abs(tip.Y - 11.15 * math.cos(math.rad(angle))) < 0.001,
+				squad.id .. " unexpected standard height " .. tip.Y)
+			assert((tip.Position - foot - pole.RightVector * 11.15).Magnitude < 0.001)
+		end
+	end
+	camera.ViewportSize = vec(320, 568)
+	battle.attackerArmy, battle.defenderArmy = { axe = 1 }, { spear = 1 }
+	battle.attackerKingdomId, battle.defenderKingdomId = "foreign", "third"
+	assert(not enter(battle) and not beat.fire, "bystander entered a private field")
+	local issued = #calls
+	for _, attack in { false, true } do
+		battle.attackerKingdomId = if attack then "ours" else "foreign"
+		battle.defenderKingdomId = if attack then "foreign" else "ours"
+		battle.status, battle.acceptedOrders = "open", 1
+		assert(enter(battle))
+		local frame = camera.CFrame
+		pose(0.4, 0)
+		if not attack then assert(control("Hint").Text == "Attacker: 1 order" and measure() == 1) end
+		battle.acceptedOrders = 3
+		rebuild()
+		pose(0.2, 13)
+		rebuild()
+		pose(0.2, 26)
+		if attack then assert(control("Heading").Text:find("2 orders left") and measure() == 7)
+		else assert(control("Hint").Text == "Attacker: 3 orders" and measure() == 1) end
+		battle.acceptedOrders = 2
+		rebuild()
+		pose(0.41, 0)
+		battle.acceptedOrders = 3
+		rebuild()
+		pose(0.4, 0)
+		guiService.ReducedMotionEnabled = true
+		battle.acceptedOrders = 4
+		rebuild()
+		pose(0.4, 0)
+		if not attack then assert(control("Hint").Text == "Attacker: 4 orders") end
+		guiService.ReducedMotionEnabled = false
+		latest.status = "offline"
+		rebuild()
+		battle.acceptedOrders, latest.status = 5, "online"
+		rebuild()
+		pose(0.4, 0)
+		assert(camera.CFrame == frame and #calls == issued and not battle.outcome)
+		leave()
+		assert(not beat.fire and #world:GetChildren() == 0)
+	end
+	print("PASS  one standard dips for confirmed attack orders on either side, silent join, reconnect, reduced motion and private seats")
+end

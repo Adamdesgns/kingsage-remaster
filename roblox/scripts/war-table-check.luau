@@ -19,8 +19,10 @@ local scriptText = table.concat({
 	section("local function exitBattle()", "-- WALK THE FIELD"),
 	section("local watchRecallId:", "-- One listener also handles"),
 	section("battleCall.Activated:Connect(function(", "-- QA/demo hook, twin"),
+	section("local seenReports:", "local function economyForVillage("),
+	section("local function tick(rows:", "task.spawn(function()"),
 	"enterBattle = function(battle) inBattleView = true; recordEntry(battle.id); return true end",
-	"return buildTablePanel, refreshBattleCall, function(view) inTableView, inBattleView = view, false end, exitBattle",
+	"return buildTablePanel, refreshBattleCall, function(view) inTableView, inBattleView = view, false end, exitBattle, announceNewReports, tick",
 }, "\n")
 
 local home: any = { id = "home", name = "Keep", x = 4, y = 4, kingdomId = "ours", isCapital = true,
@@ -93,7 +95,7 @@ function banner.Activated:Connect(callback) banner.click = callback end
 function banner.InputBegan:Connect(callback) banner.down = callback end
 local environment = {
 	battleCall = banner,
-	UserInputService = input, BattleScene = { stop = noop }, refreshHudModeVisibility = noop,
+	UserInputService = input, BattleScene = { stop = noop }, refreshHudModeVisibility = noop, refreshLocalPromptAvailability = noop,
 	recordEntry = function(id) table.insert(entries, id) end,
 	Buildings = require("../src/shared/Buildings"), MarchBriefing = require("../src/shared/MarchBriefing"),
 	-- The fixture uses decimal seconds for world timestamps.
@@ -118,12 +120,83 @@ local environment = {
 		return { ok = true, message = "Accepted" }
 	end },
 }
-local refresh, paintWatch, setTable, leaveField = luau.load(scriptText, { environment = environment, debugName = "WarTable" })()
+local refresh, paintWatch, setTable, leaveField, announce, tick = luau.load(scriptText, { environment = environment, debugName = "WarTable" })()
 refresh()
-press("Inspect")
+do
+	local harbor = snapshot.world.villages[2]
+	local retired = assert(button("Scout")).click
+	press("Inspect")
+	retired()
+	assert(#requests == 0, "a retired destination row sent a scout")
+	local old = assert(button("Scout")).click
+	harbor.kingdomId = "other"
+	old()
+	assert(#requests == 0, "Scout crossed a change of ruler")
+	refresh()
+	old()
+	assert(#requests == 0, "an old inspection sent a scout")
+	local current = assert(button("Scout")).click
+	environment.latest.status = "offline"
+	paintWatch()
+	environment.latest.status = "online"
+	paintWatch()
+	current()
+	assert(#requests == 0, "a held scouting order crossed a disconnect")
+	refresh()
+	press("Scout")
+	assert(#requests == 1 and requests[1].kind == "scout" and requests[1].targetVillageId == "unknown"
+		and requests[1].expectedOwner == "other" and requests[1].quantity == 1)
+	table.clear(requests)
+	harbor.kingdomId = "theirs"
+	press("Back")
+	press("Scout")
+	assert(#requests == 1 and requests[1].expectedOwner == "theirs")
+	table.clear(requests)
+	home.army.scout = 0
+	snapshot.marches = { { kind = "scout", kingdomId = "ours", status = "returning",
+		fromVillageId = "home", targetVillageId = "unknown", arrivesAt = tostring(now + 12) } }
+	press("Scout")
+	assert(#requests == 0 and messages[#messages]:find("return"), "an absent scout was sent or treated as missing")
+	snapshot.marches[1].fromVillageId = "another"
+	press("Scout")
+	assert(#requests == 0 and messages[#messages]:find("Train spies"), "another keep promised a returning spy")
+	home.army.scout, snapshot.marches = 3, nil
+	press("Inspect")
+	print("PASS  retired scout buttons yield to new panels, changed rulers and reconnect, fresh scouts still ride")
+end
 assert(not button("Review") and not button("Send now"), "Unscouted target offered an attack")
 press("Back")
 press("Plan")
+-- Keep the observation clock running on both copies while the network
+-- is quiet. Passage of time alone must not decide whether intel is usable.
+do
+	local intel = snapshot.scoutReports[1]
+	intel.createdAt = tostring(now - 44)
+	refresh()
+	local review = button("Review")
+	assert(hasText("Scout saw Hill  ·  44s ago") and hasText("seen 44s ago"), "a whole march old still reads as just now")
+	tick(environment.panelRows, now + 15, "  ")
+	assert(hasText("Scout saw Hill  ·  59s ago") and hasText("seen 59s ago"))
+	tick(environment.panelRows, now + 16, "  ")
+	assert(hasText("seen 1 min ago") and not hasText("59s ago") and button("Review") == review)
+	intel.createdAt = "bad date"
+	refresh()
+	assert(hasText("seen time unknown"))
+	intel.createdAt = tostring(now + 5)
+	refresh()
+	assert(hasText("seen time unknown") and not hasText("seen just now"))
+	intel.createdAt = tostring(now - 3600)
+	refresh()
+	assert(hasText("seen 1 h ago") and button("Review"))
+	press("Review")
+	snapshot.scoutReports = {}
+	refresh()
+	assert(not button("Send now") and not button("Review") and not hasText("Scout saw Hill"))
+	snapshot.scoutReports = { intel }
+	refresh()
+	assert(button("Review") and not button("Send now"), "an absent report silently revived approval")
+	print("PASS  report age ticks without a rebuild or expiry, but losing the report cancels approval")
+end
 press("Review")
 assert(hasText("Every fighter here") and not hasText("trees cost"))
 press("21 march")
@@ -141,6 +214,7 @@ assert(#requests == 0 and button("Review"), "Reused approval for a new owner")
 press("Review")
 assert(hasText("different ruler"))
 assert(hasText("Scout saw Hill") and hasText("Map shows Fen"), "the old observation lost its ruler")
+assert(hasText("Scout saw Hill  ·  1 h ago") and not hasText("Map shows Fen  ·  1 h ago"))
 assert(hasText("Scout saw Hill") and hasText("Current map: Fen"), "the historical card lacks the current map name")
 snapshot.scoutReports[1].id = "scout2"
 refresh()
@@ -514,6 +588,28 @@ for _, row in environment.panelRows do
 	if row.refresh then row.refresh(117) end
 end
 assert(hasText("43s to return") and not hasText("44s to return"))
+-- Home can change hands while survivors and carried loot are en route.
+-- Until the realm supplies a new road, this ETA reaches a hostile gate.
+do
+	local force = snapshot.marches[1]
+	local harbor = snapshot.world.villages[2]
+	force.fromVillageId = "unknown"
+	report.resolvedAt = tostring(now - 44)
+	refresh()
+	assert(not hasText("44s to return"), "a hostile gate promised a return to the garrison")
+	assert(hasText("Harbor has fallen") and hasText("44s to the gate") and hasText("Battle · 44s ago"))
+	tick(environment.panelRows, now + 1, "  ")
+	assert(hasText("43s to the gate") and hasText("Battle · 45s ago"))
+	tick(environment.panelRows, 160, "  ")
+	assert(not hasText("44s to the gate") and not hasText("Delivered") and hasText("Awaiting news"))
+	report.resolvedAt = "10"
+	force.fromVillageId, force.targetVillageId = "home", harbor.id
+	force.arrivesAt = "190"
+	refresh()
+	assert(hasText("74s to return to Keep") and not hasText("Harbor has fallen"))
+	force.targetVillageId = "salt"
+	print("PASS  a fallen gate is not a troop delivery and the next return uses only the refreshed road")
+end
 snapshot.marches[1].arrivesAt = "190"
 refresh()
 assert(hasText("74s to return") and not hasText("44s to return"))
@@ -526,6 +622,7 @@ snapshot.marches = { {
 report.settlement.claim = { kind = "captured", before = 40, remaining = 0, maximum = 100, countsSpent = 1, newHold = 30 }
 refresh()
 assert(hasText("Ownership changed") and hasText("New hold 30 / 100") and not hasText("Hold after battle"))
+assert(hasText("Map now: Hill") and hasText("at capture"), "historical capture looked like current ownership")
 now = 160
 refresh()
 assert(hasText("8 sent home") and not hasText("44s") and not hasText("Delivered"))
@@ -555,3 +652,20 @@ report.defenderKingdomId = "other"
 refresh()
 assert(not button("Watch it play out") and not hasText("They withdrew"))
 print("PASS  reports retain the date, distinguish capture of loot from delivery, and show only participant battles")
+
+-- The report lands at the foreign village before the spy's journey home.
+do
+	local before = #messages
+	snapshot.scoutReports = { { id = "old", targetVillageName = "Harbor" } }
+	announce(snapshot)
+	assert(#messages == before, "rejoining announced an old scout report")
+	snapshot.marches = { { id = "spy", kind = "scout", fromVillageId = "home", targetVillageId = "salt",
+		kingdomId = "ours", status = "returning", departedAt = tostring(now), arrivesAt = tostring(now + 12) } }
+	table.insert(snapshot.scoutReports, 1, { id = "fresh", marchId = "spy", targetVillageId = "salt",
+		targetVillageName = "Saltmarsh", createdAt = tostring(now) })
+	announce(snapshot)
+	announce(snapshot)
+	assert(#messages == before + 1 and messages[#messages]:find("report") and messages[#messages]:find("Saltmarsh"),
+		"the returning spy was described as home: " .. tostring(messages[#messages]))
+	print("PASS  a new scout report announces intelligence once without claiming troops have returned")
+end

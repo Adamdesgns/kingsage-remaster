@@ -526,7 +526,9 @@ check("nothing tries to write Lighting.Technology from a script", (function(): b
 	-- The player spawned over open sky and fell to their death on a loop.
 	-- Technology is a PLACE property; it belongs in the .project.json.
 	for _, path in { "roblox/src/server/WorldStyle.luau", "roblox/src/server/init.server.luau" } do
-		if string.find(fs.readFile(path), "Lighting.Technology%s*=") then
+		local source = fs.readFile(path)
+		if source:find("Lighting%.Technology%s*=") or source:find("Lighting%.LightingStyle%s*=")
+			or source:find("Lighting%.PrioritizeLightingQuality%s*=") then
 			return false
 		end
 	end
