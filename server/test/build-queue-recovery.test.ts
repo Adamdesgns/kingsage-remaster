@@ -497,3 +497,49 @@ test("a failure between payment and activation rolls both back before a retry", 
   store.materializeDueJobs();
   assert.deepEqual(balances(), after);
 });
+
+test("crew payment on a full delivery restarts only the capped material's production clock", (t) => {
+  const r = raid(t, 20);
+  const villageId = r.fromVillageId;
+  const view = () => r.store.getSnapshot(r.player);
+  const home = () => view().world.villages.find(v => v.id === villageId)!;
+  r.advance(Date.parse(r.march.arrivesAt) - START + r.store.autoResolveMs);
+  const returning = view().marches.find(m => m.id === r.march.id)!;
+  const arrival = Date.parse(returning.arrivesAt) - START;
+  const camp = buildingCost("barracks", 6);
+  const timber = buildingCost("timber", 1);
+  const rate = productionPerHour(1);
+  const duration = buildingDurationSeconds("barracks", 6, 1) * 1000;
+  const needed = Math.floor(duration * rate / HOUR) + 1;
+  const stock = {
+    wood: camp.wood + timber.wood - needed - returning.loot.wood,
+    stone: camp.stone + timber.stone,
+    iron: camp.iron + timber.iron,
+  };
+  // Advance a real raid to the last millisecond. Keep the actual accumulated
+  // production fractions. Only the incoming wood crosses the warehouse cap.
+  r.advance(arrival - 1);
+  assert.ok(stock.wood < storageCapacity(1) && stock.wood + returning.loot.wood > storageCapacity(1));
+  r.store.db.prepare("UPDATE local_villages SET buildings_json = ?, resources_json = ? WHERE id = ?")
+    .run(JSON.stringify({ ...home().buildings, barracks: 6 }), JSON.stringify(stock), villageId);
+  issue(r.store, r.player, "camp", { type: "village.build.queue", payload: { villageId, building: "barracks" } });
+  assert.equal(jobs(r.store, villageId)[0].status, "waiting");
+
+  r.advance(arrival);
+  const paid = home().resources;
+  assert.equal(jobs(r.store, villageId)[0].started_at, returning.arrivesAt);
+  assert.equal(paid.wood, stock.wood + returning.loot.wood - camp.wood);
+  issue(r.store, r.player, "timber", { type: "village.build.queue", payload: { villageId, building: "timber" } });
+  r.advance(arrival + Math.ceil(HOUR / rate) - 1);
+  const beforeTick = home().resources;
+  const funded = arrival + Math.ceil(needed * HOUR / rate);
+  r.advance(funded - 1);
+  const beforePayment = home().resources.wood;
+  const status = jobs(r.store, villageId)[1].status;
+  r.advance(funded);
+  assert.equal(home().resources.wood, 0);
+  assert.equal(jobs(r.store, villageId)[1].started_at, iso(funded));
+  assert.equal(beforePayment, timber.wood - 1);
+  assert.equal(status, "waiting");
+  assert.deepEqual(beforeTick, { wood: paid.wood, stone: paid.stone + 1, iron: paid.iron + 1 });
+});

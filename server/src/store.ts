@@ -2816,6 +2816,20 @@ export class SharedWorldStore {
           .run(JSON.stringify(army), JSON.stringify(resources), String(row.from_village_id));
         this.db.prepare("UPDATE local_marches SET status = 'complete' WHERE id = ?").run(marchId);
         const destination = this.readVillage(String(row.from_village_id));
+        // Loot is credited in full, but reaching storage capacity ends
+        // passive progress even if a waiting crew spends it this same tick.
+        const cap = storageCapacity(destination.buildings.warehouse);
+        const filled = RESOURCE_KINDS.filter(k => loot[k] > 0 && resources[k] >= cap);
+        if (filled.length > 0) {
+          const economy = this.db.prepare("SELECT resource_carry_json FROM local_village_economy WHERE village_id = ?")
+            .get(destination.id) as DbRow | undefined;
+          if (economy) {
+            const carry = parseJson<ResourceStock>(economy.resource_carry_json);
+            for (const kind of filled) carry[kind] = 0;
+            this.db.prepare("UPDATE local_village_economy SET resource_carry_json = ? WHERE village_id = ?")
+              .run(JSON.stringify(carry), destination.id);
+          }
+        }
         const delivery = RESOURCE_KINDS.some((resource) => loot[resource] > 0)
           ? ` Delivered ${loot.wood} wood, ${loot.stone} stone and ${loot.iron} iron.` : "";
         const message = `${armyUnitCount(parseJson(row.army_json))} troops returned to ${destination.name}.${delivery}`;

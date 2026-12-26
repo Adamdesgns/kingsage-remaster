@@ -176,7 +176,7 @@ end
 
 -- Owner copies can arrive before the HUD and the first valid snapshot.
 -- Keep story prompts unavailable until the real warning checks are bound.
-local invitation = { ready = function(): boolean return false end, stitch = nil :: ((Model, any?) -> boolean)?, oar = nil :: ProximityPrompt?,
+local invitation = { rounds = false, endRounds = nil :: (() -> ())?, ready = function(): boolean return false end, stitch = nil :: ((Model, any?) -> boolean)?, oar = nil :: ProximityPrompt?,
 	bell = nil :: ProximityPrompt?, dawn = nil :: { prompt: ProximityPrompt, expires: number }? }
 
 -- A hold and its scheduled order both expire when walking controls
@@ -208,10 +208,10 @@ local function offerAtDoor(prompt: ProximityPrompt)
 end
 
 local function hookLocalPrompt(prompt: ProximityPrompt)
-	prompt.Enabled = latest.status == "online" and not latest.outdated and not inTableView
+	prompt.Enabled = latest.status == "online" and not latest.outdated and not inTableView and not invitation.rounds
 	-- The same local story listener handles owner and streamed public prompts.
 	if prompt.Name == "MeetMerlin" or prompt.Name == "TrainDefense" or prompt.Name == "ReadBell" then
-		prompt.Enabled = invitation.ready()
+		prompt.Enabled = invitation.ready() and not invitation.rounds
 		return
 	end
 	local heldLevel: number? = nil
@@ -224,7 +224,7 @@ local function hookLocalPrompt(prompt: ProximityPrompt)
 		end)
 	end
 	local function currentOwner(): Model?
-		if not prompt.Enabled or latest.status ~= "online" or latest.outdated or inTableView then return nil end
+		if invitation.rounds or not prompt.Enabled or latest.status ~= "online" or latest.outdated or inTableView then return nil end
 		local root = ownerDetailRoot(prompt)
 		if not root then return nil end
 		local id = root:GetAttribute("VillageId")
@@ -290,15 +290,15 @@ local function hookLocalPrompt(prompt: ProximityPrompt)
 end
 
 local function refreshLocalPromptAvailability()
-	local enabled = latest.status == "online" and not latest.outdated and not inTableView
+	local enabled = latest.status == "online" and not latest.outdated and not inTableView and not invitation.rounds
 	if not enabled or latest.sessionError then doorRevision += 1 end
-	local offered = invitation.ready()
+	local offered = invitation.ready() and not invitation.rounds
 	if not offered then invitation.dawn = nil end
 	for _, detail in localDetails do
 		for _, descendant in detail:GetDescendants() do
 			if descendant:IsA("ProximityPrompt") then
-				if descendant.Name == "FlyKestrel" then
-					-- Only TomaWatch may offer this out of reach of other prompts.
+				if descendant.Name == "FlyKestrel" or descendant.Name == "AskRowan" then
+					-- Their own watchers check approach, reach and competing prompts.
 					if not offered then descendant.Enabled = false end
 					continue
 				end
@@ -3140,6 +3140,7 @@ invitation.ready = function(): boolean
 		and not inTableView and not inBattleView and not battleCall.Visible and not dangerPending()
 end
 local function interruptStory()
+	if invitation.endRounds and invitation.rounds and not invitation.ready() then invitation.endRounds() end
 	local origin = MerlinCouncil.currentPrompt() or (practiceOpen and practiceSiege.originPrompt)
 	local urgent = battleCall.Visible or dangerPending() or (origin and not inStoryRange(origin))
 	if latest.status ~= "online" or latest.outdated or latest.sessionError or urgent then
@@ -3157,10 +3158,11 @@ end)
 game:GetService("ProximityPromptService").PromptShown:Connect(function(prompt: ProximityPrompt)
 	if prompt.Name == "ReadOar" and prompt:FindFirstAncestor("FerrymansChair") then
 		invitation.oar = prompt
-		if not invitation.ready() then prompt.Enabled = false end
+		if not invitation.ready() or invitation.rounds then prompt.Enabled = false end
 	end
 end)
 player.CharacterRemoving:Connect(function()
+	if invitation.endRounds then invitation.endRounds() end
 	invitation.dawn = nil
 	MerlinCouncil.close()
 	if inTableView and practiceOpen then exitTableView() end
@@ -3169,8 +3171,8 @@ player.CharacterRemoving:Connect(function()
 		exitBattle()
 	end
 end)
-game:GetService("ProximityPromptService").PromptTriggered:Connect(function(prompt: ProximityPrompt, who: Player)
-	if who ~= player or not prompt.Enabled or MerlinCouncil.isOpen() then return end
+local function answerInvitation(prompt: ProximityPrompt, who: Player)
+	if invitation.rounds or who ~= player or not prompt.Enabled or MerlinCouncil.isOpen() then return end
 	local defend, flight = prompt.Name == "TrainDefense", prompt.Name == "FlyKestrel"
 	if flight then
 		local home = ownerDetailRoot(prompt)
@@ -3232,7 +3234,8 @@ game:GetService("ProximityPromptService").PromptTriggered:Connect(function(promp
 	if not MerlinCouncil.open(gui, prompt, latest.snapshot.merlinMemory, train, latest.snapshot.merlinBeacon, echo, stillHere) then
 		toast("Merlin’s pages are missing. Try again after the realm updates.", false)
 	end
-end)
+end
+game:GetService("ProximityPromptService").PromptTriggered:Connect(answerInvitation)
 
 battleCall.Activated:Connect(function(input)
 	if not battleCall.Visible or inBattleView or latest.status ~= "online" or latest.outdated then return end
@@ -3407,10 +3410,32 @@ local function updateResourceChip(resourceName: string, amountValue: any, produc
 	end
 end
 
-local function refreshHud()
+-- The door quotes the village underfoot. Use that same village's private
+-- stocks and production inside its bounds, including during Rowan's walk.
+local function storesHere(): string?
+	if inTableView then return tableInfo and tableInfo.villageId end
+	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	if not root or not root:IsA("BasePart") or not settlementsFolder then return nil end
+	local pos = root.Position
+	for id, home in localDetails do
+		if home.Parent ~= settlementsFolder or home:GetAttribute("VillageId") ~= id
+			or home:GetAttribute("VisibilityLayer") ~= "OwnerDetail" or home:GetAttribute("Foreign") ~= false
+			or home:GetAttribute("PrivatePlayerGuiSource") or home:GetAttribute("OwnerUserId") ~= player.UserId then continue end
+		local x, z, half = home:GetAttribute("CenterX"), home:GetAttribute("CenterZ"), home:GetAttribute("BoundsHalf")
+		if type(x) == "number" and type(z) == "number" and type(half) == "number"
+			and math.max(math.abs(pos.X-x),math.abs(pos.Z-z)) <= half then return id end
+	end
+	return nil
+end
+
+local shownStores: string? = nil
+local function refreshWalkingStores(force: boolean?)
 	local snapshot = latest.snapshot
-	local capital = myCapital()
-	local resourceVillage = if inTableView then myVillage(tableInfo and tableInfo.villageId) else capital
+	local here = storesHere()
+	if not force and shownStores == here then return end
+	shownStores = here
+	local resourceVillage = myVillage(here)
+	if not resourceVillage and not inTableView then resourceVillage = myCapital() end
 	if snapshot and resourceVillage then
 		local economy = economyForVillage(snapshot, tostring(resourceVillage.id))
 		local production = (economy and economy.productionPerHour) or resourceVillage.productionPerHour or {}
@@ -3420,15 +3445,20 @@ local function refreshHud()
 		updateResourceChip("stone", resources.stone, production.stone, capacity)
 		updateResourceChip("iron", resources.iron, production.iron, capacity)
 	end
-	if snapshot and not capital then
-		locationLabel.Text = "No settlement held"
+	if snapshot and not resourceVillage then
+		locationLabel.Text = if inTableView then "Settlement unavailable" else "No settlement held"
 		for _, key in { "wood", "stone", "iron" } do updateResourceChip(key, 0, 0, 0) end
 	end
-	if snapshot and capital then
+	if snapshot and resourceVillage then
 		local worldName = tostring((snapshot.world and snapshot.world.name) or "The Realm")
-		local capitalName = tostring(capital.name or "Capital")
-		locationLabel.Text = string.upper(string.format("—  %s · %s  —", worldName, capitalName))
+		local place = tostring(resourceVillage.name or "Settlement")
+		locationLabel.Text = string.upper(string.format("—  %s · %s  —", worldName, place))
 	end
+end
+
+local function refreshHud()
+	local snapshot = latest.snapshot
+	refreshWalkingStores(true)
 	refreshLocationVisibility()
 
 	if not snapshot then return end
@@ -3501,6 +3531,7 @@ task.spawn(function()
 		task.wait(0.25)
 		if MerlinCouncil.isOpen() or (practiceOpen and practiceSiege.originPrompt) then interruptStory() end
 		local now = nowServerSeconds()
+		if latest.snapshot then refreshWalkingStores() end
 		herald.tick(now)
 		tick(panelRows, now, "  ")
 		if latest.snapshot and latest.snapshot.watchReports and latest.snapshot.watchReports[1] then
@@ -3611,11 +3642,27 @@ do
 			return actingSnapshot, not viewingMarsh() or MerlinCouncil.isOpen()
 		end, require(keeper).warning, nowServerSeconds, TimeUtil.isoToEpoch)
 	end)
+	attach("RowanWatch", function(module)
+		local ledger = gui:FindFirstChild("Herald")
+		local stop,leave = module.start(RunService,workspace,localDetails,player,gui,Buildings,function()
+			return actingSnapshot, viewingMarsh() and invitation.ready() and not MerlinCouncil.isOpen()
+				and not (ledger and ledger:IsA("GuiObject") and ledger.Visible)
+		end,function(active)
+			-- A guided walk can never complete a started hold at a real door.
+			invitation.rounds = active
+			doorRevision += 1
+			refreshLocalPromptAvailability()
+		end,function(prompt)
+			if prompt.Name == "MeetMerlin" then answerInvitation(prompt,player) end
+		end)
+		invitation.endRounds = leave
+		return stop
+	end)
 	attach("TomaWatch", function(module)
 		local keeper = script:FindFirstChild("MerlinActing") or script:WaitForChild("MerlinActing", 8)
 		if not keeper then return function() end end
 		local stop, stitch = module.start(RunService, workspace, localDetails, player, function()
-			return actingSnapshot, invitation.ready() and not MerlinCouncil.isOpen(),
+			return actingSnapshot, invitation.ready() and not invitation.rounds and not MerlinCouncil.isOpen(),
 				not viewingMarsh() or MerlinCouncil.isOpen()
 		end, require(keeper).warning)
 		invitation.stitch = stitch

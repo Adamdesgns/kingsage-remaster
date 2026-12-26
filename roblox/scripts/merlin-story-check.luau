@@ -230,6 +230,7 @@ end
 local objects = {}
 local function create(class: string, name: string?, parent: any?): any
 	local item: any = { ClassName = class, Name = name or class, Parent = parent, Destroying = signal(), AncestryChanged = signal(), Activated = signal() }
+	if class=="ProximityPrompt" then item.Triggered,item.PromptButtonHoldBegan=signal(),signal() end
 	function item:IsA(kind) return self.ClassName == kind or (kind == "BasePart" and self.ClassName == "Part") end
 	function item:GetAttribute(key) return self[key] end
 	function item:SetAttribute(key, value) self[key] = value end
@@ -390,7 +391,7 @@ local env: any = {
 		assert(key == "MerlinStory") return Story
 	end,
 	Instance = { new = create }, Color3 = rb.Color3, Vector2 = rb.Vector2, Enum = rb.Enum,
-	UDim = rb.UDim, UDim2 = rb.UDim2, latest = latest, player = avatar, gui = gui, localDetails = { home = root },
+	UDim = rb.UDim, UDim2 = rb.UDim2, Buildings = require("../src/shared/Buildings"), latest = latest, player = avatar, gui = gui, localDetails = { home = root },
 	battleCall = battleCall, toast = function(line) table.insert(info, line) end,
 }
 local expires, now = {}, 0
@@ -401,6 +402,8 @@ env.task = { delay = function(duration, callback)
 	table.insert(expires, callback)
 end }
 local holdings = { home = root }
+local charged = 0
+env.queueCommand = {InvokeServer=function() charged+=1 end}
 env.myVillage = function(id) return holdings[id] end
 env.openTableView = function(info)
 	assert(info.villageId == "home" and info.centerX == 805 and info.centerZ == 604)
@@ -431,9 +434,12 @@ local function exitTableView() leave() inTableView, practiceOpen = false, false 
 	section("invitation.ready = function()", "battleCall.Activated:Connect("),
 	"return function() interruptStory() refreshLocalPromptAvailability() end, function()",
 	section("if MerlinCouncil.isOpen() or (practiceOpen", "local now = nowServerSeconds()"),
-	"end, installPrivateDetail, returnToElin, takeDawn",
+	"end, installPrivateDetail, returnToElin, takeDawn, function(attach,RunService,Buildings)",
+	"local actingSnapshot = latest.snapshot local function viewingMarsh() return true end",
+	section('attach("RowanWatch"', 'attach("TomaWatch"'),
+	"end, hookLocalPrompt",
 }, "\n")
-local refresh, quarterTick, installDetail, returnAtDawn, greet = luau.load(bridge, { environment = env })()
+local refresh, quarterTick, installDetail, returnAtDawn, greet, mountRowan, hookDoor = luau.load(bridge, { environment = env })()
 local function find(name: string): any return gui:FindFirstChild(name, true) end
 local function node(name: string): any return assert(find(name), "Missing " .. name) end
 local function press(name: string)
@@ -447,6 +453,12 @@ local function closed()
 	assert(next(resize.listeners) == nil and next(replaced.listeners) == nil and next(input.InputBegan.listeners) == nil)
 end
 root.VisibilityLayer, root.OwnerUserId, root.VillageId = "OwnerDetail", 99, "home"
+if process.args[1]=="--rowan" then
+	return require("./rowan-rounds")({
+		holdings=holdings, charged=function() return charged end, env=env, create=create, signal=signal, mount=mountRowan, hook=hookDoor, root=root, feet=feet, merlin=merlin,
+		refresh=refresh, node=node, find=find, press=press, camera=camera, selection=selection, closed=closed,
+	})
+end
 merlin.Enabled, oar.Enabled = true, true
 shown:fire(oar)
 speak()
