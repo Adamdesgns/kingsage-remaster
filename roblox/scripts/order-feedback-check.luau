@@ -142,13 +142,106 @@ do
 	print("PASS  stale taps, forged counts and retreat refusals never advance a slot. A fresh tap can.")
 end
 
-state.marches = { { id = "at-gate", targetVillageId = "salt", status = "awaiting_battle" } }
+state.marches = { { id = "at-gate", kingdomId = "ours", targetVillageId = "salt", status = "awaiting_battle" } }
+state.scoutReports[1].kingdomId, state.scoutReports[1].targetVillageVersion = "ours", 1
 local takeField = { kind = "battleOpen", marchId = "at-gate" }
 assert(OrderFeedback.STALE_SCOUT_REPORT:find("Scout") and OrderFeedback.STALE_SCOUT_REPORT:find("Take field"))
 send(takeField, { reject("STALE_SCOUT_REPORT", "Old report.") }, "refused", OrderFeedback.STALE_SCOUT_REPORT, 0)
 send(takeField, { reject("STALE_SCOUT_REPORT", "Old report.", 500) }, "unconfirmed", OrderFeedback.UNCERTAIN, 0)
 send(takeField, { reject("MARCH_NOT_READY", "No army waiting.") }, "refused", "No army waiting.", 0)
 print("PASS  only a confirmed stale report directs the player to scout again, without issuing a new order")
+
+-- Another spy can reach the gate between Take field and its reply.
+-- Never resubmit the stale claim or silently substitute a different report.
+do
+	local waiting = state.marches[1]
+	local scout = { kind = "scout", kingdomId = "ours", targetVillageId = "salt", status = "outbound" }
+	local stale = reject("STALE_SCOUT_REPORT", "Old report.")
+	local conflict = reject("WORLD_VERSION_CONFLICT", "Refresh.")
+	local oldPull = modules.WorldSession.refetch
+	local changed = "Scout report changed. Review it in War, then try Take field."
+	local pending = "Scout already sent. Check War for the report, then try Take field."
+	state.scoutReports[1].id = "later"
+	local delayed = table.clone(takeField)
+	delayed.expectedReport = "earlier"
+	send(delayed, {}, "refused", changed, 0, true)
+	delayed.expectedReport = "later"
+	send(delayed, { accept }, "accepted", "The lines are drawn.", 1)
+	assert(posts[1].command.payload.expectedReport == nil, "local review hint escaped to the world")
+	-- Two scouts can find the same garrison while carrying different seals.
+	-- A review attached to the old one cannot roll over a version conflict.
+	do
+		local player = { Name="Warden" }
+		table.clear(posts)
+		modules.WorldSession.refetch = function() state.scoutReports[1].id = "new seal" end
+		replies = { conflict, accept }
+		local refused = service.queue(player, delayed)
+		assert(not refused.ok and refused.message==changed and #posts==1, "a different report silently replaced the one under review")
+		delayed.expectedReport = "new seal"
+		assert(service.queue(player, delayed).ok and #posts==2)
+		state.scoutReports[1].id, delayed.expectedReport = "later", "later"
+		assert(service.queue(player, delayed).ok and #posts==2, "accepted call must stay protected")
+	end
+	for _, scenario in { "conflict", "late refusal", "still outbound" } do
+		local player = { Name = "Warden" }
+		state.marches = { waiting, scout }
+		state.scoutReports[1].targetVillageVersion = 1
+		local function arrived()
+			state.world.version += 1
+			state.marches = { waiting }
+			state.scoutReports[1].targetVillageVersion = 2
+		end
+		modules.WorldSession.refetch = function()
+			if scenario == "conflict" then arrived() end
+		end
+		table.clear(posts)
+		replies = { function(id)
+			if scenario == "late refusal" then arrived() end
+			if scenario == "conflict" then return conflict(id) end
+			return stale(id)
+		end, accept }
+		local first = service.queue(player, takeField)
+		assert(not first.ok and #posts == 1, "stale claim retried without fresh consent")
+		assert(first.message == (if scenario == "still outbound" then pending else changed), first.message)
+		if scenario == "still outbound" then
+			assert(service.queue(player, takeField) == first and #posts == 1)
+			arrived()
+		end
+		assert(service.queue(player, takeField).ok and #posts == 2, "new report replayed an old refusal")
+		assert(posts[1].command.payload.targetVillageVersion == 1 and posts[2].command.payload.targetVillageVersion == 2)
+		assert(posts[2].command.type == "battle.open" and posts[2].command.payload.marchId == waiting.id)
+	end
+	modules.WorldSession.refetch = oldPull
+	for key, value in { status = "returning", targetVillageId = "other", kingdomId = "foreign", kind = "attack" } do
+		local unrelated = table.clone(scout)
+		unrelated[key] = value
+		state.marches = { waiting, unrelated }
+		send(takeField, { stale }, "refused", OrderFeedback.STALE_SCOUT_REPORT, 0)
+	end
+	state.marches = { waiting }
+	send(takeField, { conflict, accept }, "accepted", "The lines are drawn.", 2)
+	-- No report or outbound-scout guidance from a replaced session or wave.
+	send(takeField, { function(id)
+		owner.connectionRevision = 1
+		return stale(id)
+	end }, "refused", "Connection changed. Review the order again.", 0)
+	owner.connectionRevision = nil
+	send(takeField, { function(id)
+		state.marches = { scout }
+		return stale(id)
+	end }, "refused", "Check On the March before taking the field again.", 0)
+	state.marches = { waiting }
+	-- A second observation never unlocks a duplicate after uncertain delivery or success.
+	for _, reply in { accept, function() return false end } do
+		local player = { Name = "Warden" }
+		table.clear(posts)
+		replies = { reply }
+		local receipt = service.queue(player, takeField)
+		state.scoutReports[1].targetVillageVersion += 1
+		assert(service.queue(player, takeField) == receipt and #posts == 1)
+	end
+	print("PASS  Take field respects a replacement report and an outbound scout without spending another order")
+end
 
 -- The sent force stays identical in each case. A snapshot refresh can
 -- still change what the player believed they were leaving or attacking.

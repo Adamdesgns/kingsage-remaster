@@ -29,6 +29,7 @@ local queueCommandRemote = remotes:WaitForChild("QueueCommand") :: RemoteFunctio
 local toastRemote = remotes:WaitForChild("Toast") :: RemoteEvent
 
 local COPY_RECONNECTING = "Reconnecting to the realm…"
+local COPY_REPORT_CHANGED = "Scout report changed. Review it in War, then try Take field."
 local COPY_FIELD_CHANGED = "Field order refused. Review the order count before trying again."
 local COPY_CONNECTION_CHANGED = "Connection changed. Review the order again."
 local COPY_RALLY_FIELD = "Stand on the field to rally a squad."
@@ -93,7 +94,7 @@ type QueueRequest = {
 type QueueResult = { ok: boolean, message: string, practiceSiege: { [string]: any }? }
 
 local inFlight: { [Player]: boolean } = {}
-type ReceiptCache = { [Player]: { fingerprint: string, at: number, result: QueueResult } }
+type ReceiptCache = { [Player]: { fingerprint: string, at: number, result: QueueResult, refusedVersion: number?, refusedReport: string? } }
 -- Practicing between two taps of a live command must not evict its receipt.
 -- Bound both caches to the repeat window, even on long-lived servers.
 local lastCompleted: ReceiptCache = {}
@@ -230,6 +231,30 @@ local function reportFor(snapshot: any, villageId: string): any
 		if tostring(report.targetVillageId) == villageId then
 			return report
 		end
+	end
+	return nil
+end
+
+-- A second scout can arrive while Take field waits for a reply. The
+-- claim belongs to the original tap. Never promote it to a different report.
+local function fieldReview(snapshot: any, kingdomId: string, claim: any, seal: string?, stale: boolean): string?
+	local march = findMarch(snapshot, claim.marchId)
+	if not march or march.kingdomId ~= kingdomId or march.status ~= "awaiting_battle" or march.battleId then
+		return "Check On the March before taking the field again."
+	end
+	local report = reportFor(snapshot, march.targetVillageId)
+	if not report or report.kingdomId ~= kingdomId then
+		return "No report on those walls. Check War before trying again."
+	end
+	if report.targetVillageVersion ~= claim.targetVillageVersion or report.id ~= seal then return COPY_REPORT_CHANGED end
+	if stale then
+		for _, trip in snapshot.marches do
+			if trip.kingdomId == kingdomId and trip.targetVillageId == march.targetVillageId
+				and trip.kind == "scout" and trip.status == "outbound" then
+				return "Scout already sent. Check War for the report, then try Take field."
+			end
+		end
+		return OrderFeedback.STALE_SCOUT_REPORT
 	end
 	return nil
 end
@@ -466,6 +491,11 @@ local function buildCommand(request: QueueRequest, snapshot: any, kingdomId: str
 		local report = reportFor(snapshot, targetId)
 		if not report then
 			return nil, nil, "You hold no report on that village."
+		end
+		-- A delayed tap can trail a newer poll on this Roblox server.
+		-- This hint can only veto the order, never supply the report.
+		if request.expectedReport ~= nil and request.expectedReport ~= report.id then
+			return nil, nil, COPY_REPORT_CHANGED
 		end
 		-- The report's version IS the claim the world server verifies intel
 		-- against. Commit 9467e02 deleted this local while the payload below
@@ -760,7 +790,18 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 	local practice = request.kind == "practiceSiege"
 	local receipts = recentReceipts(practice)
 	local recent = receipts[player]
-	if recent and recent.fingerprint == fingerprint and (os.clock() - recent.at) < REPEAT_SECONDS then
+	-- Only a confirmed refusal of a particular claim may be retired by
+	-- fresh intel. Accepted or uncertain calls keep their full protection.
+	local refusedVersion: number? = nil
+	local seal: string? = nil
+	if request.kind == "battleOpen" then
+		local march = findMarch(snapshot, command.payload.marchId)
+		local report = march and reportFor(snapshot, march.targetVillageId)
+		seal = report and report.id
+	end
+	if recent and recent.fingerprint == fingerprint and (os.clock() - recent.at) < REPEAT_SECONDS
+		and (recent.refusedVersion == nil or (recent.refusedVersion == command.payload.targetVillageVersion
+			and recent.refusedReport == seal)) then
 		return recent.result
 	end
 
@@ -867,6 +908,14 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 						or "The world changed. Review the recall again." }
 					break
 				end
+				if request.kind == "battleOpen" then
+					local review = fieldReview(snapshot, identity.kingdomId, command.payload, seal, false)
+					if review then
+						refusedVersion = command.payload.targetVillageVersion
+						result = { ok = false, message = review }
+						break
+					end
+				end
 				if request.kind == "attack" or request.kind == "scout" then
 					-- A corrective post is a new command. Recheck both ends.
 					if not ownsVillage(snapshot, identity.kingdomId, request.villageId :: string) then
@@ -889,8 +938,9 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 				result = { ok = false, message = COPY_KEPT_CHANGING }
 				break
 			elseif request.kind == "battleOpen" and code == "STALE_SCOUT_REPORT" then
-				-- The army still waits at the walls. A new scout is a separate player order.
-				result = { ok = false, message = OrderFeedback.STALE_SCOUT_REPORT }
+				refusedVersion = command.payload.targetVillageVersion
+				local review = stillConnected() and fieldReview(WorldSession.getState(player), identity.kingdomId, command.payload, seal, true)
+				result = { ok = false, message = review or COPY_CONNECTION_CHANGED }
 				break
 			elseif code == "INVALID_ORDER" and (request.kind == "battleOrder" or request.kind == "battleRetreat") then
 				-- A lost reply can leave a paid order off this screen. A new
@@ -916,7 +966,8 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 	-- A missing practice response is safe to recompute on an immediate
 	-- manual retry. A live order may already have charged the player.
 	if not practice or failure ~= "unconfirmed" then
-		receipts[player] = { fingerprint = fingerprint, at = os.clock(), result = result }
+		receipts[player] = { fingerprint = fingerprint, at = os.clock(), result = result,
+			refusedVersion = refusedVersion, refusedReport = if refusedVersion then seal else nil }
 	end
 	return result
 end

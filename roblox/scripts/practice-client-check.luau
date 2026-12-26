@@ -139,6 +139,7 @@ local planner = luau.load(fs.readFile("roblox/src/client/PracticeSiege.luau"), {
 		if name == art then return vision end
 		if name == elin then return defenses end
 		if name == "PracticeReview" then return require("../src/client/PracticeReview") end
+		if name == "KestrelRun" then return require("../src/client/KestrelRun") end
 		if name == "DefenseDrill" then return require("../src/client/DefenseDrill") end
 		if name == "MerlinTrial" then return trialModule end
 		if name == "MerlinEffigy" then return { mount = function() end } end

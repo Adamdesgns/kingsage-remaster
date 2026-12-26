@@ -120,6 +120,7 @@ local executable = between(client, 'local PracticeSiege = require(script:WaitFor
 	.. between(client, "local orders = {", "-- Defined down in the battle-view")
 	.. between(client, "local function exitTableView()", "local function invokeQueue")
 	.. between(client, "local function sectionHeader", "-- Every troop the report actually saw")
+	.. between(client, "local function reportFor(", "local function battleVerdict(")
 	.. between(client, "local function watchText(", "local function recall(")
 	.. between(client, "local function scoutPowerText", "function buildTablePanel()")
 	.. between(client, "function buildTablePanel()", "local function openTableView")
@@ -131,6 +132,7 @@ buildBattlePanel = guardProduction
 return {
 	interrupt = interruptStory,
 	controller = practiceSiege,
+	bindHanging = function(handler) invitation.stitch = handler end,
 	configure = function(view, tab)
 		inTableView = view
 		activeTab = tab
@@ -159,7 +161,7 @@ local function mobilePlanner(input, deferred, playback)
 	local storage = { WaitForChild = function() return shared end }
 	local modules = {
 		PracticeSiegeConfig = Config, PracticeReview = require("../src/client/PracticeReview"),
-		DefenseDrill = require("../src/client/DefenseDrill"),
+		DefenseDrill = require("../src/client/DefenseDrill"), KestrelRun = require("../src/client/KestrelRun"),
 		MerlinTrial = luau.load(fs.readFile("roblox/src/client/MerlinTrial.luau"), { environment = {
 			game = { GetService = function() return storage end },
 			require = function(name) assert(name == "PracticeSiegeConfig"); return Config end,
@@ -218,11 +220,11 @@ local function context(width: number, screen: any?): any
 	local planner = { builds = 0, hides = 0, drawing = false, submit = nil, changed = nil, back = nil }
 	function planner:beginTrial(model)
 		assert(model == detail:FindFirstChild("Merlin"))
-		self.trial = true
+		self.trial = { source = model }
 		return true
 	end
 	function planner:beginDefense()
-		self.trial = "defense"
+		self.trial = { drill = {wave = 1} }
 		return true
 	end
 	function planner:isDrawing() return self.drawing end
@@ -330,6 +332,117 @@ local function context(width: number, screen: any?): any
 			return added
 		end,
 	}
+end
+
+local flightMode = require("@lune/process").args[1]
+if flightMode == "--toma-orders" or flightMode == "--toma" then
+	local json = require("@lune/serde")
+	local replies = if flightMode == "--toma" then json.decode("json", require("@lune/stdio").readToEnd()) else nil
+	local screens = {
+		{width=320,height=568,left=0,right=0,top=36,bottom=12},
+		{width=568,height=320,left=0,right=0,top=36,bottom=12},
+	}
+	for i, screen in screens do
+		local ctx = context(screen.width,screen)
+		ctx.api.configure(true,"war")
+		ctx.api.build()
+		ctx.flush()
+		local function find(name)
+			local panel = assert(ctx.api.state().panel)
+			for _, child in panel:GetDescendants() do
+				if child.Name == name then return child end
+			end
+			return findText(panel, name)
+		end
+		local function press(name)
+			assert(find(name),name).Activated:Fire()
+			ctx.flush()
+		end
+		local c = ctx.api.controller
+		local kept = c.routes
+		local stitches, last = 0, nil
+		ctx.api.bindHanging(function(home,route)
+			assert(home:GetAttribute("VillageId")=="home")
+			if route then stitches+=1; last=route end
+			return true
+		end)
+		c.tapMode, c.selectedSquad = true, "archers"
+		press("Fly with Toma")
+		assert(c.trial and c.trial.flight and find("Kestrel") and not find("ObjectiveButton"))
+		local function point(x,y,swipe)
+			local board = find("RouteCanvas")
+			board.AbsolutePosition = roblox.Vector2.new(8,80)
+			local event = { UserInputType = enum.UserInputType.Touch,
+				Position = board.AbsolutePosition + roblox.Vector2.new(x/100*board.AbsoluteSize.X,(1-y/100)*board.AbsoluteSize.Y) }
+			board.InputBegan:Fire(event)
+			if swipe then event.Position += roblox.Vector2.new(0,28) end
+			ctx.input.InputEnded:Fire(event)
+			ctx.flush()
+		end
+		local function play(n)
+			if replies then ctx.respond({ok=true,practiceSiege=replies[n]}) end
+			press("FlyLine")
+			assert(#ctx.sent==n)
+			assert(ctx.sent[n].kind=="practiceSiege")
+		end
+		local stale = find("Flight_reeds")
+		point(90,14,true)
+		play(1)
+		if replies then assert(find("FlightReport").Text:find("WEST") and c.trial.flight.reading.lost == 2) end
+		press("Flight_track")
+		play(2)
+		if replies then assert(c.trial.flight.reading.lost == 1) end
+		ctx.resize(screens[3-i])
+		ctx.api.heartbeat()
+		ctx.flush()
+		stale.Activated:Fire()
+		assert(#ctx.sent == 2 and c.routes.vanguard[2].x == 50)
+		press("Flight_reeds")
+		play(3)
+		if replies then
+			assert(find("FlightReport").Text:find("18") and c.trial.flight.reading.clear and find("OldLine"))
+			assert(not find("FlyLine") and find("FlightBadge"))
+		end
+		local retired = find("StitchRoute")
+		point(94,20)
+		if replies then
+			assert(retired)
+			retired.Activated:Fire()
+			assert(stitches==0 and not find("StitchRoute"))
+		end
+		play(4)
+		if not replies then print(json.encode("json",ctx.sent)); return end
+		assert(not c.trial.flight.reading.clear and not find("FlightBadge"),"no losses is not proof of no exposure")
+		assert(find("FlightReport").Text:find("No hit"))
+		press("Flight_bank")
+		ctx.respond({ok=true,practiceSiege=replies[3]})
+		press("FlyLine")
+		assert(not c.result and not find("FlightBadge") and find("FlyLine"), "stale report accepted")
+		press("Flight_reeds")
+		ctx.respond({ok=true,practiceSiege=replies[3]})
+		press("FlyLine")
+		local hang=assert(find("StitchRoute"))
+		if i==1 then
+			press("StitchRoute")
+			hang.Activated:Fire()
+			assert(stitches==1 and last==replies[3].validated.routes.vanguard and not ctx.api.state().inTable)
+			ctx.api.configure(true,"war")
+			ctx.api.build()
+			ctx.flush()
+		else
+			ctx.replaceDetail()
+			hang.Activated:Fire()
+			assert(stitches==0)
+			press("BackToWar")
+		end
+		assert(c.routes == kept and c.tapMode and c.selectedSquad == "archers" and not c.trial)
+		press("Fly with Toma")
+		if i == 1 then ctx.snapshot.watchReports = {{status="approaching"}} else ctx.loseVillage() end
+		press("FlyLine")
+		assert(#ctx.sent==6 and not ctx.api.state().inTable and c.routes==kept)
+	end
+	print("PASS  Toma, two orientations, changed exposure, old taps, stale receipt, interruption")
+	return
 end
 
 -- Feed the two unmodified game-core reports through the real table callbacks.
@@ -481,7 +594,7 @@ for _, width in { 320, 390 } do
 	local elin = assert(findText(ctx.api.state().panel, "Train defense"))
 	elin.Activated:Fire()
 	ctx.flush()
-	check(width .. " Elin starts a training wave without launching a march", ctx.planner.trial == "defense" and #ctx.sent == 0)
+	check(width .. " Elin starts a training wave without launching a march", ctx.planner.trial.drill.wave == 1 and #ctx.sent == 0)
 	ctx.planner.back()
 	ctx.flush()
 	local button = assert(findText(ctx.api.state().panel, "Play as Merlin"))
@@ -505,7 +618,7 @@ for field, warning in {
 	ctx.api.configure(true, "war")
 	ctx.api.build()
 	local original = ctx.api.state().panel
-	local buttons = { "Play as Merlin", "Train defense", "Practice siege" }
+	local buttons = { "Play as Merlin", "Train defense", "Practice siege", "Fly with Toma" }
 	ctx.snapshot[field] = { warning }
 	for _, caption in buttons do
 		assert(findText(original, caption)).Activated:Fire()

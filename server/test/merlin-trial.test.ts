@@ -21,6 +21,46 @@ test("the practice bridge preserves all default targeting combinations on each d
   assert.match(bridge("--results", JSON.stringify(results)), /PASS  375 unchanged resolver reports/);
 });
 
+test("Toma flies one turn on both phone layouts using the real controller and realm", () => {
+  const play = (mode: string, input?: string) => execFileSync("lune", [
+    "run", "roblox/scripts/practice-wiring-check.luau", mode,
+  ], { cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8", input });
+  const orders = JSON.parse(play("--toma-orders")) as (PracticeSiegeRequest & {kind:string})[];
+  assert.equal(orders.length, 4);
+  const replies = orders.map(({kind, ...plan}) => {
+    assert.equal(kind, "practiceSiege");
+    assert.equal(plan.defensePlan, "towerCrossfire");
+    const result = resolvePracticeSiege(plan);
+    const withoutTurn = structuredClone(plan);
+    assert.equal(withoutTurn.routes.vanguard.length, 4);
+    withoutTurn.routes.vanguard.splice(1, 1);
+    const {kind: _ignore, ...reference} = structuredClone(orders[0]);
+    reference.routes.vanguard.splice(1, 1);
+    assert.deepEqual(withoutTurn, reference, "only the Vanguard bend may change");
+    return result;
+  });
+  assert.deepEqual(replies.map(r => r.attackerCasualties.total), [16, 15, 14, 14]);
+  assert.deepEqual(replies.map(r => r.phaseEvents.filter(e => e.phase === "approach" && e.squad === "vanguard")
+    .map(e => [e.code, e.casualties])), [
+    [["towerFire", 2]], [["towerFire", 1]], [["outsideTowerRange", 0]], [],
+  ]);
+  assert.match(play("--toma", JSON.stringify(replies)), /PASS  Toma/);
+
+  // This field includes simultaneous fire, zero-loss exposure and an
+  // explicit outsideTowerRange event. Check all reachable snapped bends.
+  const {kind: _kind, ...scout} = orders[0];
+  const field = [];
+  for (let x=6; x<=94; x+=2) for (let y=14; y<=26; y+=2) {
+    const order = structuredClone(scout);
+    order.routes.vanguard[1] = { x, y };
+    field.push(resolvePracticeSiege(order));
+  }
+  const traces = execFileSync("lune", ["run", "roblox/scripts/practice-bridge-check.luau", "--kestrel"], {
+    cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8", input: JSON.stringify(field),
+  });
+  assert.match(traces, /PASS  315 unchanged resolver reports/);
+});
+
 test("Merlin replays one new turn with real planner callbacks and real siege results", () => {
   const line = execute("--plans").split("\n").find(row => row.startsWith("PLANS "));
   assert.ok(line);

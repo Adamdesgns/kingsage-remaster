@@ -84,9 +84,10 @@ end
 
 -- Round-trip the cartesian product of the planner's own default routes
 -- through game-core. No synthetic win or combat calculation in the bridge.
-if process.args[1] == "--plans" or process.args[1] == "--results" then
+local kestrel = process.args[1] == "--kestrel"
+if process.args[1] == "--plans" or process.args[1] == "--results" or kestrel then
 	local plans = {}
-	for _, defensePlan in Config.DEFENSE_PLANS do
+	for _, defensePlan in (if kestrel then {} else Config.DEFENSE_PLANS) do
 		for _, v in Config.OBJECTIVES do
 			for _, a in Config.OBJECTIVES do
 				for _, r in Config.OBJECTIVES do
@@ -103,6 +104,31 @@ if process.args[1] == "--plans" or process.args[1] == "--results" then
 		return
 	end
 	local records = serde.decode("json", require("@lune/stdio").readToEnd())
+	if kestrel then
+		local flight = require("../src/client/KestrelRun")
+		local seen, clear, nearMiss, crossfire = {}, 0, 0, 0
+		for _,record in records do
+			local order = record.validated
+			local pt = order.routes.vanguard[2]
+			local bend = assert(flight.point(pt))
+			local key = bend.x .. "/" .. bend.y
+			assert(not seen[key] and order.defensePlan=="towerCrossfire")
+			seen[key]=true
+			local result = assert(flight.read(record,Config),key)
+			if result.clear then clear+=1
+			elseif result.lost==0 then nearMiss+=1
+			elseif string.find(result.line,"Both towers") then crossfire+=1 end
+			table.insert(plans,order)
+		end
+		assert(#plans==315 and clear==8 and nearMiss==22 and crossfire==3)
+		local wrong = records[1]
+		local events = wrong.phaseEvents
+		table.insert(events,1,{phase="approach",code="outsideTowerRange",squad="vanguard",casualties=0})
+		table.insert(events,2,{phase="approach",code="towerFire",squad="vanguard",feature="westTower",casualties=1})
+		assert(not flight.read(wrong,Config),"ambiguous report awarded a clear line")
+		table.remove(events,2)
+		table.remove(events,1)
+	end
 	assert(#records == #plans)
 	local bridge = harness(function(body, index)
 		assert(body.command.type == "practice.siege.resolve")

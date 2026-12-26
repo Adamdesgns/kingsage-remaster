@@ -4,6 +4,15 @@
 
 [Production plan](2026-12-25-the-watch-at-saltmarsh.md) · [Practice playtest](kingsmarch-merlin-playtest.md) · [Gate register](2026-09-07-player-first-decisions.md)
 
+## Checkpoint after `0733c4d`
+
+**Kestrel Run.** Enter the keep and head to the left side of the War Table. Toma keeps a kestrel on his glove. Move the bird on the practice map to give the Vanguard time to cross the field without taking fire. A clean approach lets you sew your actual turn into a green wall hanging. It is a local illustration for this visit. It spends and grants nothing.
+
+* Run `node --experimental-strip-types --test server/test/merlin-trial.test.ts`. The actual planner, resolver and Roblox bridge exercise all 315 snapped bends. Eight are explicitly clear, 22 have zero losses without confirmed clearance, and three take fire from both towers. A reply for the wrong turn cannot certify success. Try both simulated orientations, the previous tap after resize, losing ownership and an incoming warning.
+* Run `lune run roblox/scripts/toma-site-check.luau` and `lune run roblox/scripts/toma-sculpt-check.luau`. The original site intersected the rim. Measure the new stance, sightline and paths across levels 0–30. Check taking and withdrawing the prompt behind the hall and table controls, a turn toward the visitor, the bird settling in an alarm, no motion on the still setting, ten approaches and teardown. A missing cloth or figure must leave the War tab usable.
+* Run `lune run roblox/scripts/war-table-check.luau` and `lune run roblox/scripts/order-feedback-check.luau`. A scout arriving while **Take field** waited could cause a second stale post followed by a cached instruction to scout again. The viewed report now binds both controls. A new report, even with the same village version, needs a fresh review. A confirmed stale refusal can retire. An accepted or uncertain order retains duplicate protection.
+* Offline proof only, December 25, Codex with local synthetic fixtures. No Studio capture, phone, human timing or playtest is implied. The gate and hall observers still need the [uncoached walk before the guided repeat](saltmarsh/HANDBACK.md). No decision about saved progression, player protection or live combat has changed.
+
 ## Checkpoint after `8043b88`
 
 **Arthur’s Bolt.** Finish the two Merlin rides at Ring Fort. Ask Arthur to lay his iron on the map. Revisit the two reports to find the first different event and put the bolt where the Riders entered. In this pair both gates opened and both east towers fell. The Riders’ turn changes step 9. The first ride lost 23 at a held fort. Waylight lost 15 taking it. The iron stays inside the story. No inventory, payment, permanent progress, third submission or city action. An incomplete or unrelated pair cannot supply this scene.

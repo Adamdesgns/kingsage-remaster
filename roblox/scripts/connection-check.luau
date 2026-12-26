@@ -144,7 +144,8 @@ local function bannerClient(now: () -> number)
 	local battle = assert(string.match(client, "local function openBattle%(%)..-\nend"))
 	local waiting = assert(string.match(client, "local function waitingMarch%(%)..-\nend"))
 	local danger = assert(string.match(client, "local function dangerPending%(%)..-\nend"))
-	local observeLens = luau.load(table.concat({ initial, availability, arming, battle, waiting, danger, ready, refresh,
+	local reports = assert(string.match(client, "local function reportFor%(.-local function gateReport%(.-\nend"))
+	local observeLens = luau.load(table.concat({ initial, availability, arming, battle, waiting, danger, ready, reports, refresh,
 		-- Model the actual Visible signal once the new banner has painted.
 		"local function refreshHud() local old = battleCall.Visible refreshBattleCall() if old ~= battleCall.Visible then refreshLocalPromptAvailability() end end", "local clearForLens = false", sync,
 		"return function() return clearForLens end" }, "\n"),

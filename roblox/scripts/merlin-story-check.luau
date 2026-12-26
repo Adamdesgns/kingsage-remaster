@@ -406,10 +406,11 @@ env.openTableView = function(info)
 	assert(info.villageId == "home" and info.centerX == 805 and info.centerZ == 604)
 	env.inTableView = true
 end
-env.openTableTraining = function(id, defense)
+local flights = 0
+env.openTableTraining = function(id, defense, flight)
 	assert(id == "home" and env.inTableView and not env.MerlinCouncil.isOpen())
 	env.practiceOpen, env.practiceSiege = true, { trial = {} }
-	if defense then drills += 1 else trials += 1 end
+	if flight then flights += 1 elseif defense then drills += 1 else trials += 1 end
 end
 env.exitTableView = function() env.inTableView, env.practiceOpen = false, false end
 env.MerlinCouncil = luau.load(fs.readFile("roblox/src/client/MerlinCouncil.luau"), { environment = env })()
@@ -422,7 +423,7 @@ local herald = { close = function() end }
 local inTableView, practiceOpen, practiceSiege = false, false, { trial = {} }
 local enter, launch, leave = openTableView, openTableTraining, exitTableView
 local function openTableView(info) enter(info) inTableView = true end
-local function openTableTraining(id, defense) launch(id, defense) practiceOpen = true end
+local function openTableTraining(id, defense, flight) launch(id, defense, flight) practiceOpen = true end
 local function exitTableView() leave() inTableView, practiceOpen = false, false end
 ]],
 	section("local function ownerDetailRoot(", "local function watchShell("),
@@ -644,6 +645,39 @@ assert(drills == 1 and env.practiceOpen and not env.MerlinCouncil.isOpen())
 avatar.CharacterRemoving:fire()
 assert(not env.practiceOpen and not env.inTableView)
 refresh()
+do
+	local toma = create("Model","ScoutToma",root)
+	local body = create("Part","Torso",toma)
+	local choice = create("ProximityPrompt","FlyKestrel",body)
+	body.Position,choice.MaxActivationDistance = rb.Vector3.new(0,3,0),5
+	choice.Enabled = false
+	refresh()
+	assert(not choice.Enabled, "refresh must not enable a second prompt")
+	choice.Enabled = true
+	local elsewhere = create("ProximityPrompt","FlyKestrel",captain)
+	elsewhere.Enabled = true
+	promptEvent:fire(elsewhere, avatar)
+	latest.snapshot.watchReports = {{status="approaching"}}
+	promptEvent:fire(choice, avatar)
+	latest.snapshot.watchReports = nil
+	assert(flights == 0)
+	stand(3)
+	promptEvent:fire(choice, avatar)
+	assert(flights == 1 and env.practiceOpen)
+	stand(15)
+	quarterTick()
+	assert(not env.practiceOpen and not env.inTableView)
+	stand(4)
+	choice.Enabled = true
+	env.localDetails.home = nil
+	promptEvent:fire(choice, avatar)
+	assert(flights == 1)
+	env.localDetails.home = root
+	toma:Destroy()
+	elsewhere:Destroy()
+	refresh()
+	print("PASS  Toma invitation respects prior prompts, real warnings, distance and current owner")
+end
 print("PASS  Captain Elin checks model, current owner and warning before practice and exits on respawn")
 do
 	local function atGate()

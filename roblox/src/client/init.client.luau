@@ -176,7 +176,7 @@ end
 
 -- Owner copies can arrive before the HUD and the first valid snapshot.
 -- Keep story prompts unavailable until the real warning checks are bound.
-local invitation = { ready = function(): boolean return false end, oar = nil :: ProximityPrompt?,
+local invitation = { ready = function(): boolean return false end, stitch = nil :: ((Model, any?) -> boolean)?, oar = nil :: ProximityPrompt?,
 	bell = nil :: ProximityPrompt?, dawn = nil :: { prompt: ProximityPrompt, expires: number }? }
 
 local function hookLocalPrompt(prompt: ProximityPrompt)
@@ -253,6 +253,11 @@ local function refreshLocalPromptAvailability()
 	for _, detail in localDetails do
 		for _, descendant in detail:GetDescendants() do
 			if descendant:IsA("ProximityPrompt") then
+				if descendant.Name == "FlyKestrel" then
+					-- Only TomaWatch may offer this out of reach of other prompts.
+					if not offered then descendant.Enabled = false end
+					continue
+				end
 				local story = descendant.Name == "MeetMerlin" or descendant.Name == "TrainDefense" or descendant.Name == "ReadBell"
 				descendant.Enabled = (if story then offered else enabled) and not MerlinCouncil.holds(descendant)
 			end
@@ -1401,6 +1406,12 @@ local function reportFor(targetVillageId: string): any
 	return nil
 end
 
+-- An empty report slot is also part of what the player saw at the gate.
+local function gateReport(march: any): string
+	local report = reportFor(tostring(march.targetVillageId))
+	return if report then tostring(report.id) else ""
+end
+
 local function battleVerdict(battle: any, myKingdom: string?): string
 	local outcome = battle and battle.outcome
 	if not outcome then
@@ -1717,12 +1728,13 @@ local function takeDawn(prompt: ProximityPrompt): boolean
 		and not GuiService.ReducedMotionEnabled and prompt.Enabled and inStoryRange(prompt)
 end
 
-local function openTableTraining(villageId: string, defend: boolean)
+local function openTableTraining(villageId: string, defend: boolean, flight: boolean?)
 	if not inTableView or activeTab ~= "war" or practiceOpen or latest.status ~= "online" or latest.outdated
 		or not latest.snapshot or dangerPending() then return end
 	local detail = localDetails[villageId]
 	local model = detail and detail:FindFirstChild("Merlin")
-	local opened = if defend then practiceSiege:beginDefense()
+	local opened = if flight then practiceSiege:beginFlight()
+		elseif defend then practiceSiege:beginDefense()
 		else practiceSiege:beginTrial(if model and model:IsA("Model") then model else nil)
 	if opened then
 		disarmAttack()
@@ -1802,6 +1814,9 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 		end)
 		actionRow(scroll, nextOrder(), "The Gate That Stood. Guide Arthur’s riders with magic.", "Play as Merlin", Color3.fromRGB(64, 63, 120), function()
 			if ready() then openTableTraining(villageId, false) end
+		end)
+		actionRow(scroll, nextOrder(), "Follow the kestrel. Avoid tower fire with the practice Vanguard.", "Fly with Toma", Color3.fromRGB(54, 84, 62), function()
+			if ready() then openTableTraining(villageId, false, true) end
 		end)
 		actionRow(scroll, nextOrder(), "Try two defenses with Captain Elin. No city orders.", "Train defense", Color3.fromRGB(43, 78, 70), function()
 			if ready() then openTableTraining(villageId, true) end
@@ -2133,6 +2148,7 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 		elseif status == "awaiting_battle" then
 			moving += 1
 			local where = villageLabel(tostring(march.targetVillageId))
+			local seen = gateReport(march)
 			actionRow(scroll, nextOrder(), string.format("Army at the walls of %s", where), "Take field",
 				Color3.fromRGB(105, 45, 35), function()
 					if scroll.Parent ~= tablePanel or not inTableView or activeTab ~= "war" or practiceOpen then return end
@@ -2143,7 +2159,7 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 						if joined then enterBattle(joined) end
 						return
 					end
-					invokeQueue({ kind = "battleOpen", marchId = tostring(march.id), plan = attackPlan })
+					invokeQueue({ kind = "battleOpen", marchId = tostring(march.id), plan = attackPlan, expectedReport = seen })
 				end)
 		end
 	end
@@ -2472,6 +2488,20 @@ function buildTablePanel()
 			host.Parent = panel
 			board = host
 		end
+		local stitch = invitation.stitch
+		local home = localDetails[villageId]
+		local flight = practiceSiege.trial and practiceSiege.trial.flight
+		local hang = nil
+		if stitch and home and flight and flight.reading and flight.reading.clear and stitch(home,nil) then
+			local record = practiceSiege.result
+			hang = function()
+				if not practiceOpen or tablePanel ~= panel or not record or practiceSiege.result ~= record
+					or home ~= localDetails[villageId] or not practiceReady() then return end
+				local ok, sewn = pcall(stitch,home,record.validated.routes.vanguard)
+				exitTableView()
+				if not ok or not sewn then toast("The practice map is gone. Your army is safe.", false) end
+			end
+		end
 		practiceSiege:build(scroll, function()
 			practiceOpen = false
 			practiceSiege:hide()
@@ -2483,7 +2513,7 @@ function buildTablePanel()
 				return false
 			end
 			return true
-		end)
+		end, hang)
 	elseif activeTab == "war" then
 		buildWarTab(scroll, village, villageId)
 	elseif activeTab == "map" then
@@ -2958,7 +2988,7 @@ local function refreshBattleCall()
 		return
 	end
 	if march then
-		shownAction = "open:" .. tostring(march.id)
+		shownAction = "open:" .. tostring(march.id) .. "/" .. gateReport(march)
 		battleCall.Text = "⚔  Your army waits at " .. villageLabel(tostring(march.targetVillageId))
 		battleCall.Visible = true
 		return
@@ -3039,8 +3069,12 @@ player.CharacterRemoving:Connect(function()
 end)
 game:GetService("ProximityPromptService").PromptTriggered:Connect(function(prompt: ProximityPrompt, who: Player)
 	if who ~= player or not prompt.Enabled or MerlinCouncil.isOpen() then return end
-	local defend = prompt.Name == "TrainDefense"
-	if defend or prompt.Name == "MeetMerlin" or prompt.Name == "ReadBell" then
+	local defend, flight = prompt.Name == "TrainDefense", prompt.Name == "FlyKestrel"
+	if flight then
+		local home = ownerDetailRoot(prompt)
+		local scout = home and home:FindFirstChild("ScoutToma")
+		if not scout or prompt.Parent ~= scout:FindFirstChild("Torso") then return end
+	elseif defend or prompt.Name == "MeetMerlin" or prompt.Name == "ReadBell" then
 		if not ownerDetailRoot(prompt) or (defend and not prompt:FindFirstAncestor("CaptainElin")) then return end
 	elseif prompt.Name == "ReadOar" then
 		if not prompt:FindFirstAncestor("FerrymansChair") then return end
@@ -3064,11 +3098,11 @@ game:GetService("ProximityPromptService").PromptTriggered:Connect(function(promp
 		})
 		if inTableView then
 			activeTab = "war"
-			openTableTraining(id, defend)
+			openTableTraining(id, defend, flight)
 			if practiceOpen then practiceSiege.originPrompt = prompt end
 		end
 	end
-	if defend then
+	if defend or flight then
 		train()
 		return
 	end
@@ -3108,7 +3142,7 @@ battleCall.Activated:Connect(function(input)
 	local march = waitingMarch()
 	if (key and (not press or press.action ~= shownAction or press.revision ~= connectionRevision))
 		or (battle and shownAction ~= "field:" .. tostring(battle.id))
-		or (not battle and march and shownAction ~= "open:" .. tostring(march.id)) then
+		or (not battle and march and shownAction ~= "open:" .. tostring(march.id) .. "/" .. gateReport(march)) then
 		armedRecallId, armedRecallContext = nil, nil
 		refreshBattleCall()
 		return
@@ -3120,7 +3154,7 @@ battleCall.Activated:Connect(function(input)
 	if march then
 		-- Opening the battle is a real command; the scene starts when the
 		-- realm confirms it and the next snapshot carries the battle row.
-		invokeQueue({ kind = "battleOpen", marchId = tostring(march.id), plan = attackPlan })
+		invokeQueue({ kind = "battleOpen", marchId = tostring(march.id), plan = attackPlan, expectedReport = gateReport(march) })
 		return
 	end
 	local report, force = watchOffer(nowServerSeconds())
@@ -3467,6 +3501,16 @@ do
 		return module.start(RunService, workspace, localDetails, player, function()
 			return if viewingMarsh() and not MerlinCouncil.isOpen() then actingSnapshot else nil
 		end, require(keeper).warning, takeDawn)
+	end)
+	attach("TomaWatch", function(module)
+		local keeper = script:FindFirstChild("MerlinActing") or script:WaitForChild("MerlinActing", 8)
+		if not keeper then return function() end end
+		local stop, stitch = module.start(RunService, workspace, localDetails, player, function()
+			return actingSnapshot, invitation.ready() and not MerlinCouncil.isOpen(),
+				not viewingMarsh() or MerlinCouncil.isOpen()
+		end, require(keeper).warning)
+		invitation.stitch = stitch
+		return stop
 	end)
 	attach("SaltmarshCurrent", function(module)
 		local ledger = gui:FindFirstChild("Herald")

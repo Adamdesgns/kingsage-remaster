@@ -605,9 +605,27 @@ paintWatch()
 banner.click(finger)
 assert(#requests == overlapCount, "a finger down on a different wave opened battle")
 banner.down(finger)
+snapshot.scoutReports[1].id = "before-paint"
+banner.click(finger)
+assert(#requests == overlapCount, "an old banner opened battle before repaint")
+banner.down(finger)
+snapshot.scoutReports[1].id = "fresh-at-gate"
+paintWatch()
+banner.click(finger)
+assert(#requests == overlapCount, "holding a press across a scout report change opened battle")
+banner.down(finger)
 paintWatch()
 banner.click(finger)
 assert(#requests == overlapCount + 1 and requests[#requests].marchId == "other-wave")
+assert(requests[#requests].expectedReport == "fresh-at-gate")
+setTable(true)
+refresh()
+press("Take field")
+assert(#requests == overlapCount + 2 and requests[#requests].expectedReport == "fresh-at-gate")
+overlapCount += 1
+setTable(false)
+paintWatch()
+print("PASS  a held field call cannot change reports, fresh War and banner taps carry the report in view")
 local mouse = { UserInputType = rb.Enum.UserInputType.MouseButton1 }
 banner.down(mouse)
 environment.latest.status = "offline"

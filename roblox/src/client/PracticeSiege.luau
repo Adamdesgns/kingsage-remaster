@@ -11,6 +11,7 @@ local Config = require(shared:WaitForChild("PracticeSiegeConfig"))
 local Review = require(script.Parent:WaitForChild("PracticeReview"))
 local Drill = require(script.Parent:WaitForChild("DefenseDrill"))
 local Trial = require(script.Parent:WaitForChild("MerlinTrial"))
+local Flight = require(script.Parent:WaitForChild("KestrelRun"))
 local Effigy = require(script.Parent:WaitForChild("MerlinEffigy"))
 
 local PracticeSiege = {}
@@ -357,6 +358,29 @@ function Controller:beginTrial(source: Model?)
 	return true
 end
 
+function Controller:_setTurn(site: Point)
+	local flight = self.trial.flight
+	local turn = Flight.point(site)
+	if not turn then return end
+	local current = self.routes.vanguard[2]
+	if flight.started and turn.x == current.x and turn.y == current.y then return end
+	flight.started = true
+	if flight.reading then flight.previous = flight.reading end
+	flight.reading = nil
+	self.routes, self.objectives = Flight.plan(turn, Trial)
+	self.result, self.revealedEvents = nil, 0
+	self.status = if flight.previous then "The dots trace your last line. Fly the new one to compare."
+		else "The gold rings show bow range. Can you give the Riders time to silence EAST?"
+end
+
+function Controller:beginFlight(): boolean
+	if not self:beginTrial(nil) then return false end
+	self.trial.flight = {}
+	self.selectedSquad = "vanguard"
+	self:_setTurn(Flight.turns[1])
+	return true
+end
+
 function Controller:_defend(wave: number)
 	if self.busy or self.drawing or not self.trial then return end
 	if wave == 1 then self.trial.waves = {} end
@@ -509,6 +533,32 @@ function Controller:_drawRoutes()
 			corner.Parent = marker
 		end
 	end
+	if self.trial and self.trial.flight then
+		local old = self.trial.flight.previous
+		local route = self.routes.vanguard
+		if old then
+			local points = { route[1], old.point, route[3] }
+			for i = 1, 2 do
+				local a, b = points[i], points[i+1]
+				for j = 1, 9 do
+					local speck = feature(layer, "OldLine", {
+						x = a.x + (b.x-a.x)*j/10, y = a.y + (b.y-a.y)*j/10,
+					}, Color3.fromRGB(230, 240, 216), 3, 3)
+					speck.ZIndex = 6
+				end
+			end
+		end
+		-- A gilded bird sits on the one turn the player can move.
+		local bird = feature(layer, "Kestrel", route[2], Color3.fromRGB(243, 158, 60), 7, 15)
+		bird.ZIndex = 7
+		local edge = Instance.new("UIStroke")
+		edge.Thickness, edge.Color, edge.Parent = 2, Color3.fromRGB(63, 36, 24), bird
+		for _, side in { -1, 1 } do
+			local wing = feature(layer, "KestrelWing", route[2], Color3.fromRGB(255, 225, 135), 11, 5)
+			wing.Position += UDim2.fromOffset(side*7, -2)
+			wing.Rotation, wing.ZIndex = -side*27, 8
+		end
+	end
 	if self.trial and self.trial.anchor then
 		local anchor = assert(Config.objective(self.trial.anchor)).position
 		local origin = Config.EAST_TOWER
@@ -557,7 +607,7 @@ function Controller:_drawRoutes()
 		end
 	end
 	local current = typeof(events) == "table" and events[self.revealedEvents] or nil
-	if self.trial and not self.trial.drill and not self.trial.echo and self.result then
+	if self.trial and not self.trial.drill and not self.trial.flight and not self.trial.echo and self.result then
 		current = Trial.wall(self.result) or current
 	end
 	if current and typeof(current.position) == "table" then
@@ -749,7 +799,13 @@ function Controller:_beginDrawing(input: InputObject)
 				if self.revealedEvents ~= revealedAtPress then self.refresh() end
 				return
 			end
-			if self.trial then
+			if self.trial and self.trial.flight then
+				local allowed = self.trial.flight.allowed
+				if not allowed or allowed() then
+					self:_setTurn(first)
+					self.refresh()
+				end
+			elseif self.trial then
 				local id = Trial.landing(first)
 				if id then self:_aim(id) end
 			else
@@ -771,7 +827,8 @@ function Controller:_request(): { [string]: any }
 		version = Config.VERSION,
 		routes = copyRoutes(self.routes),
 		objectives = copyObjectives(self.objectives),
-		defensePlan = if self.trial and self.trial.drill then self.trial.drill.post else Config.DEFENSE_PLAN,
+		defensePlan = if self.trial and self.trial.flight then "towerCrossfire"
+			elseif self.trial and self.trial.drill then self.trial.drill.post else Config.DEFENSE_PLAN,
 	}
 end
 
@@ -781,6 +838,18 @@ function Controller:_acceptResult(result: any)
 		or typeof(result.practiceSiege.phaseEvents) ~= "table" then
 		self.status = tostring((typeof(result) == "table" and result.message) or "The realm did not return practice results.")
 		self.result = nil
+		self.refresh()
+		return
+	end
+	if self.trial and self.trial.flight then
+		local flight, report = self.trial.flight, result.practiceSiege
+		local reading = if Drill.matches(report, self:_request(), Config) then Flight.read(report, Config) else nil
+		if reading then
+			self.result, self.revealedEvents = report, reading.step
+			flight.reading, self.status = reading, reading.line
+		else
+			self.status = "That report does not match this flight. Try the line again."
+		end
 		self.refresh()
 		return
 	end
@@ -857,7 +926,9 @@ function Controller:_submit()
 	if self.busy or self.drawing or not self.visible then
 		return
 	end
-	if self.trial and self.trial.drill then
+	if self.trial and self.trial.flight then
+		if self.trial.flight.reading then return end
+	elseif self.trial and self.trial.drill then
 		if self.trial.drill.watch or not self.trial.drill.post then return end
 	elseif self.trial and self.trial.first and (not self.trial.anchor or self.trial.last) then
 		return
@@ -876,7 +947,8 @@ function Controller:_submit()
 		return
 	end
 	self.busy = true
-	self.status = if self.trial and self.trial.drill then "Testing the defense…"
+	self.status = if self.trial and self.trial.flight then "Toma is watching the Vanguard…"
+		elseif self.trial and self.trial.drill then "Testing the defense…"
 		elseif self.trial then "The bell hangs still. Waiting for the vision…" else "The realm is checking this practice plan…"
 	self.result = nil
 	self.replayToken += 1
@@ -1024,7 +1096,7 @@ function Controller:_showBolt(root: Frame, board: Frame?, current: () -> boolean
 end
 
 function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame?,
-	returnToElin: ((ProximityPrompt) -> ())?, stillHere: (() -> boolean)?)
+	returnToElin: ((ProximityPrompt) -> ())?, stillHere: (() -> boolean)?, hang: (() -> ())?)
 	self:_disconnectDrawing()
 	self.canvas = nil
 	self.routeLayer = nil
@@ -1047,6 +1119,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 	local selected = assert(Config.squad(self.selectedSquad))
 	local chosen = assert(Config.objective(self.objectives[self.selectedSquad]))
 	local trial = self.trial
+	local flight = trial and trial.flight
 	local drill = trial and trial.drill
 	local echoPaused = trial and not drill and self.result and self.revealedEvents < #self.result.phaseEvents
 	local function mayRead(): boolean
@@ -1058,7 +1131,11 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 		self:_showBolt(root, board, mayRead, onBack)
 		return
 	end
-	if drill then
+	if flight then
+		label(root, "TOMA   /   KESTREL RUN", 16, true).LayoutOrder = -3
+		label(root, "Practice troops only. Lead the red Vanguard to GATE clear of both towers.", 14, true).LayoutOrder = -2
+		label(root, "Tap the light strip above the flags to move the bird, or pick a turn.", 14).LayoutOrder = -1
+	elseif drill then
 		local name = if drill.watch then "NIGHT WATCH    /    " .. drill.watch else "CAPTAIN ELIN    /    WAVE " .. drill.wave
 		label(root, name .. " OF 2", 16, true).LayoutOrder = -12
 		if not drill.watch then label(root, Drill.brief(drill.wave), 14).LayoutOrder = -11 end
@@ -1161,6 +1238,14 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 		end
 	end
 
+	if flight then
+		local strip = feature(canvas, "FlightLane", {x=50,y=20}, Color3.fromRGB(255,255,217), 1, 1)
+		strip.Size, strip.BackgroundTransparency = UDim2.fromScale(.94,.14), .76
+		for _, side in {-1,1} do
+			local trim = feature(canvas,"LaneEdge",{x=50,y=20+7*side},Color3.fromRGB(248,246,207),1,1)
+			trim.Size, trim.BackgroundTransparency = UDim2.new(.94,0,0,1),.32
+		end
+	end
 	for towerId, tower in { westTower = Config.WEST_TOWER, eastTower = Config.EAST_TOWER } do
 		local range = feature(canvas, towerId .. "Range", tower, Color3.fromRGB(220, 171, 71), 1, 1)
 		range.Size = UDim2.fromScale(tower.range * 2 / Config.GRID_SIZE, tower.range * 2 / Config.GRID_SIZE)
@@ -1276,6 +1361,60 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 		end
 	end)
 
+	if flight then
+		local function active(): boolean
+			return self.uiRevision == revision and self.visible and self.trial == trial and not self.drawing
+				and not self.busy and (not stillHere or stillHere())
+		end
+		flight.allowed = active
+		local turns = row(root, 44)
+		local current = self.routes.vanguard[2]
+		for index, site in Flight.turns do
+			local chosen = current.x == site.x and current.y == site.y
+			local tint = if chosen then Color3.fromRGB(130, 70, 38) else Color3.fromRGB(45, 76, 63)
+			local choice = button(turns, (if chosen then "✓ " else "") .. site.name, tint, function()
+				if not active() then return end
+				self:_setTurn(site)
+				self.refresh()
+			end)
+			choice.Name, choice.LayoutOrder = "Flight_" .. site.id, index
+			choice.Size = UDim2.new(1/3, -4, 1, 0)
+		end
+		if flight.reading then
+			local clear = flight.reading.clear
+			local result = label(root, if clear then "CLEAR OF FIRE" else "TRY A NEW TURN", 15, true)
+			result.TextColor3 = if clear then Color3.fromRGB(151,235,181) else Color3.fromRGB(255,203,137)
+			result.Name = if clear then "FlightBadge" else "FlightHint"
+			result.Size = UDim2.new(1,0,0,44)
+			result.TextYAlignment = Enum.TextYAlignment.Center
+		else
+			local fly = button(root, if self.busy then "Flying…" else "Fly this line", Color3.fromRGB(98,67,37), function()
+				if active() then self:_submit() end
+			end)
+			fly.Name, fly.Active = "FlyLine", not self.busy
+		end
+		local panel = card(root)
+		local report = label(panel, self.status, 14, true)
+		report.Name, self.statusLabel = "FlightReport", report
+		local comparison = Flight.compare(flight.previous, flight.reading)
+		if comparison then label(panel, comparison, 14) end
+		if self.result then
+			local text = if self.result.outcome == "attackerWin" then "Fort taken" else "Fort held"
+			label(panel, text .. ". Toma scores only the approach.", 13)
+		end
+		if hang and flight.reading and flight.reading.clear then
+			local stitch = button(root, "Stitch my route", Color3.fromRGB(43,94,83), function()
+				if active() then hang() end
+			end)
+			stitch.Name = "StitchRoute"
+			label(root, "Look on the green cloth beside Toma. The thread lasts for this visit.", 13)
+		end
+		local back = button(root, "Back to War", Color3.fromRGB(65,42,35), function()
+			if self.uiRevision == revision and not self.drawing then onBack() end
+		end)
+		back.Name = "BackToWar"
+		return
+	end
 	if drill then
 		local function showRecord(record: any)
 			self.result = record
