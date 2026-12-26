@@ -21,9 +21,10 @@ local VillagerSpec = {}
 
 VillagerSpec.ARCHETYPES = { "goodwife", "laborer", "baker", "fishmonger" }
 VillagerSpec.FRAME_PARTS = 12
-VillagerSpec.BUDGET = 150 -- design cap for ten villagers; four spend 60
+VillagerSpec.BUDGET = 150 -- design cap for ten villagers; four spend 56
 VillagerSpec.WALK_STUDS_PER_SECOND = 6
 VillagerSpec.SLEEP_DISTANCE = 120
+VillagerSpec.PAVING = 0.6 -- top of StreetMain in SettlementBuilder
 
 VillagerSpec.MOURNING_FLOOR = 5 -- realm-of-power points lost in one step
 VillagerSpec.MOURNING_SECONDS = 3600
@@ -68,11 +69,9 @@ local function part(name: string, sx: number, sy: number, sz: number, ox: number
 	}
 end
 
--- The shared 12-part frame: kirtle/tunic body, an over-layer, collar,
--- head, headwear, two sleeves ending in visible hands (one part each
--- side), skirt-or-hose lower halves, two shoes, belt. Each archetype
--- re-colours and re-proportions the SAME slots - one silhouette language
--- for the whole square, exactly how CharacterStyle layers the commander.
+-- Give each foot a sole within the same twelve pieces. The raised bib now
+-- fills the former collar slot between shoulders and head. Both of the
+-- baker's sleeves support the platter, leaving his face clear.
 function VillagerSpec.frameSpecs(archetype: string): { PartSpec }
 	local dress = if archetype == "goodwife" then MADDER
 		elseif archetype == "laborer" then UNDYED
@@ -84,18 +83,20 @@ function VillagerSpec.frameSpecs(archetype: string): { PartSpec }
 		else LEATHER_LIGHT
 	local headwear = if archetype == "goodwife" then LINEN else WOOL_HOOD
 	local lower = if archetype == "goodwife" then dress else WOOL_HOSE
+	local baker = archetype == "baker"
+	local arm = if baker then { rx = -0.78 } else nil
 	return {
 		part("Kirtle", 1.5, 2.0, 0.9, 0, 3.1, 0, dress),
-		part("Overlayer", 1.6, 1.2, 1.0, 0, 3.5, 0.02, over), -- surcote/jerkin/apron bib
+		part("Overlayer", 1.6, 1.7, 1.0, 0, 3.65, 0.02, over),
 		part("Apron", 1.2, 1.5, 0.24, 0, 2.4, 0.5, if archetype == "goodwife" then LINEN else over),
-		part("Collar", 1.1, 0.35, 0.8, 0, 4.25, 0, headwear),
-		part("Head", 0.85, 0.95, 0.85, 0, 4.95, 0, SKIN, { shape = "Ball" }),
-		part("Headwear", 0.95, 0.55, 0.95, 0, 5.35, -0.05, headwear), -- kerchief/hood/cap
-		part("LeftSleeve", 0.5, 1.7, 0.5, -1.0, 3.35, 0, dress),
-		part("RightSleeve", 0.5, 1.7, 0.5, 1.0, 3.35, 0, dress),
-		part("LeftLeg", 0.55, 1.8, 0.55, -0.4, 1.15, 0, lower),
-		part("RightLeg", 0.55, 1.8, 0.55, 0.4, 1.15, 0, lower),
-		part("Shoes", 1.35, 0.35, 0.95, 0, 0.2, 0.1, LEATHER),
+		part("Head", 0.95, 1.05, 0.95, 0, 4.91, 0, SKIN, { shape = "Ball" }),
+		part("Headwear", 1.06, 0.55, 1.04, 0, 5.30, -0.05, headwear),
+		part("LeftSleeve", 0.5, 1.7, 0.5, -1, if baker then 3.61 else 3.35, if baker then 0.60 else 0, dress, arm),
+		part("RightSleeve", 0.5, 1.7, 0.5, 1, if baker then 3.61 else 3.35, if baker then 0.60 else 0, dress, arm),
+		part("LeftLeg", 0.55, 2.1, 0.55, -0.4, 1.30, 0, lower),
+		part("RightLeg", 0.55, 2.1, 0.55, 0.4, 1.30, 0, lower),
+		part("LeftShoe", 0.6, 0.36, 0.95, -0.4, 0.18, 0.1, LEATHER),
+		part("RightShoe", 0.6, 0.36, 0.95, 0.4, 0.18, 0.1, LEATHER),
 		part("Belt", 1.55, 0.3, 0.95, 0, 2.55, 0, LEATHER),
 	}
 end
@@ -115,9 +116,9 @@ function VillagerSpec.propSpecs(archetype: string): { PartSpec }
 		}
 	elseif archetype == "baker" then
 		return {
-			part("BreadBoard", 1.5, 0.15, 0.8, 0, 4.35, 0.85, LEATHER_LIGHT, { material = "WoodPlanks" }),
-			part("LoafOne", 0.45, 0.3, 0.6, -0.3, 4.6, 0.85, BREAD),
-			part("LoafTwo", 0.45, 0.3, 0.6, 0.3, 4.6, 0.85, BREAD),
+			part("BreadBoard", 1.9, 0.15, 0.85, 0, 3.12, 1.17, LEATHER_LIGHT, { material = "WoodPlanks" }),
+			part("LoafOne", 0.55, 0.3, 0.6, -0.36, 3.345, 1.17, BREAD),
+			part("LoafTwo", 0.55, 0.3, 0.6, 0.36, 3.345, 1.17, BREAD),
 		}
 	end
 	return {
@@ -126,22 +127,14 @@ function VillagerSpec.propSpecs(archetype: string): { PartSpec }
 	}
 end
 
--- One shared loop on the street SHOULDERS (|x| 10..16 - the road bed runs
--- |x| < 10 and belongs to the player): up the east shoulder from the
--- square to the market front, across, and home down the west shoulder.
--- Ground-truthed against SettlementBuilder's layout (market at x -60
--- z 144, keep at z 20, farm road south) the same way the demo tour pins
--- its waypoints; the rules assert the band so a route edit that drifts
--- into the road fails the gate before it fails a kid's screenshot.
+-- Keep both shoes on the 24-stud main street. Cross only at the two
+-- paved courts. The old northern stretch crossed both walls of the keep.
+local lane, hall, market = 11, 63, 128
 local LOOP: { { x: number, z: number } } = {
-	{ x = 12, z = -40 },
-	{ x = 12, z = 40 },
-	{ x = 14, z = 90 },
-	{ x = 12, z = 130 },  -- market corner, east side
-	{ x = -12, z = 130 }, -- cross at the market front
-	{ x = -14, z = 90 },
-	{ x = -12, z = 40 },  -- the square, west side
-	{ x = -12, z = -40 }, -- yards end
+	{ x = lane, z = hall }, { x = lane, z = 83 },
+	{ x = lane, z = 106 }, { x = lane, z = market },
+	{ x = -lane, z = market }, { x = -lane, z = 106 },
+	{ x = -lane, z = 83 }, { x = -lane, z = hall },
 }
 
 -- Each villager starts a quarter-loop apart, so four people never bunch
@@ -154,6 +147,29 @@ function VillagerSpec.route(index: number): { { x: number, z: number } }
 		table.insert(route, { x = LOOP[slot].x, z = LOOP[slot].z })
 	end
 	return route
+end
+
+-- Longer stops at a worker's preferred end of the street are offset at
+-- the other end. Equal round trips keep faster feet from overtaking.
+function VillagerSpec.pause(archetype: string, z: number): number
+	local delivering = archetype == "laborer" or archetype == "baker"
+	if z == market then return if delivering then 1 else 2.5 end
+	if z == hall then return if delivering then 2.5 else 1 end
+	return 0.35
+end
+
+-- A warning sends each walker to the near side of the hall, leaving the
+-- door clear. A walker crossing GateCourt finishes on the nearer shoulder
+-- before heading north. Cutting straight across would run through Merlin.
+function VillagerSpec.toShelter(x: number, z: number, rank: number): { { x: number, z: number } }
+	local side = if x < 0 then -1 else 1
+	local path = { { x = x, z = z } }
+	if z > hall then
+		if math.abs(x) < lane then table.insert(path, { x = side * lane, z = z }) end
+		table.insert(path, { x = side * lane, z = hall })
+	end
+	table.insert(path, { x = side * 6, z = 45 + 5 * rank })
+	return path
 end
 
 export type MourningState = {

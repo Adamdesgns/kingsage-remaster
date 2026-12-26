@@ -45,6 +45,7 @@ local TimeUtil = require(shared:WaitForChild("TimeUtil"))
 local BattleScene = require(script:WaitForChild("BattleScene"))
 local PracticeSiege = require(script:WaitForChild("PracticeSiege"))
 local Celebration = require(script:WaitForChild("Celebration"))
+local PrivateDelivery = require(script:WaitForChild("PrivateDelivery"))
 local Paddock = require(script:WaitForChild("Paddock"))
 local SmithyWork = require(script:WaitForChild("SmithyWork"))
 local Villagers = require(script:WaitForChild("Villagers"))
@@ -308,46 +309,19 @@ local function watchShell(shell: Model)
 	end)
 end
 
-local boundPrivateFolders: { [Folder]: boolean } = {}
+local bindDelivery: ((Folder) -> ())? = nil
 local function bindPrivateFolder(privateFolder: Folder)
-	if boundPrivateFolders[privateFolder] then
-		return
+	if not bindDelivery then
+		bindDelivery = PrivateDelivery.new(player.UserId, playerGui, installPrivateDetail, function(villageId: string)
+			local existing = localDetails[villageId]
+			if existing then existing:Destroy() end
+			localDetails[villageId] = nil
+			refreshSmithy()
+			refreshShell(villageId)
+		end)
 	end
-	boundPrivateFolders[privateFolder] = true
-	privateFolder.ChildAdded:Connect(function(child: Instance)
-		if child:IsA("Model") then
-			installPrivateDetail(child)
-		end
-	end)
-	privateFolder.ChildRemoved:Connect(function(child: Instance)
-		if not child:IsA("Model") then
-			return
-		end
-		local villageId = child:GetAttribute("VillageId")
-		if typeof(villageId) ~= "string" then
-			return
-		end
-		-- A replacement may already have arrived. Only remove the local clone if
-		-- no current private source for this village remains.
-		if privateFolder:FindFirstChild("SettlementDetail_" .. villageId) then
-			return
-		end
-		local existing = localDetails[villageId]
-		if existing then existing:Destroy() end
-		localDetails[villageId] = nil
-		refreshSmithy()
-		refreshShell(villageId)
-	end)
-	privateFolder.AncestryChanged:Connect(function()
-		if not privateFolder:IsDescendantOf(playerGui) then
-			boundPrivateFolders[privateFolder] = nil
-		end
-	end)
-	for _, child in privateFolder:GetChildren() do
-		if child:IsA("Model") then
-			installPrivateDetail(child)
-		end
-	end
+	local bind = bindDelivery
+	if bind then bind(privateFolder) end
 end
 
 task.spawn(function()
@@ -3057,5 +3031,30 @@ stateSync.OnClientEvent:Connect(function(payload: { snapshot: any?, status: stri
 		refreshHud()
 	end
 end)
+
+-- Cosmetic modules mount independently, after the first state listener.
+-- A missing module or effect must never prevent spawning or giving orders.
+do
+	local function ownsHere(id: string): boolean
+		return latest.status == "online" and not latest.outdated and myVillage(id) ~= nil
+	end
+	local function attach(name: string, start: (any) -> (() -> ()))
+		task.defer(function()
+			local ok, err = pcall(function()
+				local module = script:FindFirstChild(name) or script:WaitForChild(name, 8)
+				if not module or not script.Parent then return end
+				local stop = start(require(module))
+				script.Destroying:Connect(stop)
+			end)
+			if not ok then warn("[World] skipped " .. name .. ": " .. tostring(err)) end
+		end)
+	end
+	attach("EmberSky", function(sky)
+		return sky.start(game:GetService("Lighting"), RunService, workspace, localDetails, player.UserId, ownsHere)
+	end)
+	attach("Heraldry", function(heraldry)
+		return heraldry.start(RunService, workspace, localDetails, player.UserId, ownsHere)
+	end)
+end
 
 print("[World] client loaded")

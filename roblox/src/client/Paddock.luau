@@ -56,6 +56,8 @@ type Horse = {
 local state: {
 	folder: Folder?,
 	villageId: string?,
+	kingdomId: string?,
+	worldId: string?,
 	count: number,
 	stableCFrame: CFrame,
 	horses: { Horse },
@@ -73,7 +75,8 @@ local function clearHerd()
 	end
 	state.horses = {}
 	state.count = 0
-	state.villageId = nil
+	state.villageId, state.kingdomId, state.worldId = nil, nil, nil
+	state.stableCFrame = CFrame.identity
 end
 
 local function horseWorldCFrame(horse: Horse): CFrame
@@ -134,18 +137,13 @@ local function tick(dt: number)
 	end
 end
 
-local function buildHerd(village: any, count: number)
+local function buildHerd(stable: CFrame, village: any, worldId: string?, count: number)
 	clearHerd()
 	if count <= 0 then
 		return
 	end
-	local origin = CFrame.new(
-		(tonumber(village.x) or 0) * Config.TILE_STUDS,
-		0,
-		(tonumber(village.y) or 0) * Config.TILE_STUDS
-	)
-	state.stableCFrame = origin * CFrame.new(STABLE_AT) * CFrame.Angles(0, STABLE_YAW, 0)
-	state.villageId = tostring(village.id)
+	state.stableCFrame = stable
+	state.villageId, state.kingdomId, state.worldId = village.id, village.kingdomId, worldId
 	state.count = count
 
 	local folder = Instance.new("Folder")
@@ -193,30 +191,35 @@ local function buildHerd(village: any, count: number)
 end
 
 -- Called on every applied snapshot. Rebuilds only when the DISPLAYED count
--- or the village changes - a herd of 72 and a herd of 80 are both six
--- horses on the grass, and six horses do not blink.
+-- or the capital's identity or location changes. An identical refresh
+-- leaves grazing horses undisturbed.
 function Paddock.update(snapshot: any)
-	if not snapshot or not snapshot.kingdom then
+	local myKingdomId = snapshot and snapshot.kingdom and snapshot.kingdom.id
+	if type(myKingdomId) ~= "string" or myKingdomId == "" then
 		clearHerd()
 		return
 	end
-	local myKingdomId = tostring(snapshot.kingdom.id)
 	local mine: any = nil
 	for _, village in ((snapshot.world and snapshot.world.villages) or {}) do
-		if tostring(village.kingdomId) == myKingdomId and village.isCapital then
+		if village.kingdomId == myKingdomId and village.isCapital then
 			mine = village
 			break
 		end
 	end
-	if not mine then
+	local x, y = mine and tonumber(mine.x), mine and tonumber(mine.y)
+	if not mine or type(mine.id) ~= "string" or mine.id == "" or not x or not y
+		or not (math.abs(x) < math.huge and math.abs(y) < math.huge) then
 		clearHerd()
 		return
 	end
 	local count = PaddockSpec.displayCount(tonumber(mine.horses))
-	if count == state.count and tostring(mine.id) == state.villageId then
+	local origin = CFrame.new(x * Config.TILE_STUDS, 0, y * Config.TILE_STUDS)
+	local stable = origin * CFrame.new(STABLE_AT) * CFrame.Angles(0, STABLE_YAW, 0)
+	if count == state.count and mine.id == state.villageId and myKingdomId == state.kingdomId
+		and snapshot.world.id == state.worldId and stable == state.stableCFrame then
 		return
 	end
-	buildHerd(mine, count)
+	buildHerd(stable, mine, snapshot.world.id, count)
 end
 
 return Paddock

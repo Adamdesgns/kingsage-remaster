@@ -6,6 +6,15 @@ local function escape(s: string): string
 	return (s:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
 end
 
+-- Lune's ToHex changed both case and rounding. Keep the book's original
+-- uppercase, truncated RGB bytes even for colors interpolated by the scene.
+local function hex(color): string
+	local function byte(channel: number): number
+		return math.floor(math.clamp(channel, 0, 1) * 255)
+	end
+	return string.format("%02X%02X%02X", byte(color.R), byte(color.G), byte(color.B))
+end
+
 return function(marks)
 	local function put(pattern: string, ...)
 		table.insert(marks, string.format(pattern, ...))
@@ -22,7 +31,7 @@ return function(marks)
 		y = y + p.Y.Scale * height + p.Y.Offset - h * a.Y
 		local edge = item:FindFirstChildOfClass("UICorner")
 		local border = item:FindFirstChildOfClass("UIStroke")
-		local color = if item.Name == "WinterMap" then "243D42" else item.BackgroundColor3:ToHex()
+		local color = if item.Name == "WinterMap" then "243D42" else hex(item.BackgroundColor3)
 		if item.BackgroundTransparency < 1 then
 			local attributes, fill = "", "#" .. color
 			local wash = item:FindFirstChildOfClass("UIGradient")
@@ -30,7 +39,7 @@ return function(marks)
 				assert(wash.Rotation == 90 and #wash.Color.Keypoints == 2)
 				gradientId += 1
 				put('<linearGradient id="wash%d" x2="0%%" y2="100%%"><stop stop-color="#%s"/><stop offset="1" stop-color="#%s"/></linearGradient>',
-					gradientId, wash.Color.Keypoints[1].Value:ToHex(), wash.Color.Keypoints[2].Value:ToHex())
+					gradientId, hex(wash.Color.Keypoints[1].Value), hex(wash.Color.Keypoints[2].Value))
 				fill = string.format("url(#wash%d)", gradientId)
 			end
 			if item.BackgroundTransparency > 0 then
@@ -41,13 +50,13 @@ return function(marks)
 			end
 			if edge then attributes ..= string.format(' rx="%d"', edge.CornerRadius.Offset) end
 			if border then
-				attributes ..= string.format(' stroke="#%s" stroke-width="%g"', border.Color:ToHex(), border.Thickness)
+				attributes ..= string.format(' stroke="#%s" stroke-width="%g"', hex(border.Color), border.Thickness)
 			end
 			put('<rect x="%g" y="%g" width="%g" height="%g" fill="%s"%s/>', x, y, w, h, fill, attributes)
 		end
 		if item:IsA("TextButton") or item:IsA("TextLabel") then
 			local baseline = if item.TextYAlignment == r.Enum.TextYAlignment.Bottom then y + h - 7 else y + h / 2 + 4
-			text(x + w/2, baseline, item.TextSize, item.TextColor3:ToHex(), item.Text, "middle")
+			text(x + w/2, baseline, item.TextSize, hex(item.TextColor3), item.Text, "middle")
 		end
 		for _, child in item:GetChildren() do
 			if child:IsA("GuiObject") then visit(child, x, y, w, h) end

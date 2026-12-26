@@ -94,6 +94,20 @@ local Config = luau.load(fs.readFile("roblox/src/shared/PracticeSiegeConfig.luau
 local inputService = { WindowFocusReleased = signal(), InputChanged = signal(), InputEnded = signal() }
 local shared = { WaitForChild = function(_, name) return name end }
 local storage = { WaitForChild = function() return shared end }
+local art = instance("ModuleScript")
+local omitArt = false
+function shared:FindFirstChild(name)
+	if name == "RingFortVision" and not omitArt then return art end
+end
+local vision = luau.load(fs.readFile("roblox/src/client/RingFortVision.luau"), { environment = {
+	Instance = { new = instance }, Enum = enum, UDim2 = roblox.UDim2, Color3 = roblox.Color3,
+	Vector3 = roblox.Vector3, CFrame = roblox.CFrame,
+	game = { GetService = function(_, name)
+		assert(name == "TweenService")
+		return { Create = function() return { Play = function() end } end }
+	end },
+	TweenInfo = { new = function() return {} end },
+} })()
 local trialModule = luau.load(fs.readFile("roblox/src/client/MerlinTrial.luau"), { environment = {
 	game = { GetService = function() return storage end },
 	require = function(name) assert(name == "PracticeSiegeConfig"); return Config end,
@@ -106,6 +120,7 @@ local planner = luau.load(fs.readFile("roblox/src/client/PracticeSiege.luau"), {
 	end },
 	script = { Parent = shared },
 	require = function(name)
+		if name == art then return vision end
 		if name == "PracticeReview" then return require("../src/client/PracticeReview") end
 		if name == "DefenseDrill" then return require("../src/client/DefenseDrill") end
 		if name == "MerlinTrial" then return trialModule end
@@ -992,11 +1007,39 @@ for _, width in { 320, 390 } do
 	answer(3, "first")
 	local memory = c.trial.first
 	assert(memory and #sent == 3)
-	local function checkEcho(result, expected)
+	local function competingLanding(view)
+		-- Keep both touches on this exact UI revision. A fresh build here
+		-- would disconnect the swipe and miss the conflicting second tap.
+		local canvas = find(view, "RouteCanvas")
+		local finger = { UserInputType = enum.UserInputType.Touch,
+			Position = canvas.AbsolutePosition + canvas.AbsoluteSize * 0.5 }
+		local result, cursor, status = c.result, c.revealedEvents, c.status
+		local anchor, echo, prediction = c.trial.anchor, c.trial.echo, c.trial.prediction
+		local route, submissions = fingerprint(c:_request()), #sent
+		canvas.InputBegan:Fire(finger)
+		finger.Position += roblox.Vector2.new(0, 36)
+		inputService.InputChanged:Fire(finger)
+		assert(c:isDrawing(), "Swipe did not capture the first touch")
+		find(view, if anchor == "gate" then "Land_westTower" else "Land_gate").Activated:Fire()
+		inputService.InputEnded:Fire(finger)
+		assert(not c:isDrawing() and view.ScrollingEnabled)
+		assert(c.result == result and c.revealedEvents == cursor and c.status == status,
+			"A competing landing discarded the visible report at width " .. width)
+		assert(c.trial.anchor == anchor and c.trial.echo == echo and c.trial.prediction == prediction)
+		assert(fingerprint(c:_request()) == route and #sent == submissions)
+	end
+	local function checkEcho(result, expected, view)
 		local count = #sent
-		local view = screen()
 		local oldGate = find(view, "Echo_gate")
 		assert(dimension(oldGate, "Y", 700) >= 44)
+		local model = find(view, "RingFortVision")
+		assert(not model.Active and model:FindFirstChild("Echo"), "Cast should ripple once")
+		assert(not find(screen(), "RingFortVision"):FindFirstChild("Echo"), "A repaint recast the spell")
+		omitArt = true
+		local flat = screen()
+		assert(find(flat, "Echo_gate") and find(flat, "RouteCanvas") and find(flat, "Rewind"))
+		assert(not find(flat, "PracticeSiege"):FindFirstChild("RingFortVision"), "Missing art left a blank row")
+		omitArt = false
 		local route = fingerprint(c:_request())
 		for _, key in { "gate", "eastTower", "riders" } do
 			local step = if key == "gate" then 4 elseif key == "eastTower" then 6 else 9
@@ -1007,6 +1050,16 @@ for _, width in { 320, 390 } do
 			assert(text(echo, result.phaseEvents[step].text))
 			assert(find(echo, "GateState").Text == "OPEN")
 			assert(find(echo, "eastTowerRange").Visible == (key == "gate"))
+			local miniature = find(echo, "RingFortVision")
+			assert(miniature:FindFirstChild("GateBolt").CFrame.X < -2 and miniature:FindFirstChild("Echo"))
+			assert((miniature:FindFirstChild("EastFire") ~= nil) == (key == "gate"))
+			local signet = miniature:FindFirstChild("Riders")
+			assert((signet ~= nil) == (key == "riders"), "Echo showed the Riders at the wrong step")
+			if signet then
+				assert((signet.CFrame.Z < 0) == (expected == "enteredFort"))
+				assert(math.abs(signet.CFrame.X - (result.phaseEvents[step].position.x - Config.GATE.x) * 0.32) < 0.01)
+				competingLanding(echo)
+			end
 			assert(not text(echo, "FORT TAKEN") and not text(echo, "FORT HELD"))
 			assert(not text(echo, "gate bolt") and not text(echo, "different landing"), "Echo revealed the final dialogue")
 			assert(not text(echo, "You foresaw"), "Echo revealed the prediction result too early")
@@ -1047,7 +1100,9 @@ for _, width in { 320, 390 } do
 		assert(math.abs(find(ending, "ServerEvent").Position.Y.Scale - 0.12) < 0.001)
 		assert(#sent == count and fingerprint(c:_request()) == route)
 	end
-	if results then checkEcho(memory, "blockedAtWall") end
+	local firstVision = screen()
+	competingLanding(firstVision)
+	if results then checkEcho(memory, "blockedAtWall", firstVision) end
 	local old = find(screen(), "Land_gate")
 	for _, id in { "westTower", "eastTower", "gate" } do
 		local before = #sent
@@ -1055,6 +1110,7 @@ for _, width in { 320, 390 } do
 		else press("Land_" .. id) end
 		assert(c.trial.anchor == id and #sent == before and not c.result)
 		local nextView = screen()
+		assert(not find(nextView, "PracticeSiege"):FindFirstChild("RingFortVision"), "A draft kept the last vision")
 		local plan = fingerprint(c:_request())
 		local guess = if width == 320 then "enteredFort" else "blockedAtWall"
 		local chosen = find(nextView, "Predict_" .. guess)
@@ -1075,23 +1131,29 @@ for _, width in { 320, 390 } do
 			local observed = trialModule.wall(results[id])
 			assert(c.status:find(observed.text, 1, true))
 			assert(c.status:find(if guess == observed.code then "You saw it coming" else "Look again at the wall"))
-			assert(not text(screen(), "Will the Riders get inside?"))
+			local second = screen()
+			assert(not text(second, "Will the Riders get inside?"))
 			if id == "gate" then
 				assert(c.status:find("Held, 23 lost") and c.status:find("Taken, 15 lost"))
-				assert(text(screen(), "gate bolt"))
-				checkEcho(c.result, "enteredFort")
+				assert(text(second, "gate bolt"))
+				checkEcho(c.result, "enteredFort", second)
 				press("Echo_gate")
 				assert(c.revealedEvents == 4)
 			else
-				assert(text(screen(), "different landing"))
-				checkEcho(c.result, "blockedAtWall")
+				assert(text(second, "different landing"))
+				checkEcho(c.result, "blockedAtWall", second)
 			end
 		end
 		press("Rewind")
 		assert(c.result == memory and not c.trial.last and not c.trial.anchor and #sent == before + 1)
 		assert(not c.trial.prediction and not text(screen(), "You foresaw"))
 		assert(c.revealedEvents == #memory.phaseEvents)
-		if results then assert(text(screen(), "FORT HELD")) end
+		if results then
+			local rewound = screen()
+			assert(text(rewound, "FORT HELD"))
+			local fort = find(rewound, "RingFortVision")
+			assert(fort:FindFirstChild("Riders").CFrame.X > 6 and fort:FindFirstChild("WallStop"))
+		end
 	end
 	old.Activated:Fire()
 	assert(not c.trial.anchor)

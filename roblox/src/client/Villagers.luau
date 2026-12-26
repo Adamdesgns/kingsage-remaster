@@ -6,7 +6,6 @@
 -- the costumes and the mourning rule all live in shared VillagerSpec,
 -- where Lune audits them.
 
-local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
@@ -30,28 +29,38 @@ local SHAPES: { [string]: Enum.PartType } = {
 	Cylinder = Enum.PartType.Cylinder,
 }
 
-local PAUSE_SECONDS = 3 -- a stop at each corner: errands, not laps
+type Point = { x: number, z: number }
+type Route = { Point }
+
+-- One distance along all four evacuation paths. Reversing it on the all
+-- clear lets everyone return to their exact errand, even after a recall
+-- halfway to shelter or a second warning halfway back.
+local alarm, travel, longest = false, 0, 0
+local parts: { BasePart } = {}
+local poses: { CFrame } = {}
 
 type Villager = {
 	parts: { BasePart },
 	offsets: { CFrame },
-	route: { { x: number, z: number } },
+	archetype: string,
+	route: Route,
+	shelter: Route,
+	step: number,
 	leg: number,
 	progress: number,
 	pausing: number,
-	position: Vector3,
+	errandPosition: Vector3,
 	facing: number,
 }
 
 local state: {
 	folder: Folder?,
-	villageId: string?,
 	origin: CFrame,
 	villagers: { Villager },
 	connection: RBXScriptConnection?,
-	observedCapital: string?,
+	observedCapital: { worldId: string?, kingdomId: string, id: string }?,
 	mourning: VillagerSpec.MourningState?,
-} = { folder = nil, villageId = nil, origin = CFrame.identity, villagers = {}, connection = nil, observedCapital = nil, mourning = nil }
+} = { folder = nil, origin = CFrame.identity, villagers = {}, connection = nil, observedCapital = nil, mourning = nil }
 
 local function clearFolk()
 	if state.connection then
@@ -62,68 +71,154 @@ local function clearFolk()
 		state.folder:Destroy()
 		state.folder = nil
 	end
+	table.clear(parts)
+	table.clear(poses)
+	alarm, travel, longest = false, 0, 0
 	state.villagers = {}
-	state.villageId = nil
+	state.origin = CFrame.identity
 end
 
-local function villagerWorldCFrame(villager: Villager): CFrame
-	return state.origin * CFrame.new(villager.position) * CFrame.Angles(0, villager.facing, 0)
+local function villagerWorldCFrame(position: Vector3, facing: number): CFrame
+	return state.origin * CFrame.new(position) * CFrame.Angles(0, facing, 0)
+end
+
+local function length(a: Point, b: Point): number
+	return math.sqrt((a.x - b.x)^2 + (a.z - b.z)^2)
+end
+
+local function takeCover()
+	-- An all-clear can finish while rendering sleeps. A second alarm
+	-- starts at the paused errand, never the last rendered shelter pose.
+	longest = 0
+	for _, villager in state.villagers do
+		local at = villager.errandPosition
+		local rank = 0
+		for _, other in state.villagers do
+			local p = other.errandPosition
+			if (p.X < 0) == (at.X < 0) and (p.Z < at.Z or (p.Z == at.Z and math.abs(p.X) > math.abs(at.X))) then
+				rank += 1
+			end
+		end
+		local path = VillagerSpec.toShelter(at.X, at.Z, rank)
+		villager.shelter = path
+		local total = 0
+		for i = 2, #path do total += length(path[i - 1], path[i]) end
+		longest = math.max(longest, total)
+	end
+end
+
+-- Return the current segment, distance along it and its length. Carry
+-- leftover frame time across stops so crowded frames cannot bunch people.
+local function errand(v: Villager, dt: number): (Point, Point, number, number)
+	local speed = VillagerSpec.WALK_STUDS_PER_SECOND
+	while true do
+		local nextLeg = v.leg % #v.route + 1
+		local a, b = v.route[v.leg], v.route[nextLeg]
+		local span = length(a, b)
+		local waited = math.min(dt, v.pausing)
+		v.pausing -= waited
+		dt -= waited
+		local seconds = (span - v.progress) / speed
+		if dt < seconds then
+			v.progress += dt * speed
+			return a, b, v.progress, span
+		end
+		dt -= seconds
+		v.leg, v.progress = nextLeg, 0
+		v.pausing = VillagerSpec.pause(v.archetype, b.z)
+	end
+end
+
+local function shelter(path: Route): (Point, Point, number, number)
+	local remaining = travel
+	for i = 2, #path do
+		local a, b = path[i - 1], path[i]
+		local span = length(a, b)
+		if remaining < span then
+			if alarm then return a, b, remaining, span end
+			return b, a, span - remaining, span
+		end
+		remaining -= span
+	end
+	local at = path[#path]
+	-- Face the gate from the shelter of the keep.
+	return at, { x = at.x, z = at.z + 1 }, 0, 1
+end
+
+-- Place one foot on a stone and swing the other past it. Half steps
+-- start and end each leg with both soles together. A step is measured
+-- along the path, so a planted foot stays put across frame rates.
+local function stepPose(d: number, span: number, step: number): (number, number, number, number)
+	local count = math.max(1, math.round(span / step))
+	local stride = span / count
+	local support = math.round(d / stride)
+	local start = math.max(0, support - 0.5)
+	local finish = math.min(count, support + 0.5)
+	local u = (d / stride - start) / (finish - start)
+	local from, to = math.max(0, support - 1), math.min(count, support + 1)
+	local swing = (from + (to - from) * u * u * (3 - 2 * u)) * stride - d
+	local lift = 0.30 * math.sin(math.pi * u)^2
+	local planted = support * stride - d
+	if support % 2 == 0 then return planted, 0, swing, lift end
+	return swing, lift, planted, 0
+end
+
+local function animate(v: Villager, dt: number)
+	local a, b, d, span
+	local onErrand = not alarm and travel == 0
+	if onErrand then
+		a, b, d, span = errand(v, dt)
+	else
+		a, b, d, span = shelter(v.shelter)
+	end
+	local dx, dz = b.x - a.x, b.z - a.z
+	local turn = math.atan2(dx, dz) - v.facing
+	v.facing += math.atan2(math.sin(turn), math.cos(turn)) * (1 - math.exp(-14 * dt))
+	local position = Vector3.new(a.x + dx * d / span, 0, a.z + dz * d / span)
+	if onErrand then v.errandPosition = position end
+
+	local root = villagerWorldCFrame(position, v.facing)
+	local left, ly, right, ry = stepPose(d, span, v.step)
+	local swing = (left - right) * 0.5
+	local upper = root * CFrame.new(0, -0.15 * swing^2, 0)
+	for i, bodyPart in v.parts do
+		local name = bodyPart.Name
+		local pose = upper
+		if name == "LeftShoe" or name == "RightShoe" then
+			local shift, lift = if name == "LeftShoe" then left else right, if name == "LeftShoe" then ly else ry
+			pose = root * CFrame.new(0, lift, shift)
+		elseif name == "LeftLeg" or name == "RightLeg" then
+			local shift, lift = if name == "LeftLeg" then left else right, if name == "LeftLeg" then ly else ry
+			pose = root * CFrame.new(0, 0.25 + lift, shift) * CFrame.Angles(-math.atan2(shift, 2), 0, 0) * CFrame.new(0, -0.25, 0)
+		elseif (name == "LeftSleeve" and (v.archetype == "laborer" or v.archetype == "fishmonger"))
+			or (name == "RightSleeve" and v.archetype == "goodwife") then
+			-- Swing only the unloaded arm. Both of the baker's hands stay
+			-- on the bread board and the fish crate rides against the hip.
+			local angle = (if name == "LeftSleeve" then 0.38 else -0.38) * swing
+			pose = upper * CFrame.new(0, 4.1, 0) * CFrame.Angles(angle, 0, 0) * CFrame.new(0, -4.1, 0)
+		end
+		poses[#poses + 1] = pose * v.offsets[i]
+	end
 end
 
 local function tick(dt: number)
-	local folder = state.folder
-	if not folder or #state.villagers == 0 then
+	if not state.folder or #parts == 0 then return end
+	local returning = travel > 0
+	travel = math.clamp(travel + (if alarm then 9 else -7) * dt, 0, longest)
+	local camera = workspace.CurrentCamera
+	if camera and (camera.CFrame.Position - state.origin.Position).Magnitude > VillagerSpec.SLEEP_DISTANCE + 140 then
 		return
 	end
-	local camera = workspace.CurrentCamera
-	if camera then
-		if (camera.CFrame.Position - state.origin.Position).Magnitude > VillagerSpec.SLEEP_DISTANCE + 140 then
-			-- Villagers roam a whole street, so the park radius is measured
-			-- from the village origin with the loop's reach added on.
-			return
-		end
-	end
-	local parts: { BasePart } = {}
-	local cframes: { CFrame } = {}
+	table.clear(poses)
 	for _, villager in state.villagers do
-		if villager.pausing > 0 then
-			villager.pausing -= dt
-		else
-			local from = villager.route[villager.leg]
-			local toIndex = (villager.leg % #villager.route) + 1
-			local to = villager.route[toIndex]
-			local legVector = Vector3.new(to.x - from.x, 0, to.z - from.z)
-			local legLength = math.max(legVector.Magnitude, 0.01)
-			villager.progress += (VillagerSpec.WALK_STUDS_PER_SECOND * dt) / legLength
-			if villager.progress >= 1 then
-				villager.progress = 0
-				villager.leg = toIndex
-				villager.pausing = PAUSE_SECONDS
-				villager.position = Vector3.new(to.x, 0, to.z)
-			else
-				villager.position = Vector3.new(from.x, 0, from.z) + legVector * villager.progress
-				villager.facing = math.atan2(legVector.X, legVector.Z)
-			end
-		end
-		local root = villagerWorldCFrame(villager)
-		for partIndex, bodyPart in villager.parts do
-			table.insert(parts, bodyPart)
-			table.insert(cframes, root * villager.offsets[partIndex])
-		end
+		animate(villager, if returning and travel == 0 then 0 else dt)
 	end
-	if #parts > 0 then
-		workspace:BulkMoveTo(parts, cframes, Enum.BulkMoveMode.FireCFrameChanged)
-	end
+	workspace:BulkMoveTo(parts, poses, Enum.BulkMoveMode.FireCFrameChanged)
 end
 
-local function buildFolk(village: any)
+local function buildFolk(origin: CFrame)
 	clearFolk()
-	state.origin = CFrame.new(
-		(tonumber(village.x) or 0) * Config.TILE_STUDS,
-		0,
-		(tonumber(village.y) or 0) * Config.TILE_STUDS
-	)
-	state.villageId = tostring(village.id)
+	state.origin = origin
 
 	local folder = Instance.new("Folder")
 	folder.Name = "VillageFolk"
@@ -134,12 +229,15 @@ local function buildFolk(village: any)
 		local villager: Villager = {
 			parts = {},
 			offsets = {},
+			archetype = archetype,
 			route = route,
+			shelter = {},
+			step = if archetype == "laborer" then 2.2 elseif archetype == "baker" then 1.8 else 2,
 			leg = 1,
 			progress = 0,
-			pausing = (index - 1) * 1.5,
-			position = Vector3.new(route[1].x, 0, route[1].z),
-			facing = 0,
+			pausing = (index - 1) * 0.4,
+			errandPosition = Vector3.new(route[1].x, 0, route[1].z),
+			facing = math.atan2(route[2].x - route[1].x, route[2].z - route[1].z),
 		}
 		local specs = VillagerSpec.frameSpecs(archetype)
 		for _, propSpec in VillagerSpec.propSpecs(archetype) do
@@ -158,8 +256,9 @@ local function buildFolk(village: any)
 			bodyPart.Name = spec.name
 			local offset = CFrame.new(spec.ox, spec.oy, spec.oz) * CFrame.Angles(spec.rx, spec.ry, spec.rz)
 			table.insert(villager.parts, bodyPart)
+			table.insert(parts, bodyPart)
 			table.insert(villager.offsets, offset)
-			bodyPart.CFrame = villagerWorldCFrame(villager) * offset
+			bodyPart.CFrame = villagerWorldCFrame(villager.errandPosition, villager.facing) * offset
 		end
 		table.insert(state.villagers, villager)
 	end
@@ -171,20 +270,29 @@ end
 
 -- Called on every applied snapshot with the client's server-time seconds.
 function Villagers.update(snapshot: any, nowSeconds: number)
-	if not snapshot or not snapshot.kingdom then
+	if not snapshot then
 		clearFolk()
-		state.mourning, state.observedCapital = nil, nil
+		-- A connection gap clears every pose and warning. Keep only the
+		-- owner's active timers. A stale power sample cannot start a loss.
+		local mourning = state.mourning
+		if mourning and nowSeconds < mourning.cooldownUntil then
+			mourning.lastPower = 0
+		else
+			state.mourning, state.observedCapital = nil, nil
+		end
 		return
 	end
-	local myKingdomId = tostring(snapshot.kingdom.id)
+	local myKingdomId = snapshot.kingdom and snapshot.kingdom.id
 	local mine: any = nil
 	for _, village in ((snapshot.world and snapshot.world.villages) or {}) do
-		if tostring(village.kingdomId) == myKingdomId and village.isCapital then
+		if type(myKingdomId) == "string" and myKingdomId ~= "" and village.kingdomId == myKingdomId and village.isCapital then
 			mine = village
 			break
 		end
 	end
-	if not mine then
+	local x, y = mine and tonumber(mine.x), mine and tonumber(mine.y)
+	if not mine or type(mine.id) ~= "string" or mine.id == "" or not x or not y
+		or not (math.abs(x) < math.huge and math.abs(y) < math.huge) then
 		clearFolk()
 		state.mourning, state.observedCapital = nil, nil
 		return
@@ -193,8 +301,11 @@ function Villagers.update(snapshot: any, nowSeconds: number)
 	-- Mourning is tracked from live power deltas (direction needs two
 	-- observations); the decision itself is VillagerSpec's pure rule.
 	local power = tonumber(mine.realmOfPower)
-	if state.mourning == nil or state.observedCapital ~= tostring(mine.id) then
-		state.observedCapital = tostring(mine.id)
+	local seen = state.observedCapital
+	if state.mourning == nil or not seen or seen.id ~= mine.id
+		or seen.kingdomId ~= myKingdomId or seen.worldId ~= snapshot.world.id then
+		if state.folder then clearFolk() end
+		state.observedCapital = { worldId = snapshot.world.id, kingdomId = myKingdomId, id = mine.id }
 		state.mourning = VillagerSpec.newMourningState(power or 0)
 	else
 		state.mourning = VillagerSpec.updateMourning(state.mourning, power, nowSeconds)
@@ -209,15 +320,23 @@ function Villagers.update(snapshot: any, nowSeconds: number)
 		end
 	end
 
+	-- Use the owner's actual warning, never a guess from visible columns.
+	-- The latest watch holds until the server withdraws or replaces it.
+	local approaching = false
+	for _, report in snapshot.watchReports or {} do
+		if report.targetVillageId ~= mine.id then continue end
+		if report.status == "at_walls" then battleOpenAtHome = true end
+		if report.status == "approaching" then approaching = true end
+	end
 	local hide = VillagerSpec.shouldHide(state.mourning :: VillagerSpec.MourningState, battleOpenAtHome, nowSeconds)
 	if hide then
 		if state.folder then clearFolk() end
 		return
 	end
-	if state.folder and tostring(mine.id) == state.villageId then
-		return
-	end
-	buildFolk(mine)
+	local origin = CFrame.new(x * Config.TILE_STUDS, VillagerSpec.PAVING, y * Config.TILE_STUDS)
+	if not state.folder or state.origin ~= origin then buildFolk(origin) end
+	if approaching and not alarm and travel == 0 then takeCover() end
+	alarm = approaching
 end
 
 return Villagers

@@ -48,6 +48,15 @@ local function colorFrom(triple: { number }): Color3
 	return Color3.fromRGB(triple[1], triple[2], triple[3])
 end
 
+-- Optional artwork must never prevent loading the planner, showing the
+-- report or casting Echo. Do not wait on it during ordinary practice.
+local function mountVision(root: Frame, events: any, shown: number, width: number, pulse: boolean)
+	local module = script.Parent:FindFirstChild("RingFortVision")
+	if module and module:IsA("ModuleScript") then
+		require(module).mount(root, Config, events, shown, width, pulse)
+	end
+end
+
 local function pointDistance(left: Point, right: Point): number
 	local dx = left.x - right.x
 	local dy = left.y - right.y
@@ -356,8 +365,11 @@ end
 
 function Controller:_aim(id: string)
 	local trial = self.trial
-	if not trial or trial.drill or not trial.first or self.busy or not self.visible then return end
+	-- A board tap releases its gesture before aiming. A shortcut from a
+	-- second finger must not replace the report under an active swipe.
+	if not trial or trial.drill or not trial.first or self.busy or self.drawing or not self.visible then return end
 	trial.anchor, trial.last, trial.echo = id, nil, nil
+	trial.pulse = false
 	trial.prediction = nil
 	trial.review, trial.account = nil, nil
 	self.routes, self.objectives = Trial.plan(id)
@@ -375,6 +387,7 @@ function Controller:_rewind()
 	self.replayToken += 1
 	self.busy = false
 	trial.anchor, trial.last, trial.echo = nil, nil, nil
+	trial.pulse = true
 	trial.prediction = nil
 	trial.review = nil
 	self.routes, self.objectives = Trial.plan(nil)
@@ -704,6 +717,7 @@ function Controller:_acceptResult(result: any)
 		else
 			self.status = Trial.read(self.trial, self.result)
 			self.trial.account = self.status
+			self.trial.pulse = true
 			self.trial.review = if self.trial.last then Review.compare(self.trial.first, self.result, Config.SQUADS) else nil
 		end
 		self.revealedEvents = #self.result.phaseEvents
@@ -1092,6 +1106,10 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 			local steps = Trial.echoes(result)
 			if steps.gate and steps.eastTower and steps.riders then
 				label(root, "Cast Echo to revisit the wall.", 14, true)
+				local pulse = trial.pulse == true
+				trial.pulse = false
+				local ok, problem = pcall(mountVision, root, result.phaseEvents, self.revealedEvents, parent.AbsoluteSize.X - 12, pulse)
+				if not ok then warn("Ring Fort miniature unavailable: " .. tostring(problem)) end
 				local echoes = row(root, 44)
 				for index, choice in { { "gate", "Gate" }, { "eastTower", "East" }, { "riders", "Riders" }, { "end", "End" } } do
 					local key = choice[1]
@@ -1101,6 +1119,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 					local cast = button(echoes, choice[2], ink, function()
 						if self.uiRevision ~= revision or self.result ~= result or self.busy or self.drawing then return end
 						trial.echo = key
+						trial.pulse = true
 						self.revealedEvents = step
 						self.status = if key == "end" then trial.account
 							else string.format("Echo   /   %d of %d\n%s", step, #result.phaseEvents, result.phaseEvents[step].text)

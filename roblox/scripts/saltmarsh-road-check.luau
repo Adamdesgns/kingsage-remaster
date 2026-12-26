@@ -123,3 +123,69 @@ assert(feet == 4 and cuts == 2 and math.abs(oarBottom) < 0.01)
 assert(chairParts == chair:GetAttribute("VisualPartCount"))
 assert(chairParts <= chair:GetAttribute("VisualPartBudget") and chairParts <= 20)
 print(string.format("PASS  Ferryman's chair on dry verge, one readable oar, %d parts", chairParts))
+
+-- The public punt and its fittings must stay inside the actual ellipse of
+-- the water. A rectangular pool bound includes dry land near the corners.
+local landing = assert(folder:FindFirstChild("SaltmarshLanding", true), "Missing the ferry landing")
+local function surface(point: Vector3): number?
+	for _, pool in pools do
+		local q = pool.CFrame:PointToObjectSpace(point)
+		if (2 * q.Y / pool.Size.Y)^2 + (2 * q.Z / pool.Size.Z)^2 <= 1 then
+			return pool.CFrame.Y + pool.Size.X / 2
+		end
+	end
+	return nil
+end
+local ropes, rails = {}, {}
+local boards, punt = landing.LandingBoards, landing.PuntFloor
+local count = 0
+for _, item in landing:GetDescendants() do
+	assert(item:IsA("Part") and item.Parent == landing and not item.CanQuery, "Expected only decorative parts")
+	count += 1
+	for sx = -1, 1, 2 do
+		for sy = -1, 1, 2 do
+			for sz = -1, 1, 2 do
+				local p = item.CFrame:PointToWorldSpace(item.Size * r.Vector3.new(sx, sy, sz) / 2)
+				local bank = crossing.CFrame:PointToObjectSpace(p)
+				assert(bank.X > 16 and bank.X < 40 and bank.Z > -36 and bank.Z < -3, "Ferry left its berth")
+				assert(preventsTree(p.X, p.Z), "Tree on ferry")
+				local level = surface(p)
+				if item == boards then
+					assert((level ~= nil) == (sz > 0), "Boardwalk must reach both land and water")
+					if sy < 0 then assert(math.abs(bank.Y) < 0.01, "Floating boardwalk") end
+				else
+					assert(level, "Boat or mooring stranded on dry land")
+					if item == punt then
+						assert((p.Y - level) * sy > 0.02, "The punt floor should break the surface")
+					end
+				end
+			end
+		end
+	end
+	if item.Name == "Hawser" then
+		local half = item.CFrame.RightVector * (item.Size.X / 2)
+		table.insert(ropes, {item.CFrame.Position - half, item.CFrame.Position + half})
+	elseif item.Name == "Gunwale" then
+		table.insert(rails, item)
+	end
+end
+assert(count == landing:GetAttribute("VisualPartCount") and count <= landing:GetAttribute("VisualPartBudget") and count <= 18)
+assert(#ropes == 2 and #rails == 2 and landing.FloodMark.CFrame.Y > landing.HempTurns.CFrame.Y)
+local tie, pin = landing.HempTurns.CFrame.Position, landing.TiePin.CFrame.Position
+local near, far = ropes[1], ropes[2]
+if (near[1] - tie).Magnitude > (far[1] - tie).Magnitude then near, far = far, near end
+assert((near[1] - tie).Magnitude < 0.04 and (far[2] - pin).Magnitude < 0.04, "Loose end on the mooring line")
+assert((near[2] - far[1]).Magnitude < 0.06 and near[2].Y < (tie.Y + pin.Y) / 2 - 0.2, "Broken or taut line")
+
+-- Intersect the actual axis of the steering sweep with each gunwale.
+-- A sweep at the right height can still miss a rail if yaw drifts.
+local sweep = landing.SteeringSweep
+for _, rail in rails do
+	local center = rail.CFrame:PointToObjectSpace(sweep.CFrame.Position)
+	local axis = rail.CFrame:VectorToObjectSpace(sweep.CFrame.RightVector)
+	local at = -center.Z / axis.Z
+	local contact = center + axis * at
+	assert(math.abs(at) < sweep.Size.X / 2 and math.abs(contact.X) < rail.Size.X / 2, "Sweep misses a rail")
+	assert(math.abs(contact.Y - (rail.Size.Y + sweep.Size.Y) / 2) < 0.01, "Sweep must rest on both rails")
+end
+print(string.format("PASS  Saltmarsh landing, punt draught, mooring line and steering sweep (%d parts)", count))

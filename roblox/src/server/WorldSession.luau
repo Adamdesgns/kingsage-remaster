@@ -5,6 +5,7 @@
 -- anchored to Roblox's synced server clock. Holds NO authority.
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local shared = ReplicatedStorage:WaitForChild("WorldShared")
 local Config = require(shared:WaitForChild("Config"))
@@ -13,6 +14,7 @@ local TimeUtil = require(shared:WaitForChild("TimeUtil"))
 local ApiClient = require(script.Parent:WaitForChild("ApiClient"))
 
 local STATE_CHUNK = 50
+local STUDIO_WATCH_SECONDS = 3
 
 local WorldSession = {}
 
@@ -36,11 +38,18 @@ remotes.Parent = ReplicatedStorage
 WorldSession.StateChanged = Instance.new("BindableEvent") -- (player, snapshot)
 WorldSession.StatusChanged = Instance.new("BindableEvent") -- (status)
 
-type Identity = { robloxUserId: number, playerId: string, kingdomId: string, outdated: boolean }
+type Identity = { robloxUserId: number, playerId: string, kingdomId: string, outdated: boolean, refreshes: number }
 
 local identities: { [Player]: Identity } = {}
 local snapshots: { [Player]: any } = {}
 local sessionErrors: { [Player]: string } = {}
+-- A command refresh can finish before a heartbeat already in flight.
+-- Compare per player: the same batch can still be new for another ruler.
+type Observation = { version: number, at: number, pull: number }
+local observed: { [Player]: Observation } = {}
+local pullSerial = 0
+local offlineThrough = 0
+local lastClockSample = -math.huge
 -- serverEpochSeconds - workspace:GetServerTimeNow(); display use only.
 -- Anchored to Roblox's synced clock (NOT os.time) so clients with a wrong
 -- device clock still render correct countdowns.
@@ -186,23 +195,70 @@ local function pushToClient(player: Player)
 	})
 end
 
-local function applyStates(body: any, pendingSync: { [Player]: boolean }?): number
+local function nextPull(): number
+	pullSerial += 1
+	return pullSerial
+end
+
+local function newer(current: Observation?, incoming: Observation): boolean
+	if not current then return true end
+	if incoming.version ~= current.version then return incoming.version > current.version end
+	-- A watch starts when the sighting time passes, without a world write.
+	if incoming.at ~= current.at then return incoming.at > current.at end
+	return incoming.pull > current.pull
+end
+
+-- Compare only the existing private watch fields, including duplicate rows.
+-- Time, passive production and a stranger's orders can all change between
+-- polls without needing to rebuild an open table or practice panel.
+local function sameWatch(previous: any, snapshot: any): boolean
+	local a, b = previous.watchReports or {}, snapshot.watchReports or {}
+	if #a ~= #b then return false end
+	for i, report in a do
+		local other = b[i]
+		if not other or report.targetVillageId ~= other.targetVillageId or report.direction ~= other.direction
+			or report.earliestArrival ~= other.earliestArrival or report.latestArrival ~= other.latestArrival
+			or report.status ~= other.status then return false end
+	end
+	return true
+end
+
+local function applyStates(body: any, recipients: { [Player]: Identity }, pull: number,
+	pendingSync: { [Player]: number }?, direct: boolean, watchOnly: boolean?): number
 	local applied = 0
 	local serverEpoch = TimeUtil.isoToEpoch(tostring(body.serverTime or ""))
-	if serverEpoch then
-		clockOffset = serverEpoch - workspace:GetServerTimeNow()
-	end
-	for player, identity in identities do
+	for player, identity in recipients do
+		-- A player can leave and rejoin with the same UserId during HTTP.
+		if identities[player] ~= identity then continue end
 		local snapshot = body.states and body.states[tostring(identity.robloxUserId)]
-		if snapshot then
-			applied += 1
-			snapshots[player] = snapshot
-			WorldSession.StateChanged:Fire(player, snapshot)
-			if pendingSync then
-				pendingSync[player] = true
-			else
-				pushToClient(player)
-			end
+		if typeof(snapshot) ~= "table" then continue end
+		local stamp = {
+			version = tonumber(snapshot.snapshotVersion or (snapshot.world and snapshot.world.version)) or 0,
+			at = TimeUtil.isoToEpoch(tostring(snapshot.serverTime or "")) or serverEpoch or -math.huge,
+			pull = pull,
+		}
+		if not newer(observed[player], stamp) then continue end
+		observed[player] = stamp
+		-- A newer poll can win a race with a command refresh. In that case
+		-- publish its full state even when the watch itself hasn't changed.
+		if watchOnly and identity.refreshes == 0 and snapshots[player] and sameWatch(snapshots[player], snapshot) then
+			continue
+		end
+		if serverEpoch and serverEpoch > lastClockSample then
+			lastClockSample = serverEpoch
+			clockOffset = serverEpoch - workspace:GetServerTimeNow()
+		end
+		if direct then
+			consecutiveHeartbeatFailures = 0
+			setStatus("online")
+		end
+		applied += 1
+		snapshots[player] = snapshot
+		WorldSession.StateChanged:Fire(player, snapshot)
+		if pendingSync then
+			pendingSync[player] = pull
+		else
+			pushToClient(player)
 		end
 	end
 	return applied
@@ -215,11 +271,12 @@ function WorldSession.refetch(player: Player): boolean
 	if not identity then
 		return false
 	end
+	local pull = nextPull()
+	identity.refreshes += 1
 	local ok, body = ApiClient.post("/api/roblox/state", { robloxUserIds = { identity.robloxUserId } })
-	if ok then
-		consecutiveHeartbeatFailures = 0
-		setStatus("online")
-		return applyStates(body, nil) > 0
+	identity.refreshes -= 1
+	if ok and pull > offlineThrough then
+		return applyStates(body, { [player] = identity }, pull, nil, true) > 0
 	end
 	return false
 end
@@ -239,6 +296,7 @@ local function openSession(player: Player)
 			robloxUserId = player.UserId,
 			displayName = player.DisplayName,
 		})
+		if player.Parent ~= Players then return end
 		if ok then
 			local outdated = tonumber(body.contractVersion) ~= Config.CONTRACT_VERSION
 			identities[player] = {
@@ -246,13 +304,14 @@ local function openSession(player: Player)
 				playerId = tostring(body.playerId),
 				kingdomId = tostring(body.kingdomId),
 				outdated = outdated,
+				refreshes = 0,
 			}
 			if outdated then
 				player:SetAttribute("WorldOutdated", true)
 			end
 			print(string.format("[World] session open for %s (kingdom %s, created=%s)",
 				player.Name, tostring(body.kingdomId), tostring(body.created)))
-			if not WorldSession.refetch(player) then
+			if not WorldSession.refetch(player) and identities[player] and not snapshots[player] then
 				pushToClient(player) -- keeps the holding scene honest until state lands
 			end
 			return
@@ -294,39 +353,61 @@ Players.PlayerRemoving:Connect(function(player)
 	-- world server at its last accepted position (disconnect = freeze).
 	identities[player] = nil
 	snapshots[player] = nil
+	observed[player] = nil
 	sessionErrors[player] = nil
 	rallies[player] = nil
 end)
 
 -- The ONE heartbeat for the whole server (chunked only past 50 players).
 task.spawn(function()
+	local nextFull = 0
 	while true do
-		task.wait(Config.HEARTBEAT_SECONDS)
-		local ids = {}
-		for _, identity in identities do
-			table.insert(ids, identity.robloxUserId)
+		-- Local Studio preview only. Fit extra watch samples between normal
+		-- heartbeats, sharing one serial batch loop. No catch-up burst after
+		-- slow HTTP, and never shorten the idle or outage retry interval.
+		local preview = nextFull > 0 and status == "online" and consecutiveHeartbeatFailures == 0
+			and next(identities) ~= nil and RunService and RunService:IsStudio()
+			and script.Parent:GetAttribute("WorldEnvironment") == "development"
+		local remaining = if preview then nextFull - workspace:GetServerTimeNow() else Config.HEARTBEAT_SECONDS
+		local delay = if preview then math.clamp(remaining, 1, STUDIO_WATCH_SECONDS) else Config.HEARTBEAT_SECONDS
+		task.wait(delay)
+		local watchOnly = preview and delay < remaining and workspace:GetServerTimeNow() < nextFull
+		local players = {}
+		for player in identities do
+			table.insert(players, player)
 		end
-		if #ids == 0 then
+		if #players == 0 then
+			nextFull = 0
 			continue
 		end
 		local failed = false
 		-- On recovery or a possible second failure, only the last chunk
 		-- settles the connection status. Hold recipients, not snapshots:
 		-- a command refetch can update the cache between HTTP replies.
-		local pendingSync: { [Player]: boolean }? = if status ~= "online" or consecutiveHeartbeatFailures > 0 then {} else nil
+		local pendingSync: { [Player]: number }? = if status ~= "online" or consecutiveHeartbeatFailures > 0 then {} else nil
 		-- Rally positions ride THIS pull (red team #6: zero new request
 		-- budget). Sent with the first chunk only - the world server routes
 		-- each entry by its own battleId, not by which chunk carried it.
-		local rallyPayload = collectRallies()
-		for start = 1, #ids, STATE_CHUNK do
-			local chunk = table.move(ids, start, math.min(start + STATE_CHUNK - 1, #ids), 1, {})
+		local rallyPayload = if watchOnly then {} else collectRallies()
+		for start = 1, #players, STATE_CHUNK do
+			local chunk, recipients = {}, {}
+			for index = start, math.min(start + STATE_CHUNK - 1, #players) do
+				local player = players[index]
+				local identity = identities[player]
+				if identity then
+					table.insert(chunk, identity.robloxUserId)
+					recipients[player] = identity
+				end
+			end
+			if #chunk == 0 then continue end
 			local body_payload: { [string]: any } = { robloxUserIds = chunk }
 			if start == 1 and #rallyPayload > 0 then
 				body_payload.rallies = rallyPayload
 			end
+			local pull = nextPull()
 			local ok, body = ApiClient.post("/api/roblox/state", body_payload)
 			if ok then
-				applyStates(body, pendingSync)
+				applyStates(body, recipients, pull, pendingSync, false, watchOnly)
 			else
 				failed = true
 				warn(string.format("[World] heartbeat chunk failed (%s)", tostring(body)))
@@ -334,8 +415,12 @@ task.spawn(function()
 			end
 		end
 		if failed then
+			nextFull = 0
 			consecutiveHeartbeatFailures += 1
 			if consecutiveHeartbeatFailures >= 2 then
+				-- An older command refresh could still have a newer watch than
+				-- the cache, but it cannot prove this outage has ended.
+				offlineThrough = pullSerial
 				setStatus("offline")
 				for player in identities do
 					pushToClient(player)
@@ -345,10 +430,12 @@ task.spawn(function()
 		else
 			consecutiveHeartbeatFailures = 0
 			setStatus("online")
+			if not watchOnly then nextFull = workspace:GetServerTimeNow() + Config.HEARTBEAT_SECONDS end
 		end
 		if pendingSync then
-			for player in pendingSync do
-				if identities[player] then pushToClient(player) end
+			for player, pull in pendingSync do
+				local latest = observed[player]
+				if latest and latest.pull == pull then pushToClient(player) end
 			end
 		end
 	end

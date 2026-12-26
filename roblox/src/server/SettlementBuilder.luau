@@ -5,7 +5,7 @@
 -- — never levels, never prompts). Owner detail is built in ServerStorage and
 -- copied through the owner's private PlayerGui only. Positions come from map
 -- coords, not sessions: the world
--- looks the same every join. Grey boxes only (spec §7).
+-- looks the same every join.
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
@@ -330,32 +330,44 @@ local function renderStreetscape(model: Model, origin: CFrame): number
 			CFrame.new(0, 0.22, side * 12), PALETTE.pathEdge, MATERIAL.dirt)
 	end
 
-	-- Thin, irregular traffic wear over the cobble breaks up the single clean
-	-- strip while remaining flat enough never to affect character movement.
-	for index, patch in {
-		{ -5, 165, 8, 18, -11 }, { 5, 139, 7, 15, 9 },
-		{ -4, 111, 6, 14, 6 }, { 4, 84, 8, 17, -8 },
-		{ -5, 54, 7, 13, 12 }, { 5, 28, 6, 15, -5 },
-		{ -4, -34, 7, 17, 8 }, { 4, -74, 6, 14, -10 },
+	-- A cart leaves a pair of faint parallel tracks, bending around
+	-- foot traffic. Keep the marks just above the existing cobbles.
+	for index, rut in {
+		{ -0.5, 155, 42, 1.5 }, { 0.6, 105, 48, -3.0 },
+		{ 1.2, 64, 26, 1.7 }, { -0.8, -79, 63, -1.5 },
 	} do
-		local mark = addDetail("RoadWear" .. index, Vector3.new(0.12, patch[3], patch[4]),
-			CFrame.new(patch[1], 0.64, patch[2])
-				* CFrame.Angles(0, math.rad(patch[5]), 0)
-				* CFrame.Angles(0, 0, math.rad(90)),
-			PALETTE.dirt, MATERIAL.dirt)
-		mark.Shape = Enum.PartType.Cylinder
+		local root = CFrame.new(rut[1], 0.577, rut[2]) * CFrame.Angles(0, math.rad(rut[4]), 0)
+		for _, side in { -1, 1 } do
+			local mark = addDetail("WheelRut" .. index, Vector3.new(0.062, 0.66, rut[3]),
+				root * CFrame.new(side * 2.45, 0, 0) * CFrame.Angles(0, 0, math.rad(90)),
+				PALETTE.cobbleLight:Lerp(PALETTE.cobbleDark, 0.4), MATERIAL.road)
+			mark.Shape = Enum.PartType.Cylinder
+		end
 	end
 
-	-- Low roadside fences frame the route without becoming barriers. Their
-	-- open rhythm keeps the arrival view aimed at doors, roofs and the keep.
+	-- Cap two fence posts with box lanterns. Fewer rails in the market
+	-- bays buy the fittings within the same 80-piece streetscape budget.
 	for _, side in { -1, 1 } do
 		for _, centreZ in { 112, 82, 52 } do
 			local x = side * 27
 			for _, endZ in { -8, 8 } do
-				addDetail("FencePost", Vector3.new(1.25, 4.4, 1.25),
-					CFrame.new(x, 2.2, centreZ + endZ), PALETTE.timberDark, MATERIAL.timber)
+				local lamp = centreZ == 82 and endZ == 8 * side
+				local height = if lamp then 8.5 else 4.4
+				local z = centreZ + endZ
+				addDetail("FencePost", Vector3.new(1.25, height, 1.25),
+					CFrame.new(x, height / 2, z), PALETTE.timberDark, MATERIAL.timber)
+				if lamp then
+					addDetail("LampFoot", Vector3.new(2.2, 0.4, 2.2), CFrame.new(x, 8.7, z),
+						PALETTE.timberDark, MATERIAL.iron)
+					local pane = addDetail("LaneLantern", Vector3.new(1.55, 2.15, 1.55),
+						CFrame.new(x, 9.975, z), PALETTE.bannerGold, MATERIAL.glass)
+					pane:SetAttribute("HearthAt", if side == 1 then 0.23 else 0.33)
+					addDetail("LampCowl", Vector3.new(2.45, 0.48, 2.45), CFrame.new(x, 11.29, z),
+						PALETTE.timberDark, MATERIAL.iron)
+				end
 			end
 			for _, railY in { 1.7, 3.2 } do
+				if railY == 1.7 and centreZ ~= 112 then continue end
 				addDetail("FenceRail", Vector3.new(1, 0.8, 16),
 					CFrame.new(x, railY, centreZ), PALETTE.timber, MATERIAL.timber)
 			end
@@ -526,8 +538,14 @@ local function renderShellWalls(model: Model, origin: CFrame, detailed: boolean)
 		arch:SetAttribute("ArchSegment", true)
 		decorative(arch)
 	end
+	-- A covered timber walk ties the towers together behind the standard.
+	-- The fixed silhouette is shared. The arch remains the lowest clearance.
+	decorative(WorldStyle.part("GateWalk", Vector3.new(gateGap + 1, 7.5, 6.25),
+		origin * CFrame.new(0, 26.25, WALL_HALF), model, PALETTE.timber, MATERIAL.timber))
+	decorative(WorldStyle.part("GateWalkCap", Vector3.new(gateGap + 2, 1.4, 8),
+		origin * CFrame.new(0, 30.5, WALL_HALF), model, PALETTE.roofSlate, MATERIAL.roof))
 	local banner = WorldStyle.part("GateBanner", Vector3.new(6, 10, 0.4),
-		origin * CFrame.new(0, wallHeight + 11, WALL_HALF + wallThickness / 2 + 0.5), model, PALETTE.banner, MATERIAL.cloth)
+		origin * CFrame.new(0, wallHeight + 10.45, WALL_HALF + 3.85), model, PALETTE.banner, MATERIAL.cloth)
 	decorative(banner)
 
 	-- Owned-settlement arrival detail. Foreign shells keep the same honest wall
@@ -535,15 +553,31 @@ local function renderShellWalls(model: Model, origin: CFrame, detailed: boolean)
 	if detailed then
 		for _, sx in { -1, 1 } do
 			local towerX = sx * (gateGap / 2 + 8)
+			decorative(WorldStyle.part("GateSkirt", Vector3.new(16.5, 5, 17),
+				origin * CFrame.new(towerX + sx * 0.25, 2.5, WALL_HALF), model, PALETTE.stone, MATERIAL.block))
+			decorative(WorldStyle.part("GateStringCourse", Vector3.new(17, 0.9, 17.4),
+				origin * CFrame.new(towerX + sx * 0.5, 5, WALL_HALF), model, PALETTE.stoneWarm, MATERIAL.stone))
+			decorative(WorldStyle.part("BannerCrossbar", Vector3.new(6.4, 0.55, 1.1),
+				origin * CFrame.new(towerX, 26.5, WALL_HALF + 8.38), model, PALETTE.bannerGold, MATERIAL.iron))
+			decorative(WorldStyle.part("GateWalkSlit", Vector3.new(1.45, 3.2, 0.24),
+				origin * CFrame.new(sx * 7, 26, WALL_HALF + 3.14), model, PALETTE.window, MATERIAL.iron))
 			local slit = WorldStyle.part("GateArrowSlit", Vector3.new(1.4, 6, 0.45),
-				origin * CFrame.new(towerX, wallHeight + 2, WALL_HALF + 8.25), model, PALETTE.window, MATERIAL.iron)
+				origin * CFrame.new(towerX, 11.8, WALL_HALF + 8.12), model, PALETTE.window, MATERIAL.iron)
 			decorative(slit)
 			local towerBanner = WorldStyle.part("GateTowerBanner", Vector3.new(4, 9, 0.35),
 				origin * CFrame.new(towerX, wallHeight + 7, WALL_HALF + 8.35), model, PALETTE.banner, MATERIAL.cloth)
 			decorative(towerBanner)
 		end
-		local lantern = WorldStyle.part("GateLantern", Vector3.new(4, 4, 1),
-			origin * CFrame.new(0, wallHeight - 1, WALL_HALF + wallThickness / 2 + 0.8), model, PALETTE.bannerGold, MATERIAL.iron)
+		-- Hang the lantern from the underside of the keystone, above the lane.
+		local hook = origin * CFrame.new(0, 0, WALL_HALF + 1.65)
+		decorative(WorldStyle.part("LanternChain", Vector3.new(0.24, 4.4, 0.24),
+			hook * CFrame.new(0, 17.85, 0), model, PALETTE.iron, MATERIAL.iron))
+		for _, y in {12.35, 15.65} do
+			decorative(WorldStyle.part("LanternRim", Vector3.new(2.65, 0.4, 2.65),
+				hook * CFrame.new(0, y, 0), model, PALETTE.timberDark, MATERIAL.iron))
+		end
+		local lantern = WorldStyle.part("GateLantern", Vector3.new(2.2, 3.2, 2.2),
+			hook * CFrame.new(0, 14, 0), model, PALETTE.bannerGold, MATERIAL.glass)
 		decorative(lantern)
 		WorldStyle.pointLight(lantern, PALETTE.warmLight, 1.6, 42)
 	end
@@ -629,10 +663,10 @@ local function renderShell(villageId: string, origin: CFrame, villageName: strin
 	decorative(identity)
 	labelFor(identity, villageName .. "  ·  " .. kingdomName)
 	local bannerPost = WorldStyle.part("BannerPost", Vector3.new(1.2, 26, 1.2),
-		origin * CFrame.new(0, 13, WALL_HALF + 12), model, PALETTE.timberDark, MATERIAL.timber)
+		origin * CFrame.new(-20, 13, WALL_HALF + 12), model, PALETTE.timberDark, MATERIAL.timber)
 	decorative(bannerPost)
 	local foreignBanner = WorldStyle.part("ForeignBanner", Vector3.new(7, 11, 0.35),
-		origin * CFrame.new(3.8, 19, WALL_HALF + 12), model, kingdomColor, MATERIAL.cloth)
+		origin * CFrame.new(-16.2, 19, WALL_HALF + 12), model, kingdomColor, MATERIAL.cloth)
 	decorative(foreignBanner)
 	local shellParts = 0
 	for _, descendant in model:GetDescendants() do
@@ -705,10 +739,10 @@ local function pitchedRoof(
 		for _, side in { -1, 1 } do
 			local gable = Instance.new("WedgePart")
 			gable.Name = "GableFill"
-			gable.Size = Vector3.new(1.25, rise, w / 2)
+			gable.Size = Vector3.new(1.25, rise, halfRun)
 			gable.CFrame = root
-				* CFrame.new(side * w / 4, wallTop + rise / 2, face * (d / 2 + 0.04))
-				* CFrame.Angles(0, math.rad(side * 90), 0)
+				* CFrame.new(side * halfRun / 2, wallTop + rise / 2, face * (d / 2 + 0.04))
+				* CFrame.Angles(0, math.rad(-side * 90), 0)
 			gable.Anchored = true
 			gable.Color = wallColour
 			gable.Material = wallMaterial
@@ -749,6 +783,7 @@ local function windowRow(model: Model, root: CFrame, w: number, d: number, heigh
 				local pane = WorldStyle.part("Window", Vector3.new(3.8, windowHeight - 0.8, 0.22),
 					root * CFrame.new(x, height, face * (d / 2 + 1.22)), model, paneColour, MATERIAL.glass)
 				pane.Reflectance = 0.12
+				if warmPane then pane:SetAttribute("HearthAt", 0.12 + 0.09 * ((index + w) % 6)) end
 				decorative(pane)
 				decorative(WorldStyle.part("WindowMullion", Vector3.new(0.38, windowHeight - 0.45, 0.32),
 					root * CFrame.new(x, height, face * (d / 2 + 1.38)),
@@ -775,6 +810,7 @@ local function windowRow(model: Model, root: CFrame, w: number, d: number, heigh
 			local pane = WorldStyle.part("SideWindow", Vector3.new(0.22, windowHeight - 0.8, 3.8),
 				root * CFrame.new(side * (w / 2 + 1.22), height, z), model, paneColour, MATERIAL.glass)
 			pane.Reflectance = 0.12
+			if sideIndex % 2 == 0 then pane:SetAttribute("HearthAt", 0.28 + side * 0.13) end
 			decorative(pane)
 			decorative(WorldStyle.part("SideWindowMullion", Vector3.new(0.32, windowHeight - 0.45, 0.38),
 				root * CFrame.new(side * (w / 2 + 1.38), height, z),
@@ -887,12 +923,17 @@ local function decorateBuilding(
 					CFrame.new(sx * (w / 2 + 1.1), h * 0.275, sz * (d / 2 + 1.1)), PALETTE.stoneDark, MATERIAL.stone)
 			end
 		end
-		add("HQCanopy", Vector3.new(16, 1.5, 7), CFrame.new(0, 11, d / 2 + 3.5), PALETTE.timber, MATERIAL.timber)
+		add("HQCanopy", Vector3.new(9.6, 1.1, 5.4), CFrame.new(0, 14.6, d / 2 + 2.7), PALETTE.timber, MATERIAL.timber)
 		for _, sx in { -1, 1 } do
 			add("HQBanner", Vector3.new(3, 10, 0.35),
-				CFrame.new(sx * 8, h * 0.62, d / 2 + 0.9), PALETTE.banner, MATERIAL.cloth)
+				CFrame.new(sx * (w * 0.34), h - 5.2, d / 2 + 0.9), PALETTE.banner, MATERIAL.cloth)
 		end
-		add("HQShield", Vector3.new(5, 6, 0.6), CFrame.new(0, h * 0.58, d / 2 + 1.3), PALETTE.bannerGold, MATERIAL.iron)
+		-- The old shield crossed the doorway and both banners covered
+		-- windows. Seat the sun of Arthur in the high gable instead.
+		local sun = add("HQShield", Vector3.new(0.55, 5.1, 5.1),
+			CFrame.new(0, h + 3.6, d / 2 + 0.89) * CFrame.Angles(0, math.pi / 2, 0),
+			PALETTE.bannerGold, MATERIAL.iron)
+		if sun then sun.Shape = Enum.PartType.Cylinder end
 	elseif building == "market" then
 		add("MarketAwning", Vector3.new(w * 0.72, 1, 10), CFrame.new(0, 7, front - 3), PALETTE.bannerGold, MATERIAL.cloth)
 		-- The dressed street face (slice 4): three trade stalls, hanging
@@ -1030,6 +1071,18 @@ end
 -- marks it from the gate, and restrained furnishings make the war room feel
 -- inhabited without narrowing the clear path around the authoritative table.
 local function buildHQLandmark(model: Model, root: CFrame, w: number, d: number, h: number)
+	-- One beam carries the cloth. Its braces frame the sun, clear of
+	-- the roof line even at the smallest authored width.
+	decorative(WorldStyle.part("HallBeam", Vector3.new(w, 1.1, 1.55),
+		root * CFrame.new(0, h, d / 2 + 0.85), model, PALETTE.timberDark, MATERIAL.timber))
+	for _, side in { -1, 1 } do
+		decorative(WorldStyle.part("HallBrace", Vector3.new(8.8, 0.83, 0.74),
+			root * CFrame.new(side * 8, h + 2.92, d / 2 + 0.95)
+				* CFrame.Angles(0, 0, -side * math.rad(37)), model, PALETTE.timberDark, MATERIAL.timber))
+	end
+	decorative(WorldStyle.part("SunBoss", Vector3.new(2.3, 2.3, 0.41),
+		root * CFrame.new(0, h + 3.6, d / 2 + 1.24) * CFrame.Angles(0, 0, math.pi / 4),
+		model, PALETTE.banner, MATERIAL.iron))
 	local upperSize, upperHeight = 22, 14
 	WorldStyle.part("HQUpperKeep", Vector3.new(upperSize, upperHeight, upperSize),
 		root * CFrame.new(0, h + upperHeight / 2, 0), model, PALETTE.stoneDark, MATERIAL.stone)
@@ -1431,6 +1484,7 @@ local function privateDetailsFolder(player: Player): Folder?
 	return folder
 end
 
+local playerPublications: { [Player]: number } = setmetatable({}, { __mode = "k" }) :: any
 local function publishDetail(player: Player, detail: DetailEntry)
 	if player.Parent ~= Players or detail.ownerUserId ~= player.UserId then
 		return
@@ -1449,6 +1503,12 @@ local function publishDetail(player: Player, detail: DetailEntry)
 	clone:SetAttribute("OwnerUserId", player.UserId)
 	clone:SetAttribute("VisibilityLayer", "OwnerDetail")
 	clone:SetAttribute("PrivatePlayerGuiSource", true)
+	-- A global sequence would disclose other rulers' activity. Number only
+	-- this owner's publications and announce the complete immutable clone.
+	local revision = (playerPublications[player] or 0) + 1
+	playerPublications[player] = revision
+	clone:SetAttribute("Publication", revision)
+	clone:SetAttribute("PublishedDescendants", #clone:GetDescendants())
 	clone.Parent = folder
 	-- Publish the replacement before removing the previous source. The client
 	-- installs the new local model first, avoiding a shell flash between updates.
@@ -1536,6 +1596,42 @@ local function ensureSpawnAnchor(villageId: string, origin: CFrame): SpawnLocati
 	return spawn
 end
 
+-- A four-piece silhouette per tree. Vary crown profile and lean without
+-- per-frame work. Only the trunk can collide. The field floor is at -1.05.
+local function woodlandTree(x: number, z: number, seed: number)
+	local kind = seed % 3
+	local scale = 0.86 + (seed % 17) * 0.029
+	local h = (if kind == 0 then 17 elseif kind == 1 then 13 else 20) * scale
+	local width = if kind == 2 then 1.65 else 2.85
+	local bark = if kind == 2 then PALETTE.timberLight else PALETTE.timber
+	local root = CFrame.new(x, -1.05, z) * CFrame.Angles(0, (seed % 53) * 0.12, 0)
+	local trunk = WorldStyle.part("TreeTrunk", Vector3.new(h, width, width),
+		root * CFrame.new(0, h/2, 0) * CFrame.Angles(0, 0, math.pi/2), wildernessFolder, bark, Enum.Material.Wood)
+	trunk.Shape = Enum.PartType.Cylinder
+	trunk.CastShadow = false
+	local function crown(dx: number, dy: number, dz: number, w: number, height: number, depth: number, colour: Color3, shade: boolean)
+		local part = WorldStyle.part("TreeCanopy", Vector3.new(w, height, depth) * scale,
+			root * CFrame.new(dx * scale, h + dy * scale, dz * scale) * CFrame.Angles(0, dz, dx * 0.055),
+			wildernessFolder, colour, MATERIAL.thatch)
+		part.Shape = Enum.PartType.Ball
+		part.CanCollide, part.CanTouch, part.CanQuery, part.CastShadow = false, false, false, shade
+	end
+	-- One shadow caster for a broad tree. The narrow crowns stay cheaper.
+	if kind == 0 then
+		crown(0, -1, 0, 17, 11, 16, Color3.fromRGB(45, 78, 61), true)
+		crown(0.8, 5, 0.4, 13, 12, 12, Color3.fromRGB(58, 92, 66), false)
+		crown(1.1, 12, 0.5, 7, 11, 8, Color3.fromRGB(74, 109, 71), false)
+	elseif kind == 1 then
+		crown(0, 2, 0, 20, 14, 18, Color3.fromRGB(66, 92, 48), true)
+		crown(-5, 5, 1.9, 13, 11, 15, PALETTE.moss, false)
+		crown(3.3, 9, -1, 15, 12, 14, Color3.fromRGB(103, 125, 58), false)
+	else
+		crown(0, -3, 0, 10, 15, 10, Color3.fromRGB(86, 99, 49), false)
+		crown(-1.5, 3, 0.5, 9, 15, 9, Color3.fromRGB(112, 122, 60), false)
+		crown(-2, 10, 0.9, 7, 11, 7, Color3.fromRGB(155, 140, 64), false)
+	end
+end
+
 local function buildWilderness(villages: { any })
 	if wildernessBuilt or #villages == 0 then
 		return
@@ -1570,8 +1666,25 @@ local function buildWilderness(villages: { any })
 		#tiles, math.floor(maxX - minX), math.floor(maxZ - minZ)))
 
 	local roadClearance = SaltmarshRoad.build(villages, wildernessFolder)
+	local bankClearance: ((number, number) -> boolean)? = nil
+	if roadClearance then
+		-- A new map without this crossing gets no cliffs. Missing optional
+		-- scenery must never prevent spawning, access to the road or the table.
+		local ok, reserve = pcall(function()
+			local crossing = wildernessFolder:FindFirstChild("StoneCrossing", true)
+			local module = script.Parent:FindFirstChild("SaltmarshBanks")
+			if crossing and crossing:IsA("BasePart") and module then
+				return require(module).build(crossing.CFrame, wildernessFolder)
+			end
+			return nil
+		end)
+		if ok then bankClearance = reserve else warn("Saltmarsh banks unavailable: " .. tostring(reserve)) end
+	end
 
-	-- Deterministic tree scatter: same forest every join, no runtime RNG.
+	-- Reserve the whole paved town plus the battle apron. The old 140-stud
+	-- exclusion left collision trunks inside homes and across the charge.
+	local townEdge = WALL_HALF + 40
+	local fieldEdge = WALL_HALF + 175
 	local step = 60
 	local treeCount = 0
 	for gx = math.floor(minX / step), math.floor(maxX / step) do
@@ -1583,31 +1696,18 @@ local function buildWilderness(villages: { any })
 				local nearVillage = false
 				for _, village in villages do
 					local origin = villageOrigin(village).Position
-					if math.abs(origin.X - x) < 140 and math.abs(origin.Z - z) < 140 then
+					local dx, dz = math.abs(origin.X - x), z - origin.Z
+					if (dx < townEdge and math.abs(dz) < townEdge)
+						or (dx < 116 and dz > 0 and dz < fieldEdge) then
 						nearVillage = true
 						break
 					end
 				end
-				if not nearVillage and not (roadClearance and roadClearance(x, z)) then
+				if not nearVillage and not (roadClearance and roadClearance(x, z))
+					and not (bankClearance and bankClearance(x, z)) then
 					treeCount += 1
-					-- Trees sized for a world where a settlement is 1,100 studs
-					-- across. At 2x9 they were matchsticks you walked straight
-					-- past. Height varies deterministically from the same hash
-					-- that placed them, so a forest looks grown rather than
-					-- stamped, and still looks identical for every player.
-					local scale = 0.75 + (hash % 7) * 0.14
-					local trunkHeight = 16 * scale
-					local trunk = WorldStyle.part("TreeTrunk", Vector3.new(3, trunkHeight, 3),
-						CFrame.new(x, trunkHeight / 2, z), wildernessFolder, PALETTE.timber, MATERIAL.timber)
-					trunk.CastShadow = false
-					for tier = 0, 2 do
-						local spread = (16 - tier * 4) * scale
-						local canopy = WorldStyle.part("TreeCanopy", Vector3.new(spread, 7 * scale, spread),
-							CFrame.new(x, trunkHeight + tier * 5 * scale, z), wildernessFolder,
-							Color3.fromRGB(58 + tier * 8, 96 + tier * 10, 52), MATERIAL.thatch)
-						canopy.CanCollide = false
-						canopy.CastShadow = false
-					end
+					local seed = (gx * 2141 + gz * 131 + gx * gz * 31) % 12289
+					woodlandTree(x, z, seed)
 				end
 			end
 		end

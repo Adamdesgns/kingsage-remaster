@@ -199,3 +199,63 @@ test("unknown roblox user on /commands is a 404, not a silent found", async () =
     assert.equal(response.status, 404);
   });
 });
+
+test("Roblox state cannot bridge legacy free text or expose a foreign controller", async () => {
+  await withServer(KEY, async (base, store) => {
+    const owner = store.linkRobloxPlayer({ robloxUserId: 72, displayName: "Test Keeper" }).player;
+    const neighbor = store.linkRobloxPlayer({ robloxUserId: 73, displayName: "Test Scout" }).player;
+    const before = store.getSnapshot(owner);
+    const message = {
+      type: "chat.send" as const,
+      payload: { channelId: `world:${before.world.id}`, body: "Legacy chat fixture" },
+    };
+    const accepted = store.applyCommand(owner, {
+      contractVersion: GAME_CONTRACT_VERSION, worldId: before.world.id, actorPlayerId: owner.id,
+      commandId: "fixture-message", expectedWorldVersion: before.world.version,
+      issuedAt: before.serverTime, command: message,
+    });
+    assert.equal(accepted.type, "command.accepted");
+    assert.equal(store.getSnapshot(neighbor).chatMessages.at(-1)?.body, message.payload.body);
+    const states = await (await post(base, "/api/roblox/state", { robloxUserIds: [72, 73] }, KEY)).json() as {
+      states: Record<string, ReturnType<SharedWorldStore["getSnapshot"]>>;
+    };
+    for (const [id, actor, other] of [["72", owner, neighbor], ["73", neighbor, owner]] as const) {
+      const local = states.states[id];
+      assert.deepEqual(local.chatMessages, []);
+      assert.equal(JSON.stringify(local).includes(other.id), false, "foreign private player key escaped");
+      assert.equal(local.kingdom.controllerPlayerId, actor.id);
+      for (const realm of local.world.kingdoms) {
+        if (realm.id === actor.kingdomId) {
+          assert.deepEqual(realm, local.kingdom);
+        } else {
+          assert.equal(realm.controllerPlayerId, null);
+          assert.deepEqual(Object.keys(realm.troopLevels).sort(), [...TROOP_ORDER].sort());
+          for (const key of TROOP_ORDER) assert.equal(realm.troopLevels[key], 0);
+        }
+      }
+    }
+    const denied = await post(base, "/api/roblox/commands", {
+      robloxUserId: 72, commandId: "no-chat-bridge", expectedWorldVersion: states.states["72"].world.version, command: message,
+    }, KEY);
+    assert.equal(denied.status, 400);
+    assert.equal(store.getSnapshot(neighbor).chatMessages.length, 1);
+  });
+});
+
+test("malformed identities cannot claim a seat or alias an occupied one during a grouped pull", async () => {
+  await withServer(KEY, async (base, store) => {
+    const invalid = [1.9, "1", [1], true, 0, -1, Number.MAX_SAFE_INTEGER + 1];
+    for (const robloxUserId of invalid) {
+      const refused = await post(base, "/api/roblox/session", { robloxUserId, displayName: "No seat" }, KEY);
+      assert.equal(refused.status, 400);
+    }
+    assert.equal(store.peekRobloxPlayer(1), null);
+    for (const robloxUserId of [1, 2]) {
+      const linked = await post(base, "/api/roblox/session", { robloxUserId, displayName: "Watcher" }, KEY);
+      assert.equal(linked.status, 200);
+    }
+    assert.equal(store.peekRobloxPlayer(1.9), null);
+    const batch = await post(base, "/api/roblox/state", { robloxUserIds: [...invalid, 2] }, KEY);
+    assert.deepEqual(Object.keys((await batch.json() as { states: object }).states), ["2"]);
+  });
+});

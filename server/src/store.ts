@@ -2,6 +2,7 @@ import { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } from
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import {
   BUILDINGS,
   GAME_CONTRACT_VERSION,
@@ -407,6 +408,10 @@ export class StoreError extends Error {
     this.code = code;
     this.status = status;
   }
+}
+
+export function isRobloxUserId(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
 export class SharedWorldStore {
@@ -858,8 +863,8 @@ export class SharedWorldStore {
   }
 
   linkRobloxPlayer(input: { robloxUserId: number; displayName: string }): { player: SessionPlayer; created: boolean } {
-    const robloxUserId = Math.trunc(input.robloxUserId);
-    if (!Number.isFinite(robloxUserId) || robloxUserId <= 0) {
+    const robloxUserId = input.robloxUserId;
+    if (!isRobloxUserId(robloxUserId)) {
       throw new StoreError("INVALID_ROBLOX_USER", "robloxUserId must be a positive integer.", 400);
     }
     const existing = this.peekRobloxPlayer(robloxUserId);
@@ -922,12 +927,12 @@ export class SharedWorldStore {
   applyRallyUpdate(entry: unknown): void {
     if (typeof entry !== "object" || entry === null) return;
     const claim = entry as { robloxUserId?: unknown; battleId?: unknown; sequence?: unknown; x?: unknown; y?: unknown };
-    const robloxUserId = Math.trunc(Number(claim.robloxUserId));
+    const robloxUserId = claim.robloxUserId;
     const battleId = String(claim.battleId ?? "");
     const sequence = Math.trunc(Number(claim.sequence));
     const x = Math.trunc(Number(claim.x));
     const y = Math.trunc(Number(claim.y));
-    if (!Number.isFinite(robloxUserId) || !battleId || !Number.isInteger(sequence) || sequence < 1) return;
+    if (!isRobloxUserId(robloxUserId) || !battleId || !Number.isInteger(sequence) || sequence < 1) return;
     if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x > 5000 || y > 5000) return;
     const player = this.peekRobloxPlayer(robloxUserId);
     if (!player) return;
@@ -958,11 +963,12 @@ export class SharedWorldStore {
   }
 
   peekRobloxPlayer(robloxUserId: number): SessionPlayer | null {
+    if (!isRobloxUserId(robloxUserId)) return null;
     const row = this.db.prepare(`
       SELECT p.id, p.username, p.kingdom_id
       FROM roblox_players r JOIN local_players p ON p.id = r.player_id
       WHERE r.roblox_user_id = ?
-    `).get(Math.trunc(robloxUserId)) as DbRow | undefined;
+    `).get(robloxUserId) as DbRow | undefined;
     return row ? { id: String(row.id), username: String(row.username), kingdomId: String(row.kingdom_id) } : null;
   }
 
@@ -1013,7 +1019,7 @@ export class SharedWorldStore {
     return token;
   }
 
-  getSnapshot(player: SessionPlayer, options: { skipMaterialize?: boolean } = {}): SharedWorldSnapshot {
+  getSnapshot(player: SessionPlayer, options: { skipMaterialize?: boolean; omitLegacyChat?: boolean } = {}): SharedWorldSnapshot {
     if (!options.skipMaterialize) this.materializeDueJobs();
     const kingdomRow = this.db.prepare("SELECT * FROM local_kingdoms WHERE id = ?").get(player.kingdomId) as DbRow | undefined;
     if (!kingdomRow) throw new StoreError("KINGDOM_NOT_FOUND", "The player's kingdom no longer exists.", 404);
@@ -1023,6 +1029,13 @@ export class SharedWorldStore {
     if (!kingdom) throw new StoreError("KINGDOM_NOT_FOUND", "The player's kingdom is missing from its world.", 404);
     const world: WorldState = {
       ...fullWorld,
+      // A map color and a ruler's name are public. The internal player key
+      // and smithy ledger are not. Zero is fog, below the first legal level.
+      kingdoms: fullWorld.kingdoms.map((realm) => realm.id === player.kingdomId ? realm : {
+        ...realm,
+        controllerPlayerId: null,
+        troopLevels: Object.fromEntries(TROOP_ORDER.map((troop) => [troop, 0])) as KingdomState["troopLevels"],
+      }),
       villages: fullWorld.villages.map((village) => this.fogVillageForKingdom(village, player.kingdomId)),
     };
     // Waiting rows have placeholder dates. Keep them out of the timed
@@ -1051,7 +1064,7 @@ export class SharedWorldStore {
       }
     }
     jobs.sort((a, b) => a.completesAt.localeCompare(b.completesAt));
-    const chatMessages = (this.db.prepare(`
+    const chatMessages = options.omitLegacyChat ? [] : (this.db.prepare(`
       SELECT id, player_id, kingdom_id, username, kingdom_name, arena_tier, body, sent_at
       FROM local_chat_messages WHERE world_id = ?
       ORDER BY sent_at DESC, id DESC LIMIT 50
@@ -1229,6 +1242,26 @@ export class SharedWorldStore {
     return row ? String(row.kingdom_id) : null;
   }
 
+  // A retry gets the historical answer, never a new action. The HTTP adapter
+  // stamps issuedAt anew, so compare the actual order and its review context.
+  // This read must not materialize deadlines, publish events or write an inbox row.
+  peekCommandReceipt(player: SessionPlayer, envelope: CommandEnvelope): CommandResult | null {
+    const row = this.db.prepare("SELECT player_id, request_json, result_json FROM local_command_inbox WHERE command_id = ?")
+      .get(envelope.commandId) as DbRow | undefined;
+    if (!row) return null;
+    if (row.player_id !== player.id || envelope.actorPlayerId !== player.id) {
+      return this.reject(envelope.commandId, "FORBIDDEN", "This order cannot be confirmed.", 0);
+    }
+    const original = parseJson<CommandEnvelope>(row.request_json);
+    if (original.commandId !== envelope.commandId || original.actorPlayerId !== player.id
+      || original.worldId !== envelope.worldId || original.contractVersion !== envelope.contractVersion
+      || original.expectedWorldVersion !== envelope.expectedWorldVersion
+      || !isDeepStrictEqual(original.command, envelope.command)) {
+      return this.reject(envelope.commandId, "INVALID_COMMAND", "This order changed. Review it again.", 0);
+    }
+    return parseJson<CommandResult>(row.result_json);
+  }
+
   applyCommand(player: SessionPlayer, envelope: CommandEnvelope): CommandResult {
     // Defence in depth behind the HTTP-layer shape check: an empty commandId
     // must never reach the inbox, where every later "" would replay the first
@@ -1240,14 +1273,8 @@ export class SharedWorldStore {
     if (!envelope.command || typeof envelope.command !== "object" || typeof (envelope.command as { type?: unknown }).type !== "string") {
       return this.reject(envelope.commandId, "INVALID_COMMAND", "command must be an object with a string type.", this.currentWorldVersion(String(envelope.worldId ?? "")));
     }
-    const duplicate = this.db.prepare("SELECT player_id, result_json FROM local_command_inbox WHERE command_id = ?")
-      .get(envelope.commandId) as DbRow | undefined;
-    if (duplicate) {
-      if (String(duplicate.player_id) !== player.id) {
-        return this.reject(envelope.commandId, "FORBIDDEN", "That command ID belongs to another player.", this.currentWorldVersion(envelope.worldId));
-      }
-      return parseJson<CommandResult>(duplicate.result_json);
-    }
+    const duplicate = this.peekCommandReceipt(player, envelope);
+    if (duplicate) return duplicate;
 
     if (envelope.contractVersion !== GAME_CONTRACT_VERSION) {
       return this.storeRejected(player, envelope, "INVALID_CONTRACT", "The client contract version is not supported.");

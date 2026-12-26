@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, normalize, resolve } from "node:path";
 import { scheduleAiKingdomTick } from "./ai.ts";
 import { createRateLimiter, type RateLimiter } from "./rate-limit.ts";
-import { SharedWorldStore, StoreError, type SessionPlayer } from "./store.ts";
+import { SharedWorldStore, StoreError, isRobloxUserId, type SessionPlayer } from "./store.ts";
 import { GAME_CONTRACT_VERSION, makeCommandEnvelope, type CommandEnvelope, type GameCommand } from "../../packages/game-core/src/contracts.ts";
 import { PracticeSiegeValidationError, resolvePracticeSiege, type PracticeSiegeRequest } from "../../packages/game-core/src/practice-siege.ts";
 
@@ -99,6 +99,17 @@ function requireCommandShape(body: JsonObject): void {
   if (!command || typeof command !== "object" || Array.isArray(command) || typeof (command as JsonObject).type !== "string") {
     throw new StoreError("INVALID_CONTRACT", "command must be an object with a string type.", 400);
   }
+}
+
+function robloxOrder(store: SharedWorldStore, linked: SessionPlayer, body: JsonObject): CommandEnvelope {
+  return makeCommandEnvelope({
+    commandId: String(body.commandId),
+    worldId: store.worldIdForKingdom(linked.kingdomId),
+    actorPlayerId: linked.id,
+    expectedWorldVersion: Number(body.expectedWorldVersion ?? -1),
+    issuedAt: new Date().toISOString(),
+    command: body.command as GameCommand,
+  });
 }
 
 function requireRobloxKey(request: IncomingMessage, robloxKey: string | undefined): void {
@@ -264,8 +275,9 @@ export function createWorldHttpServer(options: ServerOptions): {
 
       if (request.method === "POST" && path === "/api/roblox/session") {
         const body = await readJson(request);
+        if (!isRobloxUserId(body.robloxUserId)) throw new StoreError("INVALID_ROBLOX_USER", "A valid player is required.", 400);
         const linked = store.linkRobloxPlayer({
-          robloxUserId: Number(body.robloxUserId),
+          robloxUserId: body.robloxUserId,
           displayName: String(body.displayName ?? ""),
         });
         json(response, 200, {
@@ -295,13 +307,12 @@ export function createWorldHttpServer(options: ServerOptions): {
           }
         }
         const states: Record<string, unknown> = {};
-        for (const raw of ids) {
-          const robloxUserId = Math.trunc(Number(raw));
-          if (!Number.isFinite(robloxUserId) || robloxUserId <= 0) continue;
+        for (const robloxUserId of ids) {
+          if (!isRobloxUserId(robloxUserId)) continue;
           const linked = store.peekRobloxPlayer(robloxUserId);
           if (!linked) continue;
           try {
-            states[String(robloxUserId)] = store.getSnapshot(linked, { skipMaterialize: true });
+            states[String(robloxUserId)] = store.getSnapshot(linked, { skipMaterialize: true, omitLegacyChat: true });
           } catch (error) {
             // One broken player (e.g. eliminated kingdom) must not poison the
             // whole server's heartbeat; omit them and let the rest sync.
@@ -315,11 +326,36 @@ export function createWorldHttpServer(options: ServerOptions): {
       if (request.method === "POST" && path === "/api/roblox/commands") {
         const body = await readJson(request);
         requireCommandShape(body);
+        const command = body.command as { type: string; payload?: unknown };
+        // The archived prototype's world feed is not a Roblox chat channel.
+        if (command.type === "chat.send") {
+          throw new StoreError("INVALID_COMMAND", "This command is unavailable in Roblox.", 400);
+        }
+        const userId = body.robloxUserId;
+        if (!isRobloxUserId(userId)) {
+          throw new StoreError("INVALID_ROBLOX_USER", "A valid player is required.", 400);
+        }
         // Per-player command door. Refused in the command.rejected shape the
         // Roblox layer already knows how to show a player; every accepted
         // command also costs a refetch, so an unthrottled spammer could
         // starve the whole place's shared HttpService budget.
-        if (!commandRateLimit.allow(`cmd:${Math.trunc(Number(body.robloxUserId))}`)) {
+        if (!commandRateLimit.allow(`cmd:${userId}`)) {
+          // A lost successful response can consume the last token. Only a
+          // matching saved receipt can confirm it. Limit these reads separately
+          // and never pass a throttled request to the command executor.
+          if (command.type !== "practice.siege.resolve" && Number.isSafeInteger(body.expectedWorldVersion)) {
+            if (!commandRateLimit.allow(`receipt:${userId}`)) {
+              // No lookup means no definitive refusal. ApiClient treats a 429
+              // without a command receipt as an uncertain outcome.
+              throw new StoreError("RATE_LIMITED", "Unable to confirm the last order. Check your reports.", 429);
+            }
+            const owner = store.peekRobloxPlayer(userId);
+            const receipt = owner && store.peekCommandReceipt(owner, robloxOrder(store, owner, body));
+            if (receipt?.type === "command.accepted") {
+              json(response, 200, receipt);
+              return;
+            }
+          }
           json(response, 429, {
             type: "command.rejected",
             payload: {
@@ -331,9 +367,8 @@ export function createWorldHttpServer(options: ServerOptions): {
           });
           return;
         }
-        const linked = store.peekRobloxPlayer(Number(body.robloxUserId));
+        const linked = store.peekRobloxPlayer(userId);
         if (!linked) throw new StoreError("UNKNOWN_ROBLOX_USER", "Call /api/roblox/session first.", 404);
-        const command = body.command as { type: string; payload?: unknown };
         if (command.type === "practice.siege.resolve") {
           // Practice is deliberately outside applyCommand: that path persists
           // every request in the command inbox and opens a world transaction.
@@ -363,15 +398,7 @@ export function createWorldHttpServer(options: ServerOptions): {
           }
           return;
         }
-        const envelope = makeCommandEnvelope({
-          commandId: String(body.commandId ?? ""),
-          worldId: store.worldIdForKingdom(linked.kingdomId),
-          actorPlayerId: linked.id,
-          expectedWorldVersion: Number(body.expectedWorldVersion ?? -1),
-          issuedAt: new Date().toISOString(),
-          command: body.command as GameCommand,
-        });
-        const result = store.applyCommand(linked, envelope);
+        const result = store.applyCommand(linked, robloxOrder(store, linked, body));
         json(response, result.type === "command.accepted" ? 200 : 409, result);
         return;
       }

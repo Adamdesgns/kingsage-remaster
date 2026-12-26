@@ -9,6 +9,7 @@ import {
   addArmies, approachDirection, distanceBetween, emptyArmy, marchDurationSeconds, UNPLANNED_ATTACK_PLAN,
 } from "../../packages/game-core/src/index.ts";
 import { createWorldHttpServer } from "../src/http.ts";
+import { createRateLimiter, type RateLimiter } from "../src/rate-limit.ts";
 import { SharedWorldStore, type CommandResult, type SharedWorldSnapshot } from "../src/store.ts";
 
 const KEY = "saltmarsh-local-test-only";
@@ -23,14 +24,14 @@ function capital(snapshot: SharedWorldSnapshot) {
   return village;
 }
 
-async function scoutedWorld(t: TestContext) {
+async function scoutedWorld(t: TestContext, commandRateLimit?: RateLimiter) {
   const directory = mkdtempSync(join(tmpdir(), "saltmarsh-"));
   let now = Date.parse("2026-09-01T06:00:00.413Z"); // Deliberately off the five-second boundary.
   const open = () => new SharedWorldStore(join(directory, "world.sqlite"), {
     now: () => new Date(now), devSeedArmy: { axe: 24, scout: 1 },
   });
   let store = open();
-  const serve = () => createWorldHttpServer({ store, robloxKey: KEY });
+  const serve = () => createWorldHttpServer({ store, robloxKey: KEY, commandRateLimit });
   let app = serve();
   t.after(async () => {
     await app.close();
@@ -101,12 +102,94 @@ async function scoutedWorld(t: TestContext) {
     return events;
   }
   return {
-    home, target, state, attack, send, accepted, restartOffline, autoResolveMs: store.autoResolveMs,
+    home, target, state, attack, send, accepted, post, restartOffline, autoResolveMs: store.autoResolveMs,
     roadSeconds: marchDurationSeconds(distanceBetween(home, target), "attack", RAID),
     setTime: (at: number) => { now = at; },
     invalidRoute: () => post<CommandResult>("commands", attack("shortcut"), 409),
   };
 }
+
+test("a lost launch reply at the command limit still returns the original receipt, even after restart", async (t) => {
+  // The scout and this launch consume both tokens. Keep the bucket empty
+  // across a database reopen so a limiter reset cannot hide a lost reply.
+  const limit = createRateLimiter({ limit: 2, windowMs: 60_000, now: () => 0 });
+  const w = await scoutedWorld(t, limit);
+  const request = w.attack("woods");
+  const original = await w.accepted(request);
+  assert.ok(original.march);
+  assert.deepEqual(await w.accepted(request), original);
+  await w.restartOffline(Date.parse(original.march.departedAt) + 1000);
+  assert.deepEqual(await w.accepted(request), original);
+  const view = (await w.state(ATTACKER))[ATTACKER];
+  assert.equal(view.snapshotVersion, original.worldVersion);
+  assert.deepEqual(view.marches.filter(m => m.kind === "attack"), [original.march]);
+  assert.deepEqual(addArmies(capital(view).army, RAID), w.home.army);
+  // Both read tokens are gone too. This is an uncertain transport reply,
+  // never a definitive command.rejected for an order already accepted.
+  const exhausted = await w.post<{ error: { code: string } }>("commands", request, 429);
+  assert.equal(exhausted.error.code, "RATE_LIMITED");
+  assert.ok(!("payload" in exhausted));
+  assert.deepEqual(await w.post("commands", { ...request, commandId: "new-wave" }, 429), exhausted);
+});
+
+test("an ID collision is not acceptance even before the player reaches the limit", async (t) => {
+  const w = await scoutedWorld(t);
+  const order = w.attack("woods");
+  const original = await w.accepted(order);
+  for (const robloxUserId of [ATTACKER + 0.5, String(ATTACKER)]) {
+    const invalid = await w.post("commands", { ...order, robloxUserId }, 400);
+    assert.ok(!("payload" in (invalid as object)), "malformed identity cannot be coerced to a receipt owner");
+  }
+  const changed = { ...w.attack("road"), commandId: order.commandId };
+  const refusal = await w.post<CommandResult>("commands", changed, 409);
+  assert.equal(refusal.type, "command.rejected");
+  assert.equal(refusal.payload.code, "INVALID_COMMAND");
+  // Reordering JSON keys and regenerating the HTTP timestamp are legitimate.
+  assert.deepEqual(await w.accepted({ ...order, command: { payload: order.command.payload, type: order.command.type } }), original);
+  const foreign = await w.post<CommandResult>("commands", { ...order, robloxUserId: NEIGHBOR }, 409);
+  assert.equal(foreign.type, "command.rejected");
+  assert.equal(foreign.payload.code, "FORBIDDEN");
+  assert.ok(!("march" in foreign.payload));
+});
+
+test("receipt recovery cannot launch a changed order, leak another ruler's result or turn practice into a live reply", async (t) => {
+  const limiter = createRateLimiter({ limit: 2, windowMs: 60_000, now: () => 0 });
+  const w = await scoutedWorld(t, limiter);
+  const order = w.attack("woods");
+  const original = await w.accepted(order);
+  const changed = { ...w.attack("road"), commandId: order.commandId };
+  const denied = await w.post<CommandResult>("commands", changed, 429);
+  assert.equal(denied.type, "command.rejected");
+  assert.equal(denied.payload.code, "RATE_LIMITED");
+  assert.deepEqual(await w.post("commands", { ...order, expectedWorldVersion: original.worldVersion }, 429), denied);
+  assert.deepEqual(await w.post("commands", { ...order, command: { type: "practice.siege.resolve" } }, 429), denied);
+  for (let i = 0; i < 2; i++) assert.equal(limiter.allow(`cmd:${NEIGHBOR}`), true);
+  const foreign = { ...order, robloxUserId: NEIGHBOR };
+  assert.deepEqual(await w.post("commands", foreign, 429), denied);
+  assert.deepEqual(await w.post("commands", { ...foreign, commandId: "absent" }, 429),
+    { ...denied, payload: { ...denied.payload, commandId: "absent" } });
+  const views = await w.state(ATTACKER, NEIGHBOR);
+  assert.equal(views[ATTACKER].snapshotVersion, original.worldVersion);
+  assert.deepEqual(views[NEIGHBOR].marches, []);
+});
+
+test("a lost recall reply keeps its one original homecoming time when the bucket empties", async (t) => {
+  const w = await scoutedWorld(t, createRateLimiter({ limit: 3, windowMs: 60_000, now: () => 0 }));
+  const march = await w.send(w.attack("road"));
+  const start = Date.parse(march.departedAt);
+  w.setTime(start + 5000);
+  const request = {
+    robloxUserId: ATTACKER, commandId: "turn", expectedWorldVersion: (await w.state(ATTACKER))[ATTACKER].snapshotVersion,
+    command: { type: "march.cancel", payload: { marchId: march.id } },
+  };
+  const turn = await w.accepted(request);
+  assert.ok(turn.march);
+  w.setTime(start + 6000);
+  assert.deepEqual(await w.accepted(request), turn);
+  assert.equal(Date.parse(turn.march.arrivesAt), start + 10000);
+  w.setTime(start + 10000);
+  assert.deepEqual(capital((await w.state(ATTACKER))[ATTACKER]).army, w.home.army);
+});
 
 test("the default road warns only the defender at one quarter distance and never reveals the army", async (t) => {
   const w = await scoutedWorld(t);

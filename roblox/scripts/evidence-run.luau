@@ -31,6 +31,70 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 local ServerStorage = game:GetService("ServerStorage")
 
+-- The market stalls have their own budget. Keep checking the entire facade
+-- for collisions and decorations in the model scan below.
+local function checkBuildingBudget(building: Instance, rowSize: number, rowBudget: number)
+	local architecture, row = 0, 0
+	for _, part in building:GetDescendants() do
+		if not part:IsA("BasePart") then continue end
+		if part:GetAttribute("MarketRow") == true then row += 1 else architecture += 1 end
+	end
+	local cap = tonumber(building:GetAttribute("ArchitecturePartBudget")) or 0
+	local recorded = tonumber(building:GetAttribute("ArchitecturePartCount")) or -1
+	check(building.Name .. ": architecture part budget is real",
+		architecture == recorded and architecture <= cap and cap <= 170,
+		string.format("actual=%d recorded=%d budget=%d", architecture, recorded, cap))
+	local market = building.Name == "B_market" and (tonumber(building:GetAttribute("Level")) or 0) > 0
+	if market or row > 0 then
+		check(building.Name .. ": market row matches its separate budget",
+			market and row > 0 and row == rowSize and row <= rowBudget and rowBudget <= 120
+				and building:GetAttribute("MarketRowPartCount") == row
+				and building:GetAttribute("MarketRowPartBudget") == rowBudget,
+			string.format("row=%d expected=%d budget=%d", row, rowSize, rowBudget))
+	end
+end
+
+-- Search every recipient. Finding a correct copy in the owner's folder
+-- alone would miss a second copy sent to a visitor or a revoked holding.
+local function checkPrivateFolders(players: { Player }, details: { [string]: Model })
+	local copies: { [string]: number } = {}
+	for _, player in players do
+		local gui = player:FindFirstChildOfClass("PlayerGui")
+		local folders = 0
+		for _, folder in (if gui then gui:GetChildren() else {}) do
+			if folder.Name ~= "SettlementDetailsPrivate" then continue end
+			folders += 1
+			check(player.Name .. ": private folder belongs to recipient",
+				folder:IsA("Folder") and folder:GetAttribute("OwnerUserId") == player.UserId)
+			for _, source in folder:GetChildren() do
+				local id = source:GetAttribute("VillageId")
+				local detail = if typeof(id) == "string" then details[id] else nil
+				local valid = detail ~= nil and detail:GetAttribute("OwnerUserId") == player.UserId
+					and source:IsA("Model") and source.Name == "SettlementDetail_" .. tostring(id)
+					and source:GetAttribute("OwnerUserId") == player.UserId
+					and source:GetAttribute("VisibilityLayer") == "OwnerDetail"
+					and source:GetAttribute("PrivatePlayerGuiSource") == true
+					and source:GetAttribute("Foreign") == false
+				check(player.Name .. ": every private source has a matching owned DETAIL", valid, source.Name)
+				if valid and typeof(id) == "string" then copies[id] = (copies[id] or 0) + 1 end
+			end
+		end
+		check(player.Name .. ": one private folder", folders == 1, tostring(folders))
+	end
+	for id in details do
+		check(id .. ": DETAIL published exactly once to its owner", copies[id] == 1, tostring(copies[id] or 0))
+	end
+end
+
+local sharedFolder = ReplicatedStorage:FindFirstChild("WorldShared")
+local rowModule = sharedFolder and sharedFolder:FindFirstChild("MarketRowSpec")
+local rowSize, rowBudget = 0, 0
+if rowModule and rowModule:IsA("ModuleScript") then
+	local ok, spec = pcall(require, rowModule)
+	if ok then rowSize, rowBudget = #spec.parts(), spec.BUDGET end
+end
+check("WorldShared.MarketRowSpec has a bounded row", rowSize > 0 and rowSize <= rowBudget and rowBudget <= 120)
+
 -- remotes
 local remotes = ReplicatedStorage:FindFirstChild("WorldRemotes")
 check("WorldRemotes folder exists", remotes ~= nil)
@@ -164,10 +228,9 @@ for _, model in settlementModels do
 						check(child.Name .. ": plaque is not the interaction anchor", labelAnchor ~= nil and labelAnchor ~= anchor)
 
 						local roofParts, slopedRoofParts, gableParts, fasciaParts = 0, 0, 0, 0
-						local semanticParts, actualParts, billboards, decorativeFailures = 0, 0, 0, 0
+						local semanticParts, billboards, decorativeFailures = 0, 0, 0
 						for _, descendant in child:GetDescendants() do
 							if descendant:IsA("BasePart") then
-								actualParts += 1
 								if descendant.Name == "Roof" then
 									roofParts += 1
 									local horizontalTilt = math.abs(descendant.CFrame.UpVector.X) + math.abs(descendant.CFrame.UpVector.Z)
@@ -206,11 +269,7 @@ for _, model in settlementModels do
 						end
 						check(child.Name .. ": semantic count attribute is truthful",
 							semanticParts == (tonumber(child:GetAttribute("SemanticPartCount")) or -1))
-						local partBudget = tonumber(child:GetAttribute("ArchitecturePartBudget")) or 0
-						local recordedParts = tonumber(child:GetAttribute("ArchitecturePartCount")) or -1
-						check(child.Name .. ": architecture part budget is real",
-							recordedParts == actualParts and actualParts <= partBudget and partBudget <= 170,
-							string.format("actual=%d recorded=%d budget=%d", actualParts, recordedParts, partBudget))
+						checkBuildingBudget(child, rowSize, rowBudget)
 						check(child.Name .. ": decorative parts are inert", decorativeFailures == 0, tostring(decorativeFailures))
 						check(child.Name .. ": facade uses no floating billboard", billboards == 0, tostring(billboards))
 						check(child.Name .. ": street-facing yaw is explicit",
@@ -220,16 +279,28 @@ for _, model in settlementModels do
 				check(model.Name .. ": 13 buildings rendered", buildings == 13, tostring(buildings))
 				check(model.Name .. ": every building has a prompt", prompts == 13, tostring(prompts))
 				check(model.Name .. ": every building has a facade plaque", labelled == 13, tostring(labelled))
+				-- GateSpawn exists on the server source. The client strips it
+				-- from its local visual copy. RespawnLocation uses SettlementSpawns.
 				local spawn = model:FindFirstChild("GateSpawn")
 				if spawn then spawnCount += 1 end
-				check(model.Name .. ": detailed owned spawn present", spawn ~= nil and spawn:IsA("SpawnLocation"))
-				local gateParapets, gateBanners, gateLanterns, focalLights = 0, 0, 0, 0
+				check(model.Name .. ": server DETAIL spawn present", spawn ~= nil and spawn:IsA("SpawnLocation"))
+				local gateParapets, gateBanners, gateLanterns, focalLights, staffLights = 0, 0, 0, 0, 0
 				for _, descendant in model:GetDescendants() do
 					if descendant.Name == "GateTowerParapet" then gateParapets += 1 end
 					if descendant.Name == "GateTowerBanner" then gateBanners += 1 end
 					if descendant.Name == "GateLantern" then gateLanterns += 1 end
-					if descendant:IsA("PointLight") and descendant.Name == "FocalLight" then focalLights += 1 end
+					if descendant:IsA("PointLight") and descendant.Name == "FocalLight" then
+						local holder = descendant.Parent
+						if holder and holder.Name == "Amber" and holder.Parent == model:FindFirstChild("Merlin") then
+							staffLights += 1
+						else
+							focalLights += 1
+							check(model.Name .. ": light mounted on gate", holder == model:FindFirstChild("GateLantern"))
+						end
+					end
 				end
+				check(model.Name .. ": one staff light only when Merlin is present",
+					staffLights == (if model:FindFirstChild("Merlin") then 1 else 0))
 				check(model.Name .. ": owned gate detail is bounded",
 					gateParapets == 2 and gateBanners == 2 and gateLanterns == 1 and focalLights == 1,
 					string.format("parapets=%d banners=%d lanterns=%d lights=%d", gateParapets, gateBanners, gateLanterns, focalLights))
@@ -281,17 +352,11 @@ check("at least one DETAIL settlement (a player must be in-game)", fullCount > 0
 check("fog-safe shells exist", shellCount > 0, tostring(shellCount))
 for villageId, detail in detailByVillage do
 	local shell = shellByVillage[villageId]
-	local ownerUserId = tonumber(detail:GetAttribute("OwnerUserId"))
 	check(villageId .. ": DETAIL has a paired SHELL", shell ~= nil)
 	check(villageId .. ": DETAIL source is server-only",
 		detail.Parent == detailSources and detail:GetAttribute("OwnerOnlySource") == true)
-	local owner = ownerUserId and Players:GetPlayerByUserId(ownerUserId) or nil
-	local playerGui = owner and owner:FindFirstChildOfClass("PlayerGui") or nil
-	local privateFolder = playerGui and playerGui:FindFirstChild("SettlementDetailsPrivate") or nil
-	local privateSource = privateFolder and privateFolder:FindFirstChild("SettlementDetail_" .. villageId) or nil
-	check(villageId .. ": DETAIL published only to its owner's PlayerGui",
-		privateSource ~= nil and tonumber(privateSource:GetAttribute("OwnerUserId")) == ownerUserId)
 end
+checkPrivateFolders(Players:GetPlayers(), detailByVillage)
 
 local replicatedDetailLeaks = 0
 for _, root in { workspace, ReplicatedStorage } do
@@ -370,7 +435,6 @@ check("DETAIL count supports multi-village ownership", fullCount >= #Players:Get
 -- scouting slice: the shared contract the war table's War tab depends on.
 -- Requiring a ModuleScript from a REAL server script is safe (one VM, one
 -- cached instance) — it is only the command bar that hands back a second copy.
-local sharedFolder = ReplicatedStorage:FindFirstChild("WorldShared")
 local buildingsModule = sharedFolder and sharedFolder:FindFirstChild("Buildings")
 check("WorldShared.Buildings exists", buildingsModule ~= nil)
 if buildingsModule and buildingsModule:IsA("ModuleScript") then

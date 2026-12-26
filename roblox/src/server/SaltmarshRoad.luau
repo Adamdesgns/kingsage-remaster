@@ -42,9 +42,11 @@ local function marsh(parent: Instance, crossing: CFrame)
 	pool(0, 0.04, 0, 182, 47, -0.09)
 	pool(-80, 0.01, 10, 125, 56, 0.24)
 	pool(89, -0.02, -11, 102, 63, -0.34)
-	for i, offset in { {-108, 27}, {-76, -11}, {-40, 15}, {43, -18}, {82, 8}, {117, -32} } do
-		local bank = crossing * CFrame.new(offset[1], 0, offset[2]) * CFrame.Angles(0, i, 0)
-		add(parent, "SedgeBank", bank, Vector3.new(12, 1.1, 6), P.moss, M.grass)
+	-- Trade two distant repetitions for detail near the chair. A short
+	-- clump frames the landing between the parapet and the boardwalk.
+	for _, offset in { {-102, 27, 12, 1}, {-40, 15, 12, 3}, {15, -21.5, 6, -0.12}, {82, 8, 12, 5} } do
+		local bank = crossing * CFrame.new(offset[1], 0, offset[2]) * CFrame.Angles(0, offset[4], 0)
+		add(parent, "SedgeBank", bank, Vector3.new(offset[3], 1.1, 6), P.moss, M.grass)
 		for side = -1, 1, 2 do
 			add(parent, "Reeds", bank * CFrame.new(side, 1.4, 0) * CFrame.Angles(0, 0, -side * 0.32),
 				Vector3.new(0.8, 3 + side * 0.6, 1.4), if side == 1 then P.crop else P.straw, M.grass)
@@ -60,6 +62,71 @@ local function marsh(parent: Instance, crossing: CFrame)
 			add(parent, "PierCap", edge * CFrame.new(0, 3.35, z), Vector3.new(3, 0.42, 3), P.roofSlate, M.roof)
 		end
 	end
+end
+
+-- Rhys's flat-bottomed punt, drawn up beside the raised flood mark. The
+-- notched oar on the chair is still the only interaction. This old boat
+-- carries neither passengers nor information about the current world.
+local function ferryLanding(parent: Instance, crossing: CFrame)
+	local landing = Instance.new("Model")
+	landing.Name = "SaltmarshLanding"
+	local cf, v, turn = CFrame.new, Vector3.new, CFrame.Angles
+	local pier = crossing * cf(22, 0, -24) * turn(0, 0.2, 0)
+	local boat = pier * cf(5, 0, 14.88)
+	local count, budget = 0, 18
+	local function piece(name: string, frame: CFrame, size: Vector3, color: Color3, material: Enum.Material?): Part
+		count += 1
+		assert(count <= budget, "Saltmarsh landing exceeded visual part budget")
+		return add(landing, name, frame, size, color, material or Enum.Material.Wood)
+	end
+	local function round(name: string, frame: CFrame, length: number, diameter: number, color: Color3, material: Enum.Material?)
+		local part = piece(name, frame, v(length, diameter, diameter), color, material)
+		part.Shape = Enum.PartType.Cylinder
+	end
+
+	-- The foot of the walk sits on the bank. Its far end reaches the near
+	-- gunwale. An old tide stain circles the post above the rope turns.
+	local post = pier * cf(-2.8, 0, 9.9)
+	local upright = turn(0, 0, math.pi / 2)
+	local hemp = Color3.fromRGB(168, 137, 88)
+	piece("LandingBoards", pier * cf(0, 0.15, 0), v(7.2, 0.3, 22.8), Color3.fromRGB(112, 93, 74), M.timber)
+	round("MooringPost", post * cf(0, 2.05, 0) * upright, 4.1, 1.02, P.timberDark)
+	round("FloodMark", post * cf(0, 3.32, 0) * upright, 0.18, 1.06, Color3.fromRGB(162, 157, 129))
+	round("HempTurns", post * cf(0, 2.48, 0) * upright, 0.42, 1.18, hemp, M.cloth)
+
+	-- A shallow draught, flared ends, two thwarts and the worn red paint
+	-- left under the oak rails. No Seat or moving physics assembly.
+	piece("PuntFloor", boat * cf(0, 0.17, 0), v(15, 0.28, 5.85), P.timberDark, M.timber)
+	for _, side in { -1, 1 } do
+		local sideFrame = boat * cf(0, 0, side * 2.93)
+		piece("Hull", sideFrame * cf(0, 0.73, 0), v(16, 1.3, 0.34), Color3.fromRGB(117, 62, 46))
+		piece("Gunwale", sideFrame * cf(0, 1.46, 0), v(16.25, 0.19, 0.45), P.timberLight)
+		piece("Transom", boat * cf(side * 7.75, 1.07, 0) * turn(0, 0, -side * 0.58),
+			v(0.34, 2.46, 6.18), P.timber, M.timber)
+		piece("Thwart", boat * cf(side * 3.55, 1.14, 0), v(1.55, 0.22, 5.6), P.timberLight)
+	end
+	local pin = boat * cf(-5.25, 1.78, -2.93)
+	round("TiePin", pin * upright, 0.78, 0.38, P.timberDark)
+	-- The line dips under its own weight. Join two short lengths rather
+	-- than simulating a rope on every client.
+	local tie = (post * cf(0, 2.48, 0)).Position
+	local dip = (tie + pin.Position) / 2 - v(0, 0.37, 0)
+	local function rope(a: Vector3, b: Vector3)
+		round("Hawser", CFrame.lookAt((a + b) / 2, b) * turn(0, math.pi / 2, 0),
+			(b - a).Magnitude + 0.04, 0.17, hemp, M.cloth)
+	end
+	rope(tie, dip)
+	rope(dip, pin.Position)
+
+	-- The steering sweep rests across both rails, clear of the mooring.
+	local grip, blade = v(4.5, 1.685, -4.2), v(-5.6, 1.685, 4.3)
+	local sweep = boat * CFrame.lookAt(grip, blade) * turn(0, math.pi / 2, 0)
+	local length = (blade - grip).Magnitude
+	round("SteeringSweep", sweep * cf(length / 2, 0, 0), length, 0.26, P.timberLight)
+	piece("SweepBlade", sweep * cf(length + 0.85, 0, 0), v(2.1, 0.18, 0.94), P.timber)
+	landing:SetAttribute("VisualPartCount", count)
+	landing:SetAttribute("VisualPartBudget", budget)
+	landing.Parent = parent
 end
 
 -- The thirteenth guest. A single static landmark for everyone, including
@@ -194,6 +261,8 @@ function SaltmarshRoad.build(villages: { any }, parent: Instance): ((number, num
 	-- An optional story prop must never block the route or wilderness.
 	local built, reason = pcall(ferrymansChair, folder, crossing)
 	if not built then warn("Saltmarsh chair unavailable: " .. tostring(reason)) end
+	local moored, failure = pcall(ferryLanding, folder, crossing)
+	if not moored then warn("Saltmarsh landing unavailable: " .. tostring(failure)) end
 	folder.Parent = parent
 
 	return function(x: number, z: number): boolean
