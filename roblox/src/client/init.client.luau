@@ -1554,6 +1554,7 @@ end
 local armedRecallId: string? = nil
 local armedRecallAt = 0
 local armedRecallContext: string? = nil
+local nextRecallChange = math.huge
 
 local function recallContext(report: any, key: string): string
 	if not report then return "march|" .. key end
@@ -1587,7 +1588,17 @@ end
 local function recall(id: string, context: string, confirming: boolean, key: string)
 	if latest.status ~= "online" or latest.outdated then return end
 	if confirming then
-		if not recallArmed(id, context) then return end
+		if not recallArmed(id, context) then
+			-- A tap can arrive between expiry and the next display tick.
+			if armedRecallId == id and armedRecallContext == context then
+				armedRecallId, armedRecallContext = nil, nil
+			end
+			if inTableView then
+				toast("Confirmation expired. Review the march again.", false)
+				buildTablePanel()
+			end
+			return
+		end
 		armedRecallId, armedRecallContext = nil, nil
 		invokeQueue({ kind = "marchCancel", marchId = id, expectedRecallKey = key })
 	else
@@ -1701,6 +1712,7 @@ end
 local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: string)
 	local snapshot = latest.snapshot
 	local kingdomId = myKingdomId()
+	nextRecallChange = math.huge
 	local order = 0
 	local function nextOrder(): number
 		order += 1
@@ -1721,6 +1733,7 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 			table.insert(panelRows, { label = label, baseText = "", refresh = paint })
 			local force = MarchBriefing.relief(snapshot, report, nowServerSeconds(), TimeUtil.isoToEpoch)
 			if force then
+				nextRecallChange = math.min(nextRecallChange, force.recheckAt)
 				local context = recallContext(report, force.key)
 				local armed = recallArmed(force.id, context)
 				local row = actionRow(scroll, nextOrder(), string.format("%d bound for %s", force.count,
@@ -2013,6 +2026,7 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 	sectionHeader(scroll, nextOrder(), "ON THE MARCH")
 	local moving = 0
 	for _, march in marches do
+		if march.kingdomId and march.kingdomId ~= kingdomId then continue end
 		local status = tostring(march.status)
 		if status == "outbound" or status == "returning" then
 			moving += 1
@@ -2025,12 +2039,22 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 				local home = villageById(march.fromVillageId)
 				if home and home.kingdomId ~= kingdomId then
 					heading = string.format("%s approaching the gate · %s has fallen", what, home.name)
+				elseif march.kind == "attack" and typeof(march.returnFromFraction) == "number" then
+					-- The target was never reached. A later diversion carries
+					-- a new road and clears the original turnaround fraction.
+					heading = what .. " · Recalled before " .. where .. " · returning"
+					if home then heading ..= " to " .. tostring(home.name) end
 				elseif home then
 					heading ..= " to " .. tostring(home.name)
 				end
+				if kingdomId and march.kingdomId == kingdomId and typeof(march.army) == "table" then
+					heading ..= "\nOn the road · " .. armySummary(march.army, "no troops")
+				end
 			end
-			countdownRow(scroll, nextOrder(), heading, TimeUtil.isoToEpoch(march.arrivesAt))
-			if status == "outbound" then
+			local arrival = TimeUtil.isoToEpoch(march.arrivesAt)
+			countdownRow(scroll, nextOrder(), heading, arrival)
+			if status == "outbound" and arrival and arrival > nowServerSeconds() then
+				nextRecallChange = math.min(nextRecallChange, arrival)
 				-- Recall is two taps (arm, confirm) - the cost of a stray tap
 				-- is a doubled road, which is real on a 900-second Count march.
 				local marchId = tostring(march.id)
@@ -3226,6 +3250,13 @@ end
 
 -- countdown ticker: display only; writes a label only when its second changes
 local function tick(rows: { CountdownRow }, now: number, indent: string)
+	-- Rebuild only when a recall offer changes, never for each countdown
+	-- second. The new controls must earn their own confirmation.
+	if inTableView and activeTab == "war" and not practiceOpen and tablePanel then
+		local expired = armedRecallId and armedRecallContext and not recallArmed(armedRecallId, armedRecallContext)
+		if expired then armedRecallId, armedRecallContext = nil, nil end
+		if expired or now >= nextRecallChange then buildTablePanel() end
+	end
 	for _, row in rows do
 		if row.refresh then
 			local second = math.floor(now)
@@ -3362,6 +3393,13 @@ do
 		return module.start(RunService, workspace, localDetails, player, function()
 			return if viewingMarsh() then actingSnapshot else nil
 		end)
+	end)
+	attach("ElinActing", function(module)
+		local keeper = script:FindFirstChild("MerlinActing") or script:WaitForChild("MerlinActing", 8)
+		if not keeper then return function() end end
+		return module.start(RunService, workspace, localDetails, player, function()
+			return if viewingMarsh() and not MerlinCouncil.isOpen() then actingSnapshot else nil
+		end, require(keeper).warning)
 	end)
 	attach("SaltmarshCurrent", function(module)
 		local ledger = gui:FindFirstChild("Herald")

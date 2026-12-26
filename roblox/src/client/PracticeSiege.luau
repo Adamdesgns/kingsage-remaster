@@ -359,15 +359,35 @@ end
 
 function Controller:_defend(wave: number)
 	if self.busy or self.drawing or not self.trial then return end
+	if wave == 1 then self.trial.waves = {} end
 	self.trial.drill = Drill.new()
+	self.trial.waves[wave] = self.trial.drill.records
 	self.trial.drill.wave = wave
 	self.trial.anchor, self.trial.review, self.trial.account = nil, nil, nil
 	self.trial.prediction, self.trial.showFirst = nil, nil
 	self.routes, self.objectives = Drill.orders(wave, Config, Trial)
 	self.result = nil
-	self.status = "You defend. Choose a post to test. No city settings change."
+	self.status = "Choose a post, then try the other one."
+	self.revealedEvents = 0
+	if self.scroll then self.scroll.CanvasPosition = Vector2.zero end
 	self.replayToken += 1
 	self.requestToken += 1
+end
+
+-- No submission here. The scout brings back one of the two attacks
+-- already resolved during this visit. Leave and Elin takes her keys back.
+function Controller:_watch(wave: number, call: number)
+	local drill = Drill.new()
+	drill.wave, drill.records = wave, self.trial.waves[wave]
+	self.trial.drill = drill
+	self.trial.drill.watch = call
+	self.routes, self.objectives = Drill.orders(wave, Config, Trial)
+	self.result, self.revealedEvents = nil, 0
+	self.status = Drill.call(wave)
+	self.requestToken += 1
+	self.replayToken += 1
+	if self.scroll then self.scroll.CanvasPosition = Vector2.zero end
+	self.refresh()
 end
 
 function Controller:beginDefense()
@@ -761,6 +781,12 @@ function Controller:_acceptResult(result: any)
 		self.refresh()
 		return
 	end
+	if self.trial and self.trial.drill and not Drill.matches(result.practiceSiege, self:_request(), Config) then
+		self.result = nil
+		self.status = "That report does not match this attack. Try the post again."
+		self.refresh()
+		return
+	end
 	self.result = result.practiceSiege
 	if typeof(self.result.validated) == "table" then
 		self.routes = copyRoutes(self.result.validated.routes)
@@ -828,7 +854,7 @@ function Controller:_submit()
 		return
 	end
 	if self.trial and self.trial.drill then
-		if not self.trial.drill.post then return end
+		if self.trial.drill.watch or not self.trial.drill.post then return end
 	elseif self.trial and self.trial.first and (not self.trial.anchor or self.trial.last) then
 		return
 	end
@@ -910,9 +936,20 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 	local drill = trial and trial.drill
 	local echoPaused = trial and not drill and self.result and self.revealedEvents < #self.result.phaseEvents
 	if drill then
-		label(root, "CAPTAIN ELIN    /    WAVE " .. tostring(drill.wave) .. " OF 2", 16, true)
-		label(root, Drill.brief(drill.wave), 14)
-		label(root, "Practice only. Your city troops are safe.", 13)
+		local name = if drill.watch then "NIGHT WATCH    /    " .. drill.watch else "CAPTAIN ELIN    /    WAVE " .. drill.wave
+		label(root, name .. " OF 2", 16, true).LayoutOrder = -12
+		if not drill.watch then label(root, Drill.brief(drill.wave), 14).LayoutOrder = -11 end
+		label(root, "Practice only. Your city troops are safe.", 13).LayoutOrder = -10
+		if drill.watch then
+			local report = card(root, Color3.fromRGB(29, 35, 43))
+			report.LayoutOrder = -9
+			local note = label(report, self.status, 14, true)
+			note.Name, self.statusLabel = "PracticeStatus", note
+			if self.result and self.result.outcome == "defenderWin" and drill.watch == 2 then
+				label(report, "DAWN AT RING FORT", 16, true).TextColor3 = Color3.fromRGB(255, 215, 145)
+				label(report, "Elin closes your hand around the bent hinge. “I kept it to remember the night I chose wrong. You read them both. The next watch is yours.”", 14)
+			end
+		end
 	elseif trial then
 		label(root, "MERLIN    /    THE GATE THAT STOOD", 15, true)
 		local scene = row(root, 86)
@@ -1117,15 +1154,26 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 				else Drill.describe(drill, record, Review)
 			self.refresh()
 		end
+		local answered = drill.watch and self.result and self.result.outcome == "defenderWin"
 		local choices = row(root, 44)
+		choices.LayoutOrder = -8
+		choices.Visible = not answered
 		for index, post in Drill.posts do
+			if answered then break end
 			local active = drill.post == post.id
 			local choice = button(choices, post.label, if active then Color3.fromRGB(131, 81, 39) else Color3.fromRGB(50, 64, 86), function()
 				if self.uiRevision ~= revision or self.busy then return end
 				drill.post = post.id
-				-- Revisiting a result uses that wave's receipt. Replacing a
-				-- wave or leaving practice discards both, never saving a post.
 				local record = drill.records[post.id]
+				if drill.watch then
+					self.result = record
+					self.revealedEvents = #record.phaseEvents
+					self.status = Drill.lesson(drill, Review)
+					if record.outcome ~= "defenderWin" then self.status ..= "\nTry the other post." end
+					if self.scroll then self.scroll.CanvasPosition = Vector2.zero end
+					self.refresh()
+					return
+				end
 				if record then
 					showRecord(record)
 				else
@@ -1137,7 +1185,14 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 			choice.Active, choice.AutoButtonColor = not self.busy, not self.busy
 		end
 		local compared = drill.records.guardGate and drill.records.holdKeep
-		if compared then
+		if drill.watch then
+			if answered and drill.watch == 1 then
+				local nextCall = button(root, "Hear the second scout", Color3.fromRGB(43, 94, 83), function()
+					if self.uiRevision == revision then self:_watch(3 - drill.wave, 2) end
+				end)
+				nextCall.Name, nextCall.LayoutOrder = "NextScout", -3
+			end
+		elseif compared then
 			local difference = Drill.difference(drill, Review)
 			if difference then
 				-- Each side belongs to the button above it. A missing carving
@@ -1148,7 +1203,8 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 					return require(module).mount(root, drill, difference.step, self.revealedEvents, parent.AbsoluteSize.X - 12)
 				end)
 				if ok and shown then
-					label(root, "Shield = held. Bent hinge = breached.", 13, true)
+					shown.LayoutOrder = -7
+					label(root, "Shield = held. Bent hinge = breached.", 13, true).LayoutOrder = -6
 				elseif not ok then
 					warn("Elin miniature unavailable: " .. tostring(shown))
 				end
@@ -1158,16 +1214,24 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 						drill.focus = if drill.focus then nil else difference
 						showRecord(self.result)
 					end)
-				focus.Name = "DefenseChange"
+				focus.Name, focus.LayoutOrder = "DefenseChange", -3
 			end
 		end
-		if compared and not drill.focus then
+		if compared and not drill.focus and not drill.watch then
+			if drill.wave == 2 and Drill.watchable(trial.waves, Review) then
+				local watch = button(root, "Take the night watch", Color3.fromRGB(78, 65, 120), function()
+					if self.uiRevision ~= revision or self.busy then return end
+					self:_watch(if drill.post == "guardGate" then 1 else 2, 1)
+				end)
+				watch.Name, watch.LayoutOrder = "NightWatch", -2
+			end
 			local change = button(root, if drill.wave == 1 then "Face the second army" else "Replay the first army", Color3.fromRGB(43, 94, 83), function()
 				if self.uiRevision ~= revision or self.busy then return end
 				self:_defend(if drill.wave == 1 then 2 else 1)
 				self.refresh()
 			end)
 			change.Name = "NextWave"
+			if drill.wave == 1 then change.LayoutOrder = -2 end
 		end
 	elseif trial then
 		if trial.first and self.result then
@@ -1335,10 +1399,13 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 		end
 		if reached then label(summary, review.reason, 14) end
 	end
-	local statusCard = card(root, Color3.fromRGB(29, 35, 43))
-	local status = label(statusCard, self.status, 14, true)
-	status.Name = "PracticeStatus"
-	self.statusLabel = status
+	if not (drill and drill.watch) then
+		local statusCard = card(root, Color3.fromRGB(29, 35, 43))
+		if drill then statusCard.LayoutOrder = -4 end
+		local status = label(statusCard, self.status, 14, true)
+		status.Name = "PracticeStatus"
+		self.statusLabel = status
+	end
 
 	if not drill and (not trial or not trial.first or (trial.anchor and not trial.last)) then
 		local action = if not trial then "Try this plan" elseif trial.first then "Cast Waylight" else "Cast Second Sight"
@@ -1365,6 +1432,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 	end
 
 	local bottom = row(root, 44)
+	if drill and drill.watch then bottom.LayoutOrder = -1 end
 	local reset = button(bottom, if trial then "Start over" else "Reset all routes", Color3.fromRGB(56, 56, 66), function()
 		if self.drawing or self.uiRevision ~= revision then return end
 		self:reset()
@@ -1413,8 +1481,9 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 				local eventCard = card(root)
 				local phase = string.upper(tostring(event.phase or "stage"))
 				local loss = math.floor(tonumber(event.casualties) or 0)
-				label(eventCard, phase .. (if loss > 0 then "  ·  " .. loss .. " lost" else ""), 12, true)
-				label(eventCard, tostring(event.text or "The realm returned no reason for this stage."), 14)
+				local cost = if drill then (if loss == 1 then " attacker lost" else " attackers lost") else " lost"
+				label(eventCard, phase .. (if loss > 0 then "  ·  " .. loss .. cost else ""), 12, true)
+				label(eventCard, if drill then Drill.narrate(event) else tostring(event.text or "The realm returned no reason for this stage."), 14)
 			end
 			if self.revealedEvents < #events and not echoPaused and not (drill and drill.focus) then
 				label(root, if self.manual then "Paused. Choose Next to continue." else "The assault is moving to the next stage…", 13)

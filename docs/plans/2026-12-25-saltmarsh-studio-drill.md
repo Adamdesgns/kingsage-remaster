@@ -4,6 +4,16 @@
 
 [Production plan](2026-12-25-the-watch-at-saltmarsh.md) · [Practice playtest](kingsmarch-merlin-playtest.md) · [Gate register](2026-09-07-player-first-decisions.md)
 
+## Checkpoint after `02f361d`
+
+Use the [current handback](saltmarsh/HANDBACK.md) first. Keep both games private and reserve Studio once. This pass targets Elin's gate court, the first lesson a defender takes away, and the trip home.
+
+* **Elin at the gate.** The owner sees the captain offer the hinge. A warning for this settlement takes precedence and raises her shield. A second approach, a pause, a different owner or a missing costume must leave the chest prompt usable. Six optional Studio meshes fit within the original 26 visible-part slots. The default figure still acts when the fitting fails. Reduced motion retains the still captain.
+* **Night watch.** Compare both posts in both waves. The first changed event is at the keep in one fight and the gate in the other. Elin offers two scout calls. Read the advancing force, place the guards and see the original resolved account. Try a mistake, a second call and a return to free practice. The outcome comes from the selected report. The lesson grants no ownership, preferences, inventory or rewards. Missing, mismatched and inconclusive reports cannot authorize the watch.
+* **Regressions to repeat.** During Elin's defeat the old account congratulated the attacker. The defender now gets the observation and explicit attacking losses. A retained scroll offset could hide the next scout's verdict. The call now returns to the top. Recall confirmation could stay armed on screen after expiry, an old relief recommendation could miss the deadline and a recalled force could claim it had reached the target. Check all three during a long poll interval.
+* **Reproduction.** From this revision with Node 24, Lune and Rojo on PATH use `node --test scripts/studio-turn.test.cjs`, `node --experimental-strip-types --test server/test/merlin-trial.test.ts`, `lune run roblox/scripts/war-table-check.luau`, `lune run roblox/scripts/elin-acting-check.luau` and `lune run roblox/scripts/elin-gallery-check.luau`. The full command is `npm run verify:kingsmarch`. The turn test uses two processes and a disposable parent directory. It never opens an editor.
+* **Still open.** The actor and fittings run against a test double. The role checks use the actual practice resolver and simulated buttons. Neither gives native playback, five-player comprehension, physical touch evidence or release clearance. No live combat behavior or deployment setting changes here.
+
 ## Checkpoint after `17396ed`
 
 Use the [current handback](saltmarsh/HANDBACK.md) first. Keep hands off any Studio session that belongs to a different game. This pass adds a private market memory, a Studio-only baker costume, movement tuning, warning recovery and a practice replay repair. All contact and interaction results below are offline Lune simulations. No native engine, device or human result is implied.

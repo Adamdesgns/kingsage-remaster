@@ -166,6 +166,84 @@ do
 	environment.camera.ViewportSize, now = viewport, start
 	print("PASS  active War tab reaches a watch on demand, keeping scroll for quiet, retired and cleared alerts")
 end
+do
+	-- No fresh heartbeat. The six-second confirmation should retire on
+	-- the clock without silently eating taps for the rest of this poll.
+	local start = now
+	local large = { id = "first", kind = "attack", kingdomId = "ours", status = "outbound",
+		fromVillageId = "home", targetVillageId = "salt", route = "woods", army = { axe = 9 },
+		departedAt = "100", arrivesAt = "134" }
+	snapshot.marches = { large }
+	now = 104
+	refresh()
+	press("Recall")
+	local held = assert(button("RECALL - sure?"))
+	local body = button("war").Parent.Parent:FindFirstChild("Body")
+	body.CanvasPosition = rb.Vector2.new(0, 180)
+	now = 109.999
+	tick(environment.panelRows, now, "  ")
+	assert(button("RECALL - sure?") == held)
+	now = 110
+	tick(environment.panelRows, now, "  ")
+	assert(button("Recall") and not button("RECALL - sure?"), "expired confirmation left a dead button")
+	assert(button("war").Parent.Parent:FindFirstChild("Body").CanvasPosition.Y == 180)
+	held.click()
+	press("Recall")
+	assert(#requests == 0 and button("RECALL - sure?"))
+	press("RECALL - sure?")
+	assert(#requests == 1 and requests[1].marchId == large.id)
+	table.clear(requests)
+	press("Recall")
+	now = 116
+	press("RECALL - sure?")
+	assert(button("Recall") and #requests == 0 and messages[#messages]:find("expired"),
+		"a tap between the confirmation deadline and the next tick was lost")
+	now = 133.75
+	refresh()
+	press("Recall")
+	local late = assert(button("RECALL - sure?")).click
+	now = 134
+	tick(environment.panelRows, now, "  ")
+	late()
+	assert(not button("Recall") and not button("RECALL - sure?") and #requests == 0,
+		"a column at the walls was still offered for recall")
+	snapshot.marches, now = nil, start
+	print("PASS  expired and committed recall controls retire without a heartbeat, fresh confirmations still work")
+end
+do
+	-- At 114.5 the larger column can only tie the earliest arrival.
+	-- A smaller force still has time until 116. No new poll is needed.
+	local start = now
+	snapshot.watchReports = { { targetVillageId = "home", direction = "W", status = "approaching",
+		earliestArrival = "120", latestArrival = "125" } }
+	snapshot.marches = {
+		{ id = "large", kind = "attack", kingdomId = "ours", status = "outbound", fromVillageId = "home",
+			targetVillageId = "salt", army = { axe = 9 }, departedAt = "109", arrivesAt = "143" },
+		{ id = "small", kind = "attack", kingdomId = "ours", status = "outbound", fromVillageId = "home",
+			targetVillageId = "unknown", army = { axe = 5 }, departedAt = "112", arrivesAt = "146" },
+	}
+	now = 114
+	refresh()
+	press("9 bound for Saltmarsh")
+	local large = assert(button("Turn back?"))
+	now = 114.499
+	tick(environment.panelRows, now, "  ")
+	assert(button("Turn back?") == large)
+	now = 114.5
+	tick(environment.panelRows, now, "  ")
+	assert(not button("Turn back?") and button("5 bound for Harbor"), "stale relief hid the smaller timely force")
+	large.click()
+	press("5 bound for Harbor")
+	assert(#requests == 0)
+	press("Turn back?")
+	assert(#requests == 1 and requests[1].marchId == "small")
+	now = 116
+	tick(environment.panelRows, now, "  ")
+	assert(not button("5 bound for Harbor") and button("Recall"), "late relief and ordinary recall were conflated")
+	table.clear(requests)
+	snapshot.watchReports, snapshot.marches, now = nil, nil, start
+	print("PASS  relief switches at the precise tie, requires new consent and expires before ordinary recall")
+end
 refresh()
 do
 	local harbor = snapshot.world.villages[2]
@@ -760,4 +838,33 @@ do
 	publish({})
 	assert(not banner.Visible and #requests == dispatched)
 	print("PASS  older contacts yield to the next countdown and a hidden incoming wave alerts once")
+end
+
+-- Rejoin with just the current owner snapshot. A recall turns on the road
+-- without reaching Saltmarsh. These troops are absent from the home guard.
+do
+	local rebuild, _, _, _, _, advance = luau.load(scriptText, { environment = environment, debugName = "RejoinReturn" })()
+	home.army = { axe = 12 }
+	snapshot.scoutReports, snapshot.watchReports, snapshot.battleSessions = {}, {}, {}
+	local returning: any = { id = "woods", kind = "attack", status = "returning", kingdomId = "ours",
+		fromVillageId = "home", targetVillageId = "salt", route = "woods", returnFromFraction = 0.2,
+		army = { axe = 12 }, departedAt = "106.8", arrivesAt = "113.6" }
+	snapshot.marches = { returning }
+	now = 110
+	rebuild()
+	advance(environment.panelRows, now, "  ")
+	assert(not hasText("returning from Saltmarsh"), "a recall 20% down the road claimed to reach the target")
+	assert(hasText("Woods · Recalled before Saltmarsh") and hasText("returning to Keep") and hasText("On the road · 12 Berserkers")
+		and hasText("0:04") and not button("Recall"))
+	advance(environment.panelRows, 113.6, "  ")
+	assert(hasText("12 Berserkers") and not hasText("Delivered") and home.army.axe == 12)
+	-- A new destination supplied by the server replaces the old road.
+	returning.kind, returning.returnFromFraction, returning.route = "return", nil, "road"
+	returning.targetVillageId, returning.arrivesAt = "unknown", "149"
+	rebuild()
+	assert(not hasText("Recalled") and hasText("returning from Harbor to Keep") and hasText("12 Berserkers"))
+	returning.kingdomId = "theirs"
+	rebuild()
+	assert(not hasText("returning from Harbor") and not hasText("12 Berserkers"), "foreign column appeared on the road")
+	print("PASS  rejoining a recalled force shows who is travelling and the current road, never a false arrival")
 end

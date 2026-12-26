@@ -196,7 +196,7 @@ local function pose(rig: Rig, world: Workspace, eye: Vector3, watch: boolean, dt
 end
 
 -- Use the same village-specific, already delivered warnings as the residents.
-local function warning(snapshot: any, id: string): boolean
+function Acting.warning(snapshot: any, id: string): boolean
 	for _, report in snapshot.watchReports or {} do
 		if report.targetVillageId == id and (report.status == "approaching" or report.status == "at_walls") then return true end
 	end
@@ -260,7 +260,7 @@ function Acting.start(run: RunService, world: Workspace, details: {[string]: Mod
 				for _, village in snapshot.world.villages or {} do
 					if village.id == id then mine = village; break end
 				end
-				watch = warning(snapshot, id)
+				watch = Acting.warning(snapshot, id)
 			end
 			if not mine or mine.kingdomId ~= kingdom then clear(); return end
 			if not rig then

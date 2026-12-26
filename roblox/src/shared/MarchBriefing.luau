@@ -72,6 +72,9 @@ function MarchBriefing.relief(snapshot: any, report: any, now: number, parse: (s
 		if count > most then
 			most = count
 			best = { id = march.id, count = count, seconds = math.ceil(elapsed),
+				-- Wake the table near the tie. Only the test above decides
+				-- eligibility, including subsecond rounding at epoch scale.
+				recheckAt = math.min(finish, (early + start) / 2),
 				destination = march.targetVillageId, key = MarchBriefing.recallKey(march) }
 		end
 	end

@@ -1360,8 +1360,15 @@ for _, width in { 320, 390 } do
 			assert(c.status:find("Gate 17") and c.status:find("Keep 16"))
 			assert(c.status:find(if wave == 1 then "KEEP, step 12" else "WALL, step 5"), c.status)
 			local replay = build(c, width)
+			assert(not text(replay, "The practice fort is yours.") and not text(replay, "Break the gate first.")
+				and not text(replay, "Turn along the wall"), "An attacker instruction reached Elin's defending player")
+			assert(text(replay, "Guard gate   /   " .. (if wave == 1 then "Fell" else "Held")))
+			assert(text(replay, "Hold keep   /   " .. (if wave == 1 then "Held" else "Fell")))
 			local sculpture = find(replay, "ElinVision")
 			assert(not sculpture.Active and text(replay, "Shield = held. Bent hinge = breached."))
+			assert(find(replay, "guardGate").Parent.LayoutOrder < sculpture.LayoutOrder
+				and sculpture.LayoutOrder < find(replay, "PracticeStatus").Parent.LayoutOrder
+				and find(replay, "DefenseChange").LayoutOrder < 0, "Elin's comparison got separated from its two posts")
 			local hinge, shield = find(sculpture, "BentHinge"), find(sculpture, "ShieldFace")
 			assert((hinge.CFrame.X < 0) == (wave == 1) and hinge.CFrame.X * shield.CFrame.X < 0)
 			omitArt = true
@@ -1379,7 +1386,8 @@ for _, width in { 320, 390 } do
 				drainTasks()
 				local event = results[post .. wave].phaseEvents[step]
 				assert(c.revealedEvents == step and c.result == c.trial.drill.records[post])
-				assert(text(view, "Full report") and text(view, event.text))
+				local observed = if event.code == "siegeWon" then "Enough attackers reached the keep doors." else event.text
+				assert(text(view, "Full report") and text(view, observed) and not text(view, "The practice fort is yours."))
 				assert(find(find(view, "ElinVision"), "BentHinge").CFrame.X == hinge.CFrame.X)
 				assert(not text(view, "moving to the next stage") and not text(view, "Face the second army"))
 				assert(not text(view, "FORT TAKEN") and not text(view, "FORT HELD"))
@@ -1398,10 +1406,81 @@ for _, width in { 320, 390 } do
 			assert(not c.trial.drill.focus and c.revealedEvents == #c.result.phaseEvents)
 			assert(text(build(c, width), "Keep 16") and #sent == before + 3)
 		end
-		if wave == 1 then press("NextWave") end
+		if wave == 1 then
+			assert(not text(build(c, width), "Take the night watch"))
+			press("NextWave")
+		end
+	end
+	if results then
+		local count = #sent
+		local oldReports = fingerprint(c.trial.waves)
+		local firstScout = if width == 320 then 1 else 2
+		local watch = find(build(c, width), "NightWatch")
+		watch.Activated:Fire()
+		for call = 1, 2 do
+			local wave = if call == 1 then firstScout else 3 - firstScout
+			local function scout()
+				local view = build(c, width)
+				assert(c.trial.drill.watch == call and c.trial.drill.wave == wave)
+				assert(not c.result and c.revealedEvents == 0)
+				assert(text(view, "Practice only") and text(view, "NIGHT WATCH"))
+				assert(text(view, if wave == 1 then "Vanguard boots" else "Bows and horses"))
+				assert(not text(view, "Held") and not text(view, "Fell") and not text(view, "Gate 17"))
+				assert(not text(view, "First change") and not text(view, "DAWN AT RING FORT"))
+				assert(not find(view, "PracticeSiege"):FindFirstChild("ElinVision"))
+				assert(find(view, "guardGate").Parent.LayoutOrder < 0 and find(view, "PracticeStatus").Parent.LayoutOrder < 0)
+				assert(not text(view, "Hear the second scout") and find(view, "GateState").Text == "GATE")
+				return view
+			end
+			local view = scout()
+			watch.Activated:Fire() -- Prior call or wave cannot restart the watch.
+			local win = if wave == 1 then "holdKeep" else "guardGate"
+			local lose = if wave == 1 then "guardGate" else "holdKeep"
+			local old = find(view, lose)
+			c:_submit()
+			assert(not c.busy and #sent == count)
+			if width == 320 then
+				old.Activated:Fire()
+				local retry = build(c, width)
+				assert(text(retry, "Try the other post") and text(retry, "FORT TAKEN"))
+				assert(not text(retry, "The practice fort is yours.") and not text(retry, "Hear the second scout"))
+				assert(c.result == results[lose .. wave] and not text(retry, "DAWN AT RING FORT"))
+				assert(not text(retry, "Pause") and #sent == count)
+			end
+			local rejoin = build(c, 232)
+			rejoin.CanvasPosition = roblox.Vector2.new(0, 164)
+			find(rejoin, win).Activated:Fire()
+			assert(rejoin.CanvasPosition.Y == 0, "the old report scroll hid the scout's verdict")
+			omitArt = width == 390
+			local review = build(c, 232)
+			old.Activated:Fire()
+			assert(c.result == results[win .. wave] and text(review, "FORT HELD"))
+			assert(text(review, if wave == 1 then "last line" else "No one got through"))
+			assert(text(review, "attackers lost") and not text(review, "followed the other squads"))
+			assert((text(review, "DAWN AT RING FORT") ~= nil) == (call == 2))
+			assert(not text(review, "Try the other post") and not text(review, "Take the night watch"))
+			assert(#sent == count and oldReports == fingerprint(c.trial.waves))
+			omitArt = false
+			if call == 1 then press("NextScout") end
+		end
+		if width == 390 then
+			press("BackToWar")
+			assert(not c.trial and not c.result and fingerprint(c:_request()) == original)
+			assert(c:beginDefense())
+		end
+		pass("Elin's night watch, " .. width .. "px, two scouts from the original reports, no extra dispatch")
+	else
+		assert(not text(build(c, width), "Take the night watch"), "inconclusive reports opened the watch")
 	end
 	press("ResetPracticeSiege")
-	assert(c.trial.drill.wave == 1 and not c.result)
+	assert(c.trial.drill.wave == 1 and not c.result and not c.trial.waves[2] and not c.trial.drill.watch)
+	if results then
+		for _, wrong in {results.guardGate2, results.holdKeep1, {}, {phaseEvents = {}}} do
+			press("guardGate")
+			callbacks[#sent]({ok = true, practiceSiege = wrong})
+			assert(not c.result and not c.busy and not next(c.trial.drill.records))
+		end
+	end
 	press("guardGate")
 	local reply = accepted(c)
 	press("BackToWar")
