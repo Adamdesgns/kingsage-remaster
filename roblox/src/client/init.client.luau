@@ -1774,14 +1774,6 @@ local function dangerPending(): boolean
 	return (watch and watch[1] ~= nil) or openBattle() ~= nil or waitingMarch() ~= nil
 end
 
--- A warning or a lost city can arrive while the request waits for a
--- scheduler turn or a reply. Never accept an answer for an old session.
-practiceReady = function(): boolean
-	return inTableView and activeTab == "war" and practiceOpen and latest.status == "online"
-		and not latest.outdated and latest.snapshot ~= nil and tableInfo ~= nil
-		and myVillage(tableInfo.villageId) ~= nil and not dangerPending()
-end
-
 -- An echo at the ferry needs the exact same local market publication.
 -- Never write a private choice to the streamed oar or the shared world.
 local function ownsStoryPrompt(prompt: ProximityPrompt): boolean
@@ -1807,6 +1799,19 @@ local function inStoryRange(prompt: ProximityPrompt): boolean
 	-- Swinging bronze must not move the six-stud interaction boundary.
 	local rest = if prompt.Name == "ReadBell" then MerlinCouncil.bellCenter(prompt) else nil
 	return ((rest or anchor.Position) - root.Position).Magnitude <= prompt.MaxActivationDistance
+end
+
+-- The player can leave a physical lesson between interruption polls,
+-- even while a practice request waits for a scheduler turn or a reply.
+practiceReady = function(): boolean
+	local origin = practiceSiege.originPrompt
+	if origin and not inStoryRange(origin) then
+		exitTableView()
+		return false
+	end
+	return inTableView and activeTab == "war" and practiceOpen and latest.status == "online"
+		and not latest.outdated and not latest.sessionError and latest.snapshot ~= nil and tableInfo ~= nil
+		and myVillage(tableInfo.villageId) ~= nil and not dangerPending()
 end
 
 -- An optional greeting on the very same owner's copy. Leaving the table
@@ -2609,8 +2614,7 @@ function buildTablePanel()
 			practiceSiege:hide()
 			buildTablePanel()
 		end, board, returnToElin, function()
-			if not practiceReady() or latest.sessionError
-				or (practiceSiege.originPrompt and not inStoryRange(practiceSiege.originPrompt)) then
+			if not practiceReady() then
 				exitTableView()
 				return false
 			end

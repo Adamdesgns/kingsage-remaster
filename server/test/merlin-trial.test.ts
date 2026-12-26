@@ -100,6 +100,25 @@ test("Merlin replays one new turn with real planner callbacks and real siege res
     cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8", input: JSON.stringify({first, gate}),
   });
   assert.match(walk, /PASS  all three standards, undo, new turn, both orientations and interruption/);
+  // Arthur keeps the victorious plan. Only the Archers change. All nine
+  // variations take the fort, so a win alone cannot answer his question.
+  const nine = [28, 50, 72].flatMap(wall => [28, 50, 72].map(yard => {
+    const plan = structuredClone(gate.validated);
+    const route = plan.routes.archers;
+    route.splice(2, 1, ...(wall === 28 ? [] : [{x: wall, y: 34}]), {x: yard, y: 66});
+    const result = resolvePracticeSiege(plan);
+    assert.equal(result.outcome, "attackerWin");
+    const crossing = result.phaseEvents.find(e => e.phase === "wall" && e.squad === "archers");
+    assert.equal(crossing?.code, wall === 50 ? "enteredFort" : "blockedAtWall");
+    const obstacle = result.phaseEvents.find(e => e.phase === "courtyard" && e.squad === "archers");
+    assert.equal(obstacle?.code, wall !== 50 ? undefined : yard === 50 ? "barricadeHit" : "barricadeAvoided");
+    assert.equal(result.attackerSurvivors.archers, wall !== 50 ? 7 : yard === 50 ? 9 : 11);
+    return result;
+  }));
+  const banner = execFileSync("lune", ["run", "roblox/scripts/practice-wiring-check.luau", "--banner"], {
+    cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8", input: JSON.stringify({first, gate, nine}),
+  });
+  assert.match(banner, /PASS  nine Archer routes, both boards, lost and mismatched reports/);
   const testimony = execFileSync("lune", ["run", "roblox/scripts/practice-wiring-check.luau", "--bolt"], {
     cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8", input: JSON.stringify({first, gate}),
   });

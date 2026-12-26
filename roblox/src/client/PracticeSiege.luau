@@ -605,12 +605,15 @@ function Controller:_drawRoutes()
 		end
 	end
 	local walk = self.walk
+	local banner = self.trial and self.trial.banner
 	local shown = if walk then walk.steps[walk.id] else self.revealedEvents
 	for _, squad in Config.SQUADS do
-		if walk and walk.id ~= squad.id then continue end
+		if (walk and walk.id ~= squad.id) or (banner and squad.id ~= "archers") then continue end
 		local color = colorFrom(squad.color)
 		local route = self.routes[squad.id] or {}
-		if walk then route = approach(route, self.result.phaseEvents[shown].position) end
+		if walk or (banner and banner.reading and not banner.reading.entered) then
+			route = approach(route, self.result.phaseEvents[shown].position)
+		end
 		for index = 2, #route do
 			line(layer, routePointToPixels(canvas, route[index - 1]), routePointToPixels(canvas, route[index]), color, 5)
 		end
@@ -648,7 +651,7 @@ function Controller:_drawRoutes()
 			wing.Rotation, wing.ZIndex = -side*27, 8
 		end
 	end
-	if self.trial and self.trial.anchor then
+	if not banner and self.trial and self.trial.anchor then
 		local anchor = assert(Config.objective(self.trial.anchor)).position
 		local origin = Config.EAST_TOWER
 		local gold = Color3.fromRGB(255, 223, 123)
@@ -696,12 +699,12 @@ function Controller:_drawRoutes()
 		end
 	end
 	local current = typeof(events) == "table" and events[shown] or nil
-	if self.trial and not self.trial.drill and not self.trial.flight and not self.trial.echo and self.result then
+	if self.trial and not banner and not self.trial.drill and not self.trial.flight and not self.trial.echo and self.result then
 		current = Trial.wall(self.result) or current
 	end
 	if current and typeof(current.position) == "table" then
 		local review = if self.trial then self.trial.review else self.comparison
-		if not walk and review and review.jump == shown and review.previous then
+		if not walk and not banner and review and review.jump == shown and review.previous then
 			local before = feature(layer, "EarlierEvent", review.previous, Color3.fromRGB(163, 220, 242), 28, 28)
 			before.BackgroundTransparency, before.Rotation, before.ZIndex = 1, 45, 6
 			local stroke = Instance.new("UIStroke")
@@ -818,7 +821,8 @@ function Controller:_beginDrawing(input: InputObject)
 	if self.walk or self.busy or self.drawing or not self.visible then
 		return
 	end
-	if self.trial and self.trial.drill then return end
+	local banner = self.trial and self.trial.banner
+	if (self.trial and self.trial.drill) or (banner and banner.reading) then return end
 	local first = self:_pointFromInput(input)
 	if not first then return end
 	local tap = self.trial ~= nil or self.tapMode
@@ -840,6 +844,11 @@ function Controller:_beginDrawing(input: InputObject)
 	self.drawing, self.activeInput = true, input
 	local revealedAtPress = self.revealedEvents
 	local x0, y0 = input.Position.X, input.Position.Y
+	local bend, place
+	if banner then
+		local origin = self.canvas.AbsolutePosition
+		bend, place = banner:hit(self.canvas, x0-origin.X, y0-origin.Y)
+	end
 	local moved = false
 	local function track(event: InputObject)
 		if math.abs(event.Position.X - x0) > 9 or math.abs(event.Position.Y - y0) > 9 then moved = true end
@@ -888,7 +897,9 @@ function Controller:_beginDrawing(input: InputObject)
 				if self.revealedEvents ~= revealedAtPress then self.refresh() end
 				return
 			end
-			if self.trial and self.trial.flight then
+			if banner then
+				if bend and place then banner.pick(bend, place) end
+			elseif self.trial and self.trial.flight then
 				local allowed = self.trial.flight.allowed
 				if not allowed or allowed() then
 					self:_setTurn(first)
@@ -923,6 +934,18 @@ end
 
 function Controller:_acceptResult(result: any)
 	self.busy = false
+	local banner = self.trial and self.trial.banner
+	if banner then
+		local report = if type(result) == "table" and result.ok == true then result.practiceSiege else nil
+		if Drill.matches(report, self:_request(), Config) and banner:accept(report) then
+			self.result, self.revealedEvents = report, banner.reading.step
+		else
+			banner.problem = "No matching report. Both turns are saved. Try casting again."
+		end
+		if self.scroll then self.scroll.CanvasPosition = Vector2.zero end
+		self.refresh()
+		return
+	end
 	if typeof(result) ~= "table" or result.ok ~= true or typeof(result.practiceSiege) ~= "table"
 		or typeof(result.practiceSiege.phaseEvents) ~= "table" then
 		self.status = tostring((typeof(result) == "table" and result.message) or "The realm did not return practice results.")
@@ -1015,7 +1038,9 @@ function Controller:_submit()
 	if self.walk or self.busy or self.drawing or not self.visible then
 		return
 	end
-	if self.trial and self.trial.flight then
+	if self.trial and self.trial.banner then
+		if not self.trial.banner:ready() then return end
+	elseif self.trial and self.trial.flight then
 		if self.trial.flight.reading then return end
 	elseif self.trial and self.trial.drill then
 		if self.trial.drill.watch or not self.trial.drill.post then return end
@@ -1036,6 +1061,7 @@ function Controller:_submit()
 		return
 	end
 	self.busy = true
+	if self.trial and self.trial.banner then self.trial.banner.problem = nil end
 	self.status = if self.trial and self.trial.flight then "Toma is watching the Vanguard…"
 		elseif self.trial and self.trial.drill then "Testing the defense…"
 		elseif self.trial then "The bell hangs still. Waiting for the vision…" else "The realm is checking this practice plan…"
@@ -1095,6 +1121,122 @@ local function boltArt(parent: Frame, page: any, width: number, shown: () -> boo
 	return require(module).mount(parent, page, width, shown, page.motion)
 end
 
+-- From Arthur’s testimony to a third, independently editable route.
+-- Hide and Back each restore the right layer of the two saved plans.
+local function lastBanner(report: any): any?
+	local module = script.Parent:FindFirstChild("LastBanner")
+	if not module or not module:IsA("ModuleScript") then return nil end
+	return require(module).new(report, Config)
+end
+
+function Controller:_takeBanner(banner: any)
+	banner.home = {
+		routes = self.routes, objectives = self.objectives, selected = self.selectedSquad,
+		status = self.status, result = self.result, shown = self.revealedEvents,
+	}
+	self.trial.banner = banner
+	self.selectedSquad = "archers"
+	self.result, self.revealedEvents = nil, 0
+	self.routes = copyRoutes(banner:routes())
+	self.uiRevision += 1
+	self.scroll.CanvasPosition = Vector2.zero
+	self.refresh()
+end
+
+function Controller:_bannerPage(root: Frame, banner: any, stillHere: (() -> boolean)?)
+	local trial, scroll, revision = self.trial, self.scroll, self.uiRevision
+	local function ready()
+		return self.uiRevision == revision and self.visible and self.trial == trial and trial.banner == banner
+			and not self.busy and not self.drawing and (not stillHere or stillHere())
+	end
+	local function top()
+		self.uiRevision += 1
+		scroll.CanvasPosition = Vector2.zero
+		self.refresh()
+	end
+	local function choose(r: number, c: number)
+		if not ready() or not banner:choose(r, c) then return end
+		self.routes = copyRoutes(banner:routes())
+		self.uiRevision += 1
+		self.refresh()
+	end
+	banner.pick = choose
+	local reading = banner.reading
+	if not reading then
+		label(root, "MERLIN   /   THE LAST BANNER", 15, true)
+		label(root, "Practice only. Your city troops are safe.", 13)
+		label(root, "“I see two banners, Merlin. Where are my Archers?”", 15, true)
+		label(root, "Keep the other squads on course. Turn the gold line at the wall, then skirt the brown barricade.", 14)
+		for r, words in { { "West", "Gate", "East" }, { "Left", "Middle", "Right" } } do
+			label(root, if r == 1 then "1   Turn inward at the wall" else "2   Cross the courtyard", 14, true)
+			local choices = row(root, 44)
+			for c, word in words do
+				local picked = banner.choices[r] == c
+				local item = button(choices, (if picked then "✓ " else "") .. word,
+					if picked then Color3.fromRGB(124, 82, 36) else Color3.fromRGB(43, 60, 80), function() choose(r,c) end)
+				item.Name, item.LayoutOrder = "Bend" .. r .. c, c
+				item.Size, item.TextSize = UDim2.new(1/3, -4, 1, 0), 13
+				item.Active, item.AutoButtonColor = not self.busy, not self.busy
+			end
+		end
+	else
+		local title, line, score = banner:account()
+		label(root, "PRACTICE   /   " .. string.upper(title), 15, true)
+		if not reading.entered then
+			pcall(mountWall, root, reading.report.phaseEvents, reading.step, scroll.AbsoluteSize.X - 12)
+		else
+			local holder = Instance.new("Frame")
+			holder.Name, holder.Size = "BannerStage", UDim2.new(1, 0, 0, 132)
+			holder.BackgroundTransparency, holder.Parent = 1, root
+			local function shown(): boolean
+				if self.uiRevision ~= revision or not self.visible or not holder.Parent or not scroll.Parent then return false end
+				local y = holder.AbsolutePosition.Y - scroll.AbsolutePosition.Y
+				local h = scroll.AbsoluteSize.Y
+				return h > 0 and math.min(h,y+132) - math.max(y,0) >= math.min(132,h)*0.9
+			end
+			local ok, mounted = pcall(function()
+				local module = script.Parent:FindFirstChild("LastBannerScene")
+				return module and require(module).mount(holder, Config, reading.report, scroll.AbsoluteSize.X - 12, shown, reading.motion)
+			end)
+			if not ok or not mounted then holder:Destroy() end
+		end
+		label(root, score, 15, true).Name = "BannerScore"
+		label(root, line, 14)
+		label(root, reading.event.text, 14).Name = "BannerReason"
+	end
+	local actions = row(root, 44)
+	actions.LayoutOrder = if reading then 0 else 1
+	local main = if reading then "Change line" elseif self.busy then "Casting…" else "Cast Waylight"
+	local enabled = not self.busy and (reading ~= nil or banner:ready())
+	local cast = button(actions, main, if enabled then Color3.fromRGB(82, 63, 133) else Color3.fromRGB(55, 55, 64), function()
+		if not enabled or not ready() then return end
+		if reading then
+			banner:retry()
+			self.result, self.revealedEvents = nil, 0
+			top()
+		else
+			scroll.CanvasPosition = Vector2.zero
+			self:_submit()
+		end
+	end)
+	cast.Name, cast.Active, cast.AutoButtonColor = if reading then "RetryBanner" else "CastBanner", enabled, enabled
+	local back = button(actions, "Back to Arthur", Color3.fromRGB(47, 82, 75), function()
+		if not ready() then return end
+		local home = banner.home
+		self.routes, self.objectives, self.selectedSquad = home.routes, home.objectives, home.selected
+		self.status, self.result, self.revealedEvents = home.status, home.result, home.shown
+		trial.banner = nil
+		top()
+	end)
+	back.Name, back.Active, back.AutoButtonColor = "LeaveBanner", not self.busy, not self.busy
+	back.Size, cast.Size = UDim2.new(.5, -3, 1, 0), UDim2.new(.5, -3, 1, 0)
+	if banner.problem or self.busy then
+		local note = label(root, if self.busy then "Waiting for the practice report…" else banner.problem, 14, true)
+		note.Name, note.LayoutOrder = "BannerNotice", -1
+		note.TextColor3 = Color3.fromRGB(247, 212, 148)
+	end
+end
+
 function Controller:_showBolt(root: Frame, board: Frame?, current: () -> boolean, onBack: () -> ())
 	local trial, scroll, revision = self.trial, self.scroll, self.uiRevision
 	local page = trial.page
@@ -1150,6 +1292,13 @@ function Controller:_showBolt(root: Frame, board: Frame?, current: () -> boolean
 		label(account, "First ride   /   EAST   ·   stopped", 14, true)
 		label(account, "Waylight   /   GATE   ·   inside", 14, true)
 		label(account, trial.review.score, 14)
+		local ok, banner = pcall(lastBanner, self.result)
+		if ok and banner then
+			local accept = button(root, "Lead the Archers   ·   Last Banner", Color3.fromRGB(113, 77, 34), function()
+				if ready() then self:_takeBanner(banner) end
+			end)
+			accept.Name = "TakeBanner"
+		end
 	end
 
 	-- Use the idle square beside the text in landscape. In portrait the
@@ -1215,6 +1364,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 	end
 	local trial = self.trial
 	local flight = trial and trial.flight
+	local banner = trial and trial.banner
 	local drill = trial and trial.drill
 	local echoPaused = trial and not drill and self.result and self.revealedEvents < #self.result.phaseEvents
 	local function mayRead(): boolean
@@ -1222,11 +1372,13 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 			and trial and trial.proof ~= nil and trial.last == self.result and not drill and not echoPaused
 			and (not stillHere or stillHere())
 	end
-	if trial and trial.page and trial.proof and not drill then
+	if trial and trial.page and trial.proof and not banner and not drill then
 		self:_showBolt(root, board, mayRead, onBack)
 		return
 	end
-	if flight then
+	if banner then
+		self:_bannerPage(root, banner, stillHere)
+	elseif flight then
 		label(root, "TOMA   /   KESTREL RUN", 16, true).LayoutOrder = -3
 		label(root, "Practice troops only. Lead the red Vanguard to GATE clear of both towers.", 14, true).LayoutOrder = -2
 		label(root, "Tap the light strip above the flags to move the bird, or pick a turn.", 14).LayoutOrder = -1
@@ -1326,7 +1478,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 	canvas.BackgroundColor3 = Color3.fromRGB(82, 102, 66)
 	canvas.BorderSizePixel = 0
 	canvas.ClipsDescendants = true
-	canvas.Active = not walk
+	canvas.Active = not walk and not (banner and banner.reading)
 	canvas.Parent = board or root
 	self.canvas = canvas
 	local function resizeCanvas()
@@ -1398,6 +1550,17 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 		text.Text = objective.short
 		if objective.id == "gate" then text.Name = "GateState" end
 		if objective.id == "barricade" then
+			-- The label sits where the middle courtyard handle belongs.
+			-- Retain the full brown obstacle and mark its footprint instead.
+			if banner and not banner.reading then
+				text.Visible = false
+				for _, at in { .15, .5, .85 } do
+					local post = Instance.new("Frame")
+					post.Name, post.Size, post.BorderSizePixel = "Stake", UDim2.new(.12, 0, 1, 0), 0
+					post.Position, post.BackgroundColor3 = UDim2.fromScale(at-.06,0), Color3.fromRGB(224, 173, 100)
+					post.Active, post.Parent = false, marker
+				end
+			end
 			text.Name = "BarricadeState"
 			text.AnchorPoint, text.Position = Vector2.new(0.5, 1), UDim2.new(0.5, 0, 0, -4)
 			text.Size = UDim2.fromOffset(54, 18)
@@ -1410,7 +1573,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 		text.Parent = marker
 	end
 	for _, squad in Config.SQUADS do
-		if walk and walk.id ~= squad.id then continue end
+		if (walk and walk.id ~= squad.id) or (banner and squad.id ~= "archers") then continue end
 		local flag = feature(canvas, squad.id .. "Flag", squad.start, colorFrom(squad.color), 22, 22)
 		if squad.id == selected.id and not trial then
 			-- Keep the outline inside the flag at the short landscape edge.
@@ -1434,6 +1597,9 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 		letter.Parent = flag
 	end
 
+	-- In sibling mode the route layer sits behind the towers. Keep the
+	-- six handles above that stone, and let the gold path run beneath.
+	if banner then banner:marks(canvas, feature) end
 	local routeLayer = Instance.new("Frame")
 	routeLayer.Name = "Routes"
 	routeLayer.Size = UDim2.fromScale(1, 1)
@@ -1459,7 +1625,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 		end
 	end)
 
-	if walk then return end
+	if walk or banner then return end
 	if flight then
 		local function active(): boolean
 			return self.uiRevision == revision and self.visible and self.trial == trial and not self.drawing
@@ -1530,7 +1696,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 			if answered then break end
 			local active = drill.post == post.id
 			local choice = button(choices, post.label, if active then Color3.fromRGB(131, 81, 39) else Color3.fromRGB(50, 64, 86), function()
-				if self.uiRevision ~= revision or self.busy then return end
+				if self.uiRevision ~= revision or self.busy or (stillHere and not stillHere()) then return end
 				drill.post = post.id
 				local record = drill.records[post.id]
 				if drill.watch then
@@ -1794,7 +1960,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 	if not drill and (not trial or not trial.first or (trial.anchor and not trial.last)) then
 		local action = if not trial then "Try this plan" elseif trial.first then "Cast Waylight" else "Cast Second Sight"
 		local submit = button(root, if self.busy then "Checking plan…" else action, Color3.fromRGB(107, 73, 39), function()
-			if self.uiRevision == revision then self:_submit() end
+			if self.uiRevision == revision and (not trial or not stillHere or stillHere()) then self:_submit() end
 		end)
 		submit.Name = "SubmitPracticeSiege"
 		submit.Active = not self.busy
@@ -1803,7 +1969,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 	if trial and not drill and trial.first then
 		if not echoPaused and trial.last and trial.last.outcome == "attackerWin" then
 			local defend = button(root, "Defend the fort with Elin", Color3.fromRGB(43, 94, 83), function()
-				if self.uiRevision ~= revision or self.busy then return end
+				if self.uiRevision ~= revision or self.busy or (stillHere and not stillHere()) then return end
 				self:_defend(1)
 				self.refresh()
 			end)

@@ -169,16 +169,19 @@ local function mobilePlanner(input, deferred, playback)
 		MerlinEffigy = { mount = function() end },
 	}
 	local gallery = {}
-	for _, name in { "RingFortVision", "ArthurVision", "WallWitness" } do
+	for _, name in { "RingFortVision", "ArthurVision", "WallWitness", "LastBanner", "LastBannerScene" } do
 		local token = instance("ModuleScript")
 		gallery[name] = token
 		modules[token] = luau.load(fs.readFile("roblox/src/client/" .. name .. ".luau"), { environment = {
-			Instance = { new = instance }, Enum = enum, UDim2 = roblox.UDim2, Color3 = roblox.Color3,
+			Instance = { new = instance }, Enum = enum, UDim = roblox.UDim, UDim2 = roblox.UDim2, Color3 = roblox.Color3,
 			Vector3 = roblox.Vector3, CFrame = roblox.CFrame,
 			game = { GetService = function() return { ReducedMotionEnabled = true } end },
 		} })()
 	end
-	shared.FindFirstChild = function(_, name) return gallery[name] end
+	shared.FindFirstChild = function(_, name)
+		if name == "LastBannerScene" and input.noScene then return nil end
+		return gallery[name]
+	end
 	return luau.load(fs.readFile("roblox/src/client/PracticeSiege.luau"), { environment = {
 		game = { GetService = function(_, name)
 			if name == "UserInputService" then return input end
@@ -205,6 +208,9 @@ local function context(width: number, screen: any?): any
 	local detail = instance("Model")
 	detail:SetAttribute("VillageId", "home")
 	local details = { home = detail }
+	local character = instance("Model")
+	local root = instance("BasePart")
+	root.Name, root.Parent = "HumanoidRootPart", character
 	local merlin = instance("Model")
 	merlin.Name = "Merlin"
 	merlin.Parent = detail
@@ -256,7 +262,7 @@ local function context(width: number, screen: any?): any
 		script = { WaitForChild = function(_self, name) assert(name == "PracticeSiege"); return moduleToken end },
 		require = function(token) assert(token == moduleToken); return plannerModule end,
 		remotes = { WaitForChild = function(_self, name) assert(name == "QueueCommand"); return remote end },
-		workspace = { CurrentCamera = camera }, gui = gui,
+		workspace = { CurrentCamera = camera }, gui = gui, player = { Character = character },
 		battleCall = { Visible = false }, villageLabel = tostring,
 		MarchBriefing = require("../src/shared/MarchBriefing"), TimeUtil = { isoToEpoch = tonumber },
 		nowServerSeconds = function() return 100 end,
@@ -311,6 +317,15 @@ local function context(width: number, screen: any?): any
 		loseVillage = function() ownsVillage = false end,
 		replaceDetail = function() details.home = instance("Model") end,
 		prompt = prompt,
+		meetMerlin = function()
+			local anchor, origin = instance("BasePart"), instance("ProximityPrompt")
+			anchor.Parent, anchor.Position = merlin, roblox.Vector3.zero
+			function anchor:IsDescendantOf(_) return self.Parent == merlin end
+			origin.Name, origin.Parent, origin.MaxActivationDistance = "MeetMerlin", anchor, 11.5
+			root.Position = roblox.Vector3.new(0, 0, 11.4)
+			api.controller.originPrompt = origin
+			return function() root.Position = roblox.Vector3.new(0, 0, 11.6) end
+		end,
 		setStatus = function(status) latest.status = status end,
 		setOutdated = function(value) latest.outdated = value end,
 		buildPrompt = function(name, villageId)
@@ -448,7 +463,7 @@ end
 
 -- Feed the two unmodified game-core reports through the real table callbacks.
 -- Keep the body scrolled across the timeline, a resize and a heartbeat.
-if flightMode == "--bolt" or flightMode == "--wall" then
+if flightMode == "--bolt" or flightMode == "--wall" or flightMode == "--banner" then
 	local evidence = require("@lune/serde").decode("json", require("@lune/stdio").readToEnd())
 	local screens = {
 		{width=320, height=568, left=0, right=0, top=36, bottom=12},
@@ -469,6 +484,192 @@ if flightMode == "--bolt" or flightMode == "--wall" then
 		local function press(name)
 			assert(find(name), name).Activated:Fire()
 			ctx.flush()
+		end
+		if flightMode == "--banner" then
+			local planner = ctx.api.controller
+			press("Practice siege")
+			press("Archers")
+			press("ToggleWaypoints")
+			press("UndoRoute")
+			local draft = Config.fingerprint(planner:_request())
+			press("BackToWar")
+			press("Play as Merlin")
+			local leave = ctx.meetMerlin()
+			ctx.respond({ok=true, practiceSiege=evidence.first})
+			press("SubmitPracticeSiege")
+			press("Land_gate")
+			ctx.respond({ok=true, practiceSiege=evidence.gate})
+			press("SubmitPracticeSiege")
+			press("ArthurBolt")
+			assert(not find("TakeBanner"))
+			press("Bolt_riders")
+			press("Bolt_gate")
+			local home, account = planner.result, planner.status
+			local oldGift = find("RepeatBolt")
+			press("TakeBanner")
+			oldGift.Activated:Fire()
+			assert(find("CastBanner") and not find("SubmitPracticeSiege") and not find("BackToWar"))
+			assert(not find("CastBanner").Active and not find("BannerStage") and not find("WallWitness"))
+			press("CastBanner")
+			assert(#ctx.sent == 2)
+			local function touchPoint(r,c,dx,dy)
+				local mark, square = find("BannerMark" .. r .. c), planner.canvas
+				square.AbsolutePosition = roblox.Vector2.new(35,48)
+				local pos = square.AbsolutePosition + pixels(mark.Position,square.AbsoluteSize)
+				return {UserInputType=enum.UserInputType.Touch, Position=pos+roblox.Vector2.new(dx or 0,dy or 0)}
+			end
+			local finger = touchPoint(1,2)
+			planner.canvas.InputBegan:Fire(finger)
+			assert(planner:isDrawing() and planner.scroll.ScrollingEnabled)
+			find("Bend21").Activated:Fire()
+			finger.Position += roblox.Vector2.new(0,26)
+			ctx.input.InputChanged:Fire(finger)
+			ctx.input.InputEnded:Fire(finger)
+			ctx.flush()
+			assert(not next(planner.trial.banner.choices) and #ctx.sent == 2)
+			local function tap(r,c)
+				local item = touchPoint(r,c,if i==1 then 21 else -21,21)
+				planner.canvas.InputBegan:Fire(item)
+				ctx.input.InputEnded:Fire(item)
+				ctx.flush()
+			end
+			local function choose(row,column)
+				if i == 1 then tap(row,column) else press("Bend" .. row .. column) end
+			end
+			local function checkMap()
+				local board = planner.canvas
+				local points = {}
+				local function bounds(node, square)
+					return pixels(node.Position, square) - pixels(node.Size,square)/2
+				end
+				for row = 1,2 do
+					for col = 1,3 do
+						local marker = assert(find("BannerMark" .. row .. col))
+						assert(marker.Parent == board and marker.ZIndex > find("gate").ZIndex,
+							"target can disappear behind the gate in sibling mode")
+						local center = pixels(marker.Position,board.AbsoluteSize)
+						for _,pt in points do assert(math.max(math.abs(pt.X-center.X),math.abs(pt.Y-center.Y))>=44) end
+						table.insert(points,center)
+						local label = marker:FindFirstChild("Bend")
+						local corner = bounds(marker,board.AbsoluteSize) + pixels(label.Position,marker.AbsoluteSize)
+						for _, delta in {roblox.Vector2.zero,label.AbsoluteSize} do
+							local p = corner + delta - center
+							assert(math.max(math.abs(p.X),math.abs(p.Y))<=22,"printed number extends beyond hit area")
+						end
+						assert((marker.AbsoluteSize.X>=40) and (marker.AbsoluteSize.Y>=36))
+					end
+				end
+				assert(find("Stake") and not find("BarricadeState").Visible)
+			end
+			checkMap()
+			ctx.resize({width=568,height=320,left=44,right=44,top=36,bottom=12})
+			ctx.flush()
+			assert(planner.canvas.AbsoluteSize.X==224)
+			checkMap()
+			ctx.resize(screen)
+			ctx.flush()
+			local baseline = Config.fingerprint(evidence.gate.validated)
+			local previous = evidence.gate.attackerSurvivors.archers
+			for w = 1,3 do
+				for y = 1,3 do
+					local n = (w-1)*3+y
+					local record = evidence.nine[n]
+					choose(1,w)
+					if n == 1 then assert(not find("CastBanner").Active) end
+					choose(2,y)
+					assert(find("CastBanner").Active and not find("BannerScore"))
+					local stamp = Config.fingerprint(record.validated)
+					assert(Config.fingerprint(planner:_request()) == stamp)
+					if n == 1 then
+						local held = find("CastBanner")
+						ctx.resize(screens[3-i])
+						ctx.flush()
+						held.Activated:Fire()
+						assert(#ctx.sent == 2)
+						ctx.respond({ok=true,practiceSiege=evidence.nine[2]})
+						press("CastBanner")
+						assert(not planner.result and find("BannerNotice") and not find("WallWitness"))
+					end
+					-- Correct envelope, events from another route. Do not let
+					-- the wrong wall or barricade enter the comparison.
+					local other = ({ [2]=5, [4]=5, [5]=4, [8]=2 })[n]
+					if other then
+						local mixed = table.clone(evidence.nine[other])
+						mixed.validated = record.validated
+						ctx.respond({ok=true,practiceSiege=mixed})
+						press("CastBanner")
+						assert(find("BannerNotice") and not planner.result and not find("BannerScore"),
+							"accepted events from a different line")
+						assert(Config.fingerprint(planner:_request()) == stamp)
+					end
+					if n == 5 then
+						local partial = table.clone(record)
+						partial.phaseEvents = {}
+						for _,e in record.phaseEvents do
+							if e.squad ~= "archers" or e.phase ~= "courtyard" then table.insert(partial.phaseEvents, e) end
+						end
+						ctx.respond({ok=true,practiceSiege=partial})
+						press("CastBanner")
+						assert(find("BannerNotice") and not planner.result and not find("BannerScore"))
+						ctx.respond(nil,true)
+						press("CastBanner")
+						assert(find("BannerNotice") and not find("BannerScore") and not find("BannerStage"))
+						assert(Config.fingerprint(planner:_request()) == stamp)
+					end
+					local before = #ctx.sent
+					ctx.respond({ok=true,practiceSiege=record})
+					local cast = find("CastBanner")
+					cast.Activated:Fire()
+					cast.Activated:Fire()
+					ctx.flush()
+					assert(#ctx.sent == before+1 and ctx.sent[before+1].kind == "practiceSiege")
+					assert(Config.fingerprint(ctx.sent[before+1]) == stamp and Config.fingerprint(evidence.gate.validated)==baseline)
+					local reading = planner.trial.banner.reading
+					assert(reading and reading.report == record and not find("CastBanner") and not find("Bend11"))
+					assert(find("BannerScore").Text:find(record.attackerSurvivors.archers .. " of 14",1,true))
+					assert(find("BannerScore").Text:find("Previous   " .. previous,1,true))
+					previous = record.attackerSurvivors.archers
+					local event = record.phaseEvents[reading.step]
+					assert(event.squad == "archers" and find("BannerReason").Text == event.text)
+					assert(not find("ridersFlag") and not find("vanguardFlag") and find("archersFlag"))
+					if w == 2 then
+						assert(find("LastBannerScene") and not find("WallWitness") and event.phase == "courtyard")
+						assert(reading.clear == (y ~= 2) and event.casualties == (if y == 2 then 2 else 0))
+						local clock = reading.motion
+						ctx.api.heartbeat()
+						ctx.flush()
+						assert(find("LastBannerScene") and planner.trial.banner.reading.motion == clock)
+						ctx.input.noScene = true
+						ctx.api.build()
+						ctx.flush()
+						assert(not find("BannerStage") and find("BannerReason").Text == event.text and find("RetryBanner"))
+						ctx.input.noScene = false
+					else
+						assert(find("WallWitness") and not find("LastBannerScene") and event.code == "blockedAtWall")
+						assert(not find("archersPoint4") and not find("BannerMark11"))
+					end
+					for _, child in ctx.api.state().panel:GetDescendants() do
+						if child:IsA("TextButton") then assert(child.AbsoluteSize.X >= 44 and child.AbsoluteSize.Y >= 44) end
+					end
+					press("RetryBanner")
+					assert(not planner.result and not find("LastBannerScene") and not find("WallWitness"))
+				end
+			end
+			assert(Config.fingerprint(evidence.gate.validated) == baseline)
+			press("LeaveBanner")
+			assert(find("ArthurBoard") and find("TakeBanner") and planner.result == home and planner.status == account)
+			assert(Config.fingerprint(planner:_request()) == baseline)
+			press("TakeBanner")
+			press("Bend12")
+			press("Bend23")
+			local before = #ctx.sent
+			ctx.respond({ok=true,practiceSiege=evidence.nine[6]})
+			if i==1 then ctx.onReply(leave) else ctx.snapshot.watchReports={{status="approaching"}} end
+			press("CastBanner")
+			assert(not ctx.api.state().inTable and not planner.trial and not planner.busy)
+			assert(#ctx.sent == before+(if i==1 then 1 else 0))
+			assert(planner.tapMode and planner.selectedSquad=="archers" and Config.fingerprint(planner:_request())==draft)
+			continue
 		end
 		if flightMode == "--wall" then
 			local planner = ctx.api.controller
@@ -586,8 +787,73 @@ if flightMode == "--bolt" or flightMode == "--wall" then
 		press("Bolt_riders")
 		assert(not ctx.api.state().inTable and not planner.trial and #ctx.sent == 2)
 	end
-	print(if flightMode == "--wall" then "PASS  all three standards, undo, new turn, both orientations and interruption"
-		else "PASS  two reports, two orientations, no extra orders, warning and owner interruption")
+	-- A physical Merlin lesson retains its original prompt through Arthur and Elin.
+	-- Step outside between interruption polls, on either side of the remote.
+	if flightMode == "--bolt" then
+		for _, phase in { "held", "queued", "reply", "cached", "merlin", "elin" } do
+			local ctx = context(320, screens[1])
+			local planner = ctx.api.controller
+			ctx.api.configure(true, "war")
+			ctx.api.build()
+			local function control(name)
+				local panel = ctx.api.state().panel
+				for _, node in panel:GetDescendants() do if node.Name == name then return node end end
+				return assert(findText(panel, name), name)
+			end
+			local function press(name)
+				control(name).Activated:Fire()
+				ctx.flush()
+			end
+			press("Practice siege")
+			press("Riders")
+			press("ToggleWaypoints")
+			press("UndoRoute")
+			local draft = Config.fingerprint(planner:_request())
+			press("BackToWar")
+			press("Play as Merlin")
+			local leave = ctx.meetMerlin()
+			local action = "SubmitPracticeSiege"
+			if phase ~= "merlin" then
+				ctx.respond({ok=true, practiceSiege=evidence.first})
+				press(action)
+				press("Land_gate")
+				ctx.respond({ok=true, practiceSiege=evidence.gate})
+				press(action)
+				press("ArthurBolt")
+				press("Bolt_riders")
+				press("Bolt_gate")
+				press("LeaveBolt")
+				action = "TrainDefense"
+			end
+			if action == "TrainDefense" and phase ~= "elin" then
+				press(action)
+				action = "guardGate"
+			end
+			local drill = planner.trial.drill
+			if phase == "cached" then
+				press(action)
+				assert(drill.records.guardGate == evidence.gate)
+				ctx.resize(screens[2])
+				ctx.flush()
+			end
+			local guard, before = control(action), #ctx.sent
+			if phase == "reply" then ctx.onReply(leave)
+			elseif phase ~= "queued" then leave() end
+			guard.Activated:Fire()
+			if phase == "queued" then leave()
+			elseif phase ~= "reply" then assert(not planner.trial, phase .. " accepted a stale press") end
+			ctx.flush()
+			assert(#ctx.sent == before + (if phase == "reply" then 1 else 0), phase .. " stale submission")
+			assert(not drill or phase == "cached" or not drill.records.guardGate, phase .. " stale receipt")
+			assert(not ctx.api.state().inTable and not planner.trial and not planner.busy, phase .. " retained a stale lesson")
+			guard.Activated:Fire()
+			ctx.flush()
+			assert(planner.tapMode and Config.fingerprint(planner:_request()) == draft, phase .. " damaged free practice")
+		end
+	end
+	print(if flightMode == "--banner" then "PASS  nine Archer routes, both boards, lost and mismatched reports, old taps, interruptions and preserved plans"
+		elseif flightMode == "--wall" then "PASS  all three standards, undo, new turn, both orientations and interruption"
+		else "PASS  two reports, two orientations, no extra orders, warning, owner and lesson range interruption")
 	return
 end
 
