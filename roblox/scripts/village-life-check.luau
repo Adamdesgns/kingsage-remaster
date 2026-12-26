@@ -68,6 +68,124 @@ local home: any = { id = "one", kingdomId = "ours", isCapital = true, x = 1, y =
 local other: any = { id = "two", kingdomId = "them", isCapital = true, x = 6, y = 2, horses = 96, realmOfPower = 100 }
 local snapshot: any = { world = { id = "first", villages = { other, home } }, kingdom = { id = "ours" }, battleSessions = {} }
 
+-- Real soldier-factory Parts in a Lune Workspace. Sample only the named
+-- baker poses at the BulkMoveTo boundary. No GPU or device measurements.
+local function workAtTheKeep()
+	local scene3D = rb.Instance.new("Workspace")
+	local base = rb.CFrame.new(400,0.6,800)
+	scene3D.CurrentCamera.CFrame = base * rb.CFrame.new(0,5,80)
+	local busy = table.clone(env)
+	busy.workspace, busy.Instance = scene3D, rb.Instance
+	local builders = table.clone(modules)
+	busy.require = function(key) return assert(builders[key]) end
+	local function loadReal(name)
+		return luau.load(fs.readFile("roblox/src/"..name..".luau"), {environment=busy})()
+	end
+	builders.SoldierBuild = loadReal("shared/SoldierBuild")
+	local people = loadReal("client/Villagers")
+	local calls, index, pose = 0, {}, {}
+	rb.implementMethod("Workspace", "BulkMoveTo", function(_, parts, frames, mode)
+		assert(#parts == 56 and #frames == 56 and mode == rb.Enum.BulkMoveMode.FireCFrameChanged)
+		calls += 1
+		if not next(index) then
+			local n = 0
+			for i, part in parts do
+				assert(part:IsA("Part") and part.Anchored and not part.CanCollide and not part.CanQuery)
+				if part.Name == "Kirtle" then n += 1 end
+				if n == 3 then index[part.Name] = i end
+			end
+		end
+		for name, i in index do pose[name] = base:ToObjectSpace(frames[i]) end
+	end)
+	people.update(snapshot,0)
+	local step = assert(next(callbacks))
+	local town = assert(scene3D:FindFirstChild("VillageFolk"))
+	local function sample(dt)
+		local before = calls
+		step(dt)
+		assert(calls == before + 1 and town.Parent == scene3D)
+		local board = pose.BreadBoard
+		for _, name in {"LoafOne","LoafTwo"} do
+			local loaf = board:ToObjectSpace(pose[name])
+			assert(math.abs(loaf.Y - 0.225)<0.001 and math.abs(loaf.Z)<0.002 and math.abs(math.abs(loaf.X)-0.36)<0.002)
+		end
+		for _, name in {"LeftSleeve","RightSleeve"} do
+			local wrist = board:PointToObjectSpace(pose[name]:PointToWorldSpace(rb.Vector3.new(0,-0.85,0)))
+			assert(math.abs(wrist.Y+0.114)<0.004 and math.abs(wrist.Z-0.028)<0.004 and math.abs(math.abs(wrist.X)-1)<0.003,
+				"bread slipped through a sleeve")
+		end
+		assert(board.UpVector.Y > 0.99999, "loaves tipped")
+		local left, right = pose.LeftShoe, pose.RightShoe
+		local delta = left.Position - right.Position
+		local function separated(side)
+			local r = math.abs(side:Dot(left.XVector)) + math.abs(side:Dot(right.XVector))
+			local f = math.abs(side:Dot(left.ZVector)) + math.abs(side:Dot(right.ZVector))
+			return math.abs(side:Dot(delta)) > r*0.3 + f*0.475
+		end
+		assert(separated(left.XVector) or separated(right.XVector) or separated(left.ZVector) or separated(right.ZVector),
+			"baker stepped through his other shoe")
+	end
+	local lo, hi = math.huge, -math.huge
+	sample(1)
+	for _ = 1, 48 do
+		sample(1/24)
+		lo, hi = math.min(lo,pose.BreadBoard.Y), math.max(hi,pose.BreadBoard.Y)
+	end
+	-- First arrival. Three straight legs and two short waits after spawn.
+	local arrival = 0.8 + 65/6 + 2*0.35
+	sample(arrival-3-1/48)
+	local old, slide, planted, lifted, presented = {}, 0, 0, 0, 0
+	for frame = 1, 60 do
+		sample(1/24)
+		local standing = 0
+		for _, name in {"LeftShoe","RightShoe"} do
+			local foot = pose[name]
+			if foot.Y < 0.181 then
+				standing += 1
+				if old[name] then slide = math.max(slide,(foot.Position-old[name]).Magnitude) end
+				old[name] = foot.Position
+			else
+				old[name] = nil
+			end
+		end
+		assert(standing >= 1, "no weight on the paving")
+		if standing == 2 then planted += 1 else lifted += 1 end
+		local direction = rb.Vector3.new(11,0,-23).Unit
+		if pose.BreadBoard.Y > 3.36 and pose.BreadBoard.ZVector:Dot(direction) > 0.985 and pose.Head.ZVector.Y < -0.1 then
+			assert(standing == 2)
+			presented += 1
+		end
+	end
+	print(string.format("Baker  tray variation %.3f, planted slip %.3f, lifting %d, offering %d frames",hi-lo,slide,lifted,presented))
+	assert(hi-lo < 0.05 and slide < 0.01 and lifted > 12 and planted > 20 and presented >= 12)
+	-- Cross the court and negotiate the other right-angle turn.
+	sample(22/6)
+	for _ = 1, 72 do sample(1/60) end
+	people.update(nil,21)
+	assert(not next(callbacks))
+	-- A warning on the held presentation immediately takes priority.
+	people.update(snapshot,22)
+	town, step = scene3D.VillageFolk, assert(next(callbacks))
+	sample(arrival + 1.12)
+	local before = pose.Kirtle.Position
+	assert(pose.BreadBoard.Y > 3.36)
+	snapshot.watchReports = {{targetVillageId=home.id, status="approaching"}}
+	people.update(snapshot,36)
+	sample(1/30)
+	assert((before-pose.Kirtle.Position).Magnitude > 0.29, "offer delayed shelter")
+	for _ = 1, 10 do sample(1/30) end
+	assert(pose.BreadBoard.Y < 3.13, "carried the raised offering to shelter")
+	snapshot.watchReports = nil
+	people.update(snapshot,37)
+	sample(0.75)
+	sample(0.25)
+	assert((before-pose.Kirtle.Position).Magnitude < 0.002 and pose.BreadBoard.Y < 3.13)
+	people.update(nil,38)
+	assert(not next(callbacks))
+	print("PASS  actual parts, planted turn, level bread on two sleeves, immediate mid-offer warning and withdrawal")
+end
+workAtTheKeep()
+
 -- Sweep the renderer itself, including the stretch between each pair of
 -- waypoints. Checking just the endpoints missed walks through the hall.
 local function walkTheStreet()

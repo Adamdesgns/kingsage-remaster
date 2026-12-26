@@ -43,6 +43,7 @@ local TimeUtil = require(shared:WaitForChild("TimeUtil"))
 -- Sibling module: with init.client.luau, Rojo makes this folder the LocalScript
 -- and everything beside it a child of that script.
 local BattleScene = require(script:WaitForChild("BattleScene"))
+local FieldTap = require(script:WaitForChild("FieldTap"))
 local PracticeSiege = require(script:WaitForChild("PracticeSiege"))
 local Celebration = require(script:WaitForChild("Celebration"))
 local PrivateDelivery = require(script:WaitForChild("PrivateDelivery"))
@@ -963,7 +964,7 @@ applyHudLayout = function()
 	)
 end
 
-camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+local function refreshViewport()
 	refreshHudModeVisibility()
 	if inTableView then
 		-- Rotation changes the mapping between a finger and the fort.
@@ -973,7 +974,8 @@ camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
 	elseif inBattleView then
 		buildBattlePanel()
 	end
-end)
+end
+local resizeListener = camera:GetPropertyChangedSignal("ViewportSize"):Connect(refreshViewport)
 banner:GetPropertyChangedSignal("Visible"):Connect(applyHudLayout)
 task.defer(applyHudLayout)
 
@@ -1031,7 +1033,7 @@ end
 -- An order waiting for a scheduler turn cannot outlive a disconnect,
 -- even when the realm recovers before that turn starts.
 local connectionRevision = 0
-local function invokeQueue(request: { [string]: any })
+local function invokeQueue(request: { [string]: any }, accepted: (() -> ())?)
 	local revision = connectionRevision
 	task.spawn(function()
 		if revision ~= connectionRevision or latest.status ~= "online" or latest.outdated then
@@ -1043,6 +1045,8 @@ local function invokeQueue(request: { [string]: any })
 		end)
 		if ok and typeof(result) == "table" and typeof(result.message) == "string" then
 			toast(result.message, result.ok == true)
+			if accepted and result.ok == true and revision == connectionRevision and latest.status == "online"
+				and not latest.outdated and not latest.sessionError then accepted() end
 		else
 			toast(OrderFeedback.UNCERTAIN, false)
 		end
@@ -2375,7 +2379,7 @@ end
 local battleViewId: string? = nil
 local battlePanel: Frame? = nil
 local selectedSquad: string = BattleConfig.SQUADS[1].id
-local orderInput: RBXScriptConnection? = nil
+local orderInput: (() -> ())? = nil
 -- Attend-on-foot (slice 1): presentation only. The view NEVER gates a lever —
 -- cap and orders are identical on foot and overhead (red-team rule 3).
 local onFoot = false
@@ -2396,7 +2400,7 @@ local function exitBattle()
 	inBattleView = false
 	battleViewId = nil
 	if orderInput then
-		orderInput:Disconnect()
+		orderInput()
 		orderInput = nil
 	end
 	if battlePanel then
@@ -2459,20 +2463,43 @@ local function fieldPointFrom(screenPosition: Vector2): Vector3?
 	return ray.Origin + ray.Direction * distance
 end
 
-local function sendOrder(point: Vector3)
+-- The participant, squad, battle and view must agree at both ends of
+-- the gesture. A defender watching the field has no attacker controls.
+local function canDirectField(): boolean
 	local battle = battleById(battleViewId)
-	if not battle or tostring(battle.status) ~= "open" then
-		return
+	local kingdom = myKingdomId()
+	return inBattleView and battle ~= nil and battle.status == "open" and kingdom ~= nil
+		and battle.attackerKingdomId == kingdom and latest.status == "online"
+		and not latest.outdated and not latest.sessionError
+end
+
+local function beginFieldTap(position: Vector2): (() -> ())?
+	if not canDirectField() or not gui.Enabled or GuiService.MenuIsOpen or UserInputService:GetFocusedTextBox()
+		or workspace.CurrentCamera ~= camera then return nil end
+	local point = fieldPointFrom(position)
+	if not point then return nil end
+	local view, subject, seat = camera, player.Character, orderInput
+	local frame, fov, size = view.CFrame, view.FieldOfView, view.ViewportSize
+	local squad, id, foot, revision = selectedSquad, battleViewId, onFoot, connectionRevision
+	return function()
+		if not canDirectField() or not gui.Enabled or GuiService.MenuIsOpen or UserInputService:GetFocusedTextBox()
+			or orderInput ~= seat or battleViewId ~= id or selectedSquad ~= squad or onFoot ~= foot
+			or revision ~= connectionRevision or subject ~= player.Character or workspace.CurrentCamera ~= view
+			or view.ViewportSize ~= size or view.FieldOfView ~= fov
+			or (view.CFrame.Position - frame.Position).Magnitude > 2.5 or view.CFrame.LookVector:Dot(frame.LookVector) < 0.9999 then return end
+		local center = BattleScene.center()
+		local x, y = BattleConfig.toOrderSpace(point.X, point.Z, center.X, center.Z)
+		-- Converting a point must not move a soldier. Wait for a positive
+		-- receipt and ignore it if the scene has since closed or reopened.
+		invokeQueue({
+			kind = "battleOrder", battleId = id, squad = squad,
+			x = x, y = y, atMs = battleAtMs(battleById(id)),
+		}, function()
+			if orderInput == seat and battleViewId == id and canDirectField() then
+				BattleScene.orderSquad(squad, point)
+			end
+		end)
 	end
-	local x, y = BattleScene.orderSquad(selectedSquad, point)
-	invokeQueue({
-		kind = "battleOrder",
-		battleId = tostring(battle.id),
-		squad = selectedSquad,
-		x = x,
-		y = y,
-		atMs = battleAtMs(battle),
-	})
 end
 
 function enterBattle(battle: any): boolean
@@ -2497,18 +2524,7 @@ function enterBattle(battle: any): boolean
 	camera.CameraType = Enum.CameraType.Scriptable
 	camera.CFrame = CFrame.lookAt(center + Vector3.new(0, 118, 128), center)
 
-	orderInput = UserInputService.InputBegan:Connect(function(input, processed)
-		if processed or not inBattleView then
-			return
-		end
-		if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
-			return
-		end
-		local point = fieldPointFrom(Vector2.new(input.Position.X, input.Position.Y))
-		if point then
-			sendOrder(point)
-		end
-	end)
+	orderInput = FieldTap.bind(UserInputService, beginFieldTap)
 
 	buildBattlePanel()
 	return true
@@ -2536,118 +2552,123 @@ function buildBattlePanel()
 	local safeRight = math.max(math.floor(bottomRightInset.X) + 8, 8)
 	local safeBottom = math.max(math.floor(bottomRightInset.Y) + 8, 8)
 	local panelWidth = math.max(1, math.floor(viewport.X) - safeLeft - safeRight)
-	local panelTop = math.max(safeTop, math.floor(viewport.Y) - safeBottom - 132)
-
+	-- Keep the entire upper field available for aiming. Small phones
+	-- get separate squad and action rows, observers only the exit strip.
+	local directs = live and iAttack
+	local compact = panelWidth < 560
+	local height = if not directs then 56 elseif compact then 156 else 106
+	local panelTop = math.max(safeTop, math.floor(viewport.Y) - safeBottom - height)
 	local panel = Instance.new("Frame")
-	panel.Name = "BattlePanel"
-	panel.Size = UDim2.fromOffset(panelWidth, 132)
+	panel.Name, panel.Active = "BattlePanel", true
+	panel.Size = UDim2.fromOffset(panelWidth, height)
 	panel.Position = UDim2.fromOffset(safeLeft, panelTop)
-	panel.BackgroundColor3 = Color3.fromRGB(12, 12, 16)
-	panel.BackgroundTransparency = 0.2
+	panel.BackgroundColor3 = Color3.fromRGB(26, 25, 29)
+	panel.BackgroundTransparency = 0.05
 	panel.Parent = gui
 	battlePanel = panel
 
+	local leaveWidth = if compact then 84 else 142
 	local heading = makeLabel(panel, "Heading")
-	heading.Size = UDim2.new(1, -16, 0, 26)
-	heading.Position = UDim2.new(0, 8, 0, 4)
-	heading.TextXAlignment = Enum.TextXAlignment.Left
-	heading.TextScaled = false
-	heading.TextSize = 16
+	heading.Size, heading.Position = UDim2.new(1, -leaveWidth-26, 0, 23), UDim2.fromOffset(9, 5)
+	heading.TextXAlignment, heading.TextScaled = Enum.TextXAlignment.Left, false
+	heading.TextSize, heading.TextTruncate = if compact then 14 else 16, Enum.TextTruncate.AtEnd
+	heading.TextColor3 = Color3.fromRGB(250, 222, 158)
 	local orders = math.floor(tonumber(battle.acceptedOrders) or 0)
-	if live then
-		heading.Text = string.format(
-			"%s — %s · %d orders carried (+%d%%) · %d left · %d on the field",
-			if iAttack then "Your assault on" else "Defence of",
-			villageLabel(tostring(battle.defenderVillageId)),
-			orders,
-			math.min(orders * 2, 12),
-			math.max(0, BattleConfig.ORDER_CAP - orders),
-			BattleScene.renderedCount()
-		)
+	local left = math.max(0, BattleConfig.ORDER_CAP - orders)
+	local village = villageLabel(tostring(battle.defenderVillageId))
+	if directs then
+		heading.Text = string.format("%d orders left   ·   +%d%%", left, math.min(orders * 2, 12))
+		if not compact then heading.Text ..= "   /   " .. village end
+	elseif live then
+		heading.Text = "Defending " .. village
 	else
-		heading.Text = string.format("%s — %s",
-			battleVerdict(battle, kingdomId), villageLabel(tostring(battle.defenderVillageId)))
+		heading.Text = battleVerdict(battle, kingdomId) .. "   /   " .. village
 	end
-
 	local hint = makeLabel(panel, "Hint")
-	hint.Size = UDim2.new(1, -16, 0, 20)
-	hint.Position = UDim2.new(0, 8, 0, 28)
-	hint.TextXAlignment = Enum.TextXAlignment.Left
-	hint.TextScaled = false
-	hint.TextSize = 13
-	hint.TextTransparency = 0.35
-	hint.Text = if live and iAttack
-		then string.format("Pick a squad, then tap the ground to send it. %s selected.", BattleScene.squadLabel(selectedSquad))
-		else "The realm has already settled this. You are watching it play out."
+	hint.Size, hint.Position = UDim2.new(1, -leaveWidth-26, 0, 22), UDim2.fromOffset(9, 27)
+	hint.TextXAlignment, hint.TextScaled = Enum.TextXAlignment.Left, false
+	hint.TextSize, hint.TextTruncate = 13, Enum.TextTruncate.AtEnd
+	hint.Text = if directs and left == 0 then "All orders carried"
+		elseif directs then BattleScene.squadLabel(selectedSquad) .. "   /   Tap ground"
+		elseif live then "Your garrison is fighting"
+		else "Battle replay"
+	if live and not compact then hint.Text ..= "   ·   " .. BattleScene.renderedCount() .. " on the field" end
 
-	local bar = Instance.new("Frame")
-	bar.Size = UDim2.new(1, -16, 0, 44)
-	bar.Position = UDim2.new(0, 8, 0, 52)
-	bar.BackgroundTransparency = 1
-	bar.Parent = panel
-	local layout = Instance.new("UIListLayout")
-	layout.FillDirection = Enum.FillDirection.Horizontal
-	layout.Padding = UDim.new(0, 6)
-	layout.Parent = bar
-
-	local function barButton(text: string, color: Color3, width: number, onClick: () -> ())
+	local slot = 0
+	local function barButton(text: string, color: Color3, onClick: () -> ())
+		local lower = compact and slot >= 3
+		local count = if compact then (if lower and onFoot then 4 else 3) else (if onFoot then 7 else 6)
+		local column = if lower then slot - 3 else slot
+		slot += 1
+		local pitch = (panelWidth - 8) / count
 		local button = Instance.new("TextButton")
-		button.Size = UDim2.new(width, -6, 1, 0)
-		button.BackgroundColor3 = color
+		button.Size = UDim2.fromOffset(math.floor(pitch) - 6, 44)
+		button.Position = UDim2.fromOffset(7 + math.floor(column * pitch), if lower then 106 else 56)
+		button.BackgroundColor3, button.BorderSizePixel = color, 0
 		button.TextColor3 = Color3.new(1, 1, 1)
 		button.Font = Enum.Font.GothamBold
-		button.TextScaled = true
+		button.TextScaled, button.TextWrapped = true, true
+		local size = Instance.new("UITextSizeConstraint")
+		size.MaxTextSize, size.MinTextSize, size.Parent = 15, 11, button
 		button.Text = text
-		button.Parent = bar
-		button.Activated:Connect(onClick)
+		button.Parent = panel
+		button.Activated:Connect(function()
+			if battlePanel ~= panel or battleViewId ~= battle.id or not canDirectField() then return end
+			onClick()
+		end)
 	end
 
-	if live and iAttack then
-		local width = if onFoot then 1 / 7 else 1 / 6
+	if directs then
 		for _, squad in BattleConfig.SQUADS do
 			local chosen = squad.id == selectedSquad
-			barButton(squad.label, if chosen then squad.color else Color3.fromRGB(40, 40, 48), width, function()
+			barButton(squad.label, if chosen then squad.color else Color3.fromRGB(40, 40, 48), function()
 				selectedSquad = squad.id
 				buildBattlePanel()
 			end)
 		end
 		-- One tap between the command view and your own boots. Presentation
 		-- only: the same taps give the same orders from either view.
-		barButton(if onFoot then "Overhead" else "Walk the field", Color3.fromRGB(45, 62, 48), width, function()
+		barButton(if onFoot then "Overhead" else "Walk the field", Color3.fromRGB(45, 62, 48), function()
 			setOnFoot(not onFoot)
 		end)
 		if onFoot then
 			-- RALLY: the strongest order in the game because it costs you your
 			-- body's position, not because of any hidden multiplier — it is a
 			-- carried order at standard weight whose point follows you.
-			barButton("Rally", Color3.fromRGB(120, 92, 40), width, function()
+			barButton("Rally", Color3.fromRGB(120, 92, 40), function()
+				if not onFoot then return end
+				local squad, seat = selectedSquad, orderInput
 				invokeQueue({
 					kind = "battleRally",
 					battleId = tostring(battle.id),
-					squad = selectedSquad,
+					squad = squad,
 					atMs = battleAtMs(battle),
-				})
-				BattleScene.rallySquad(selectedSquad)
+				}, function()
+					if orderInput == seat and battleViewId == battle.id and canDirectField() then
+						BattleScene.rallySquad(squad)
+					end
+				end)
 			end)
 		end
-		barButton("Charge", Color3.fromRGB(115, 60, 40), width, function()
+		barButton("Charge", Color3.fromRGB(115, 60, 40), function()
 			invokeQueue({ kind = "battleResolve", battleId = tostring(battle.id) })
 		end)
-		barButton("Fall back", Color3.fromRGB(60, 50, 45), width, function()
+		barButton("Fall back", Color3.fromRGB(60, 50, 45), function()
 			invokeQueue({ kind = "battleRetreat", battleId = tostring(battle.id), atMs = battleAtMs(battle) })
 		end)
 	end
 
 	local leave = Instance.new("TextButton")
-	leave.Size = UDim2.new(1, -16, 0, 30)
-	leave.Position = UDim2.new(0, 8, 1, -34)
-	leave.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+	leave.Size = UDim2.fromOffset(leaveWidth, 44)
+	leave.Position = UDim2.new(1, -leaveWidth - 6, 0, 6)
+	leave.BackgroundColor3, leave.BorderSizePixel = Color3.fromRGB(53, 55, 68), 0
 	leave.TextColor3 = Color3.new(1, 1, 1)
-	leave.Font = Enum.Font.GothamBold
-	leave.TextScaled = true
-	leave.Text = if live then "Leave the field (the battle goes on)" else "Done watching"
-	leave.Parent = panel
-	leave.Activated:Connect(exitBattle)
+	leave.Font, leave.TextSize = Enum.Font.GothamBold, 13
+	leave.Text = if not live then "Close replay" elseif compact then "Exit view" else "Exit view · Fight goes on"
+	leave.TextWrapped, leave.Parent = true, panel
+	leave.Activated:Connect(function()
+		if battlePanel == panel then exitBattle() end
+	end)
 end
 
 -- The one banner that pulls you into a fight. Always visible, because on a
@@ -2736,6 +2757,10 @@ battleCall:GetPropertyChangedSignal("Visible"):Connect(interruptStory)
 player.CharacterRemoving:Connect(function()
 	MerlinCouncil.close()
 	if inTableView and practiceOpen then exitTableView() end
+	if inBattleView then
+		preBattleCFrame = nil
+		exitBattle()
+	end
 end)
 game:GetService("ProximityPromptService").PromptTriggered:Connect(function(prompt: ProximityPrompt, who: Player)
 	if who ~= player or not prompt.Enabled or inTableView or inBattleView or battleCall.Visible
@@ -3035,6 +3060,26 @@ task.spawn(function()
 			refreshBattleCall()
 		end
 	end
+end)
+
+-- Reconnect the overhead view when Roblox replaces the camera. An
+-- unfinished gesture still refers to the old camera and cannot carry over.
+workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+	local nextCamera = workspace.CurrentCamera
+	if not nextCamera or nextCamera == camera then return end
+	resizeListener:Disconnect()
+	camera = nextCamera
+	resizeListener = camera:GetPropertyChangedSignal("ViewportSize"):Connect(refreshViewport)
+	if inBattleView and not onFoot then
+		local center = BattleScene.center()
+		camera.CameraType = Enum.CameraType.Scriptable
+		camera.CFrame = CFrame.lookAt(center + Vector3.new(0, 118, 128), center)
+	elseif inTableView and tableInfo then
+		local center = Vector3.new(tableInfo.centerX, 0, tableInfo.centerZ)
+		camera.CameraType = Enum.CameraType.Scriptable
+		camera.CFrame = CFrame.lookAt(center + Vector3.new(0, 150, 70), center)
+	end
+	refreshViewport()
 end)
 
 -- Check live orders on receipt, never by scanning march lists each frame.

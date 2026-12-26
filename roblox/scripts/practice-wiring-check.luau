@@ -123,7 +123,7 @@ local executable = between(client, 'local PracticeSiege = require(script:WaitFor
 	.. between(client, "local function scoutPowerText", "function buildTablePanel()")
 	.. between(client, "function buildTablePanel()", "local function openTableView")
 	.. between(client, "local function openTableView", "requestOpenLocalTable = openTableView")
-	.. between(client, 'camera:GetPropertyChangedSignal("ViewportSize"):Connect(', 'banner:GetPropertyChangedSignal("Visible"):Connect(')
+	.. between(client, 'local function refreshViewport()', 'banner:GetPropertyChangedSignal("Visible"):Connect(')
 	.. between(client, "local function interruptStory()", 'battleCall:GetPropertyChangedSignal("Visible"):Connect(interruptStory)')
 	.. [[
 buildBattlePanel = guardProduction

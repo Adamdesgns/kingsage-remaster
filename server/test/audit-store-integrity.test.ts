@@ -275,3 +275,83 @@ test("troop catalog quotes cavalry conversion inputs while keeping research econ
     assert.equal((catalog.find((entry) => entry.troop === "spear") as any).conversion, null);
   } finally { w.close(); }
 });
+
+test("recall after a capture keeps the march private and fogs the new garrison on live and replay events", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "kingsmarch-recall-"));
+  const w = world(join(directory, "world.sqlite"));
+  t.after(() => { w.close(); rmSync(directory, { recursive: true, force: true }); });
+  const other = w.store.linkRobloxPlayer({ robloxUserId: 99003, displayName: "Observer" }).player;
+  const { march } = w.accepted(w.attacker, { type: "march.launch", payload: {
+    fromVillageId: w.a.id, targetVillageId: w.d.id, kind: "scout", army: { ...emptyArmy(), scout: 1 },
+  } });
+  w.advance(25);
+  // The scout still belongs to its original ruler. The departure village does not.
+  w.store.db.prepare("UPDATE local_villages SET kingdom_id = ?, is_capital = 0 WHERE id = ?").run(w.defender.kingdomId, w.a.id);
+  w.setVillage(w.a.id, { army: { ...emptyArmy(), spear: 49 }, horses: 7 });
+  const before = w.store.getSnapshot(w.attacker);
+  const fog = before.world.villages.find(v => v.id === w.a.id)!;
+  assert.equal(fog.army.spear, 0);
+  const live: unknown[] = [];
+  const stop = w.store.subscribe(event => live.push(w.store.filterEventForKingdom(event, w.attacker.kingdomId)?.payload));
+  const recalled = w.accepted(w.attacker, { type: "march.cancel", payload: { marchId: march.id } }).march;
+  stop();
+  assert.equal(recalled.status, "returning");
+  assert.deepEqual(live, [{ march: recalled, village: fog }]);
+  w.restart();
+  const replay = (player: SessionPlayer) => w.store.readEvents(before.world.id, before.snapshotVersion, player.kingdomId).map(e => e.payload);
+  assert.deepEqual(replay(w.attacker), live);
+  assert.deepEqual(replay(w.defender), []);
+  assert.deepEqual(replay(other), []);
+});
+
+test("a captured smithy does not disclose its previous ruler's research on completion", (t) => {
+  const w = world();
+  t.after(() => w.close());
+  const other = w.store.linkRobloxPlayer({ robloxUserId: 99003, displayName: "Observer" }).player;
+  const { researchJob } = w.accepted(w.defender, { type: "kingdom.research.queue",
+    payload: { villageId: w.d.id, troop: "spear", targetLevel: 2 } });
+  const before = w.store.getSnapshot(w.defender);
+  w.store.db.prepare("UPDATE local_villages SET kingdom_id = ?, is_capital = 0 WHERE id = ?").run(w.attacker.kingdomId, w.d.id);
+  w.advance(Date.parse(researchJob.completesAt) - Date.parse(before.serverTime));
+  const payer = w.store.getSnapshot(w.defender);
+  assert.equal(payer.kingdom.troopLevels.spear, 2);
+  const details = (player: SessionPlayer) => w.store.readEvents(before.world.id, before.snapshotVersion, player.kingdomId)
+    .find(e => e.type === "troop.level.changed")?.payload;
+  for (const reader of [w.attacker, other]) {
+    const view = w.store.getSnapshot(reader);
+    assert.equal(view.kingdom.troopLevels.spear, 1);
+    assert.deepEqual(details(reader), { village: view.world.villages.find(v => v.id === w.d.id) });
+  }
+  assert.deepEqual(details(w.defender), {
+    village: payer.world.villages.find(v => v.id === w.d.id), completedJobId: researchJob.id,
+    message: payer.notifications.find(n => n.kind === "research")!.message,
+  });
+});
+
+test("a rejoining commander keeps an open field and its eventual report past twenty newer battles", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "kingsmarch-field-"));
+  const w = world(join(directory, "world.sqlite"));
+  t.after(() => { w.close(); rmSync(directory, { recursive: true, force: true }); });
+  const rival = w.store.linkRobloxPlayer({ robloxUserId: 99003, displayName: "Other gate" }).player;
+  w.setVillage(w.a.id, { army: { axe: 421 } });
+  const battle = w.openBattle();
+  const path = { fromVillageId: w.a.id, targetVillageId: w.own(rival).id };
+  w.accepted(w.attacker, { type: "march.launch", payload: { ...path, kind: "scout", army: { ...emptyArmy(), scout: 1 } } });
+  w.advance(100);
+  for (let i = 0; i < 21; i++) w.accepted(w.attacker, { type: "march.launch", payload: {
+    ...path, kind: "attack", army: { ...emptyArmy(), axe: 1 },
+  } });
+  // The attended battle still has grace when the other waves auto-resolve.
+  w.advance(100 + w.store.autoResolveMs);
+  w.restart();
+  const views = (player: SessionPlayer) => w.store.getSnapshot(player).battleSessions;
+  assert.deepEqual(views(w.defender), [battle]);
+  assert.ok(!views(rival).some(b => b.id === battle.id));
+  assert.deepEqual(views(w.attacker).filter(b => b.status === "open"), [battle]);
+  assert.equal(views(w.attacker).filter(b => b.outcome).length, 20);
+  w.advance(1);
+  const settled = w.accepted(w.attacker, { type: "battle.resolve", payload: { battleId: battle.id } }).battle;
+  assert.deepEqual(views(w.defender), [settled]);
+  assert.equal(views(w.attacker).length, 20);
+  assert.deepEqual(views(w.attacker).find(b => b.id === battle.id), settled);
+});

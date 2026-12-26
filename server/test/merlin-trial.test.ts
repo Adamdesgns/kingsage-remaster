@@ -45,4 +45,8 @@ test("Merlin replays one new turn with real planner callbacks and real siege res
     assert.equal(keep.attackerCasualties.total, wave === 1 ? 24 : 20);
   }
   assert.match(execute("--replies", JSON.stringify(replies)), /ACTUAL REPLIES VERIFIED/);
+  const result = execFileSync("lune", ["run", "roblox/scripts/elin-vision-check.luau", "--replies"], {
+    cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8", input: JSON.stringify(replies),
+  });
+  assert.match(result, /PASS  missing, mismatched and malformed receipts/);
 });

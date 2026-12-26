@@ -39,7 +39,9 @@ local alarm, travel, longest = false, 0, 0
 local parts: { BasePart } = {}
 local poses: { CFrame } = {}
 
+type Carry = { shoulder: Vector3, wrist: Vector3, arrived: number?, offering: number }
 type Villager = {
+	carry: Carry?,
 	parts: { BasePart },
 	offsets: { CFrame },
 	archetype: string,
@@ -121,11 +123,18 @@ local function errand(v: Villager, dt: number): (Point, Point, number, number)
 		local seconds = (span - v.progress) / speed
 		if dt < seconds then
 			v.progress += dt * speed
+			local carry = v.carry
+			if carry and carry.arrived and v.progress > 0 then
+				-- A slow frame can include the whole turn and the first step.
+				v.facing = math.atan2(b.x - a.x, b.z - a.z)
+				carry.arrived = nil
+			end
 			return a, b, v.progress, span
 		end
 		dt -= seconds
 		v.leg, v.progress = nextLeg, 0
 		v.pausing = VillagerSpec.pause(v.archetype, b.z)
+		if v.carry then v.carry.arrived = math.atan2(b.x - a.x, b.z - a.z) end
 	end
 end
 
@@ -163,6 +172,71 @@ local function stepPose(d: number, span: number, step: number): (number, number,
 	return swing, lift, planted, 0
 end
 
+local function smooth(u: number): number
+	u = math.clamp(u, 0, 1)
+	return u*u*(3 - 2*u)
+end
+
+-- Turn in short, alternating steps. The weight-bearing sole keeps both
+-- its position and angle until the leading shoe has taken the weight.
+local function pivot(v: Villager, at: Vector3, from: number, angle: number, phase: number, steps: number): (CFrame, CFrame)
+	local p = math.clamp(phase, 0, 1) * steps
+	local pair = math.min(math.floor(p), steps - 1)
+	local t = (p - pair) * 2
+	local firstStep = (pair + smooth(t)) / steps
+	local lastStep = (pair + smooth(t - 1)) / steps
+	local first, last = from + angle * firstStep, from + angle * lastStep
+	v.facing = (first + last) * 0.5
+	local lift = 0.20 * math.sin(math.pi * t)^2
+	local lead = villagerWorldCFrame(at + Vector3.new(0, if t < 1 then lift else 0, 0), first)
+	local rear = villagerWorldCFrame(at + Vector3.new(0, if t >= 1 then lift else 0, 0), last)
+	-- Give the trailing heel room. Each foot widens its stance only
+	-- while airborne, then comes back under its hip on the last step.
+	local side = if angle < 0 then -0.17 else 0.17
+	lead *= CFrame.new(side * math.sin(math.pi * firstStep), 0, 0)
+	rear *= CFrame.new(-side * math.sin(math.pi * lastStep), 0, 0)
+	if angle < 0 then return lead, rear end
+	return rear, lead
+end
+
+-- At the western end of the keep court he turns to the door, offers
+-- the board, then brings it back before crossing the lane. Keep both
+-- loaves in his hands. There is no receiver or transaction in the world.
+local function offer(v: Villager, carry: Carry, a: Point, position: Vector3, heading: number, dt: number): (CFrame?, CFrame?)
+	local from = carry.arrived
+	if not from then
+		carry.offering = math.max(0, carry.offering - dt * 4)
+		return nil, nil
+	end
+	local pause = VillagerSpec.pause(v.archetype, a.z)
+	local time = pause - v.pausing
+	local angle = math.atan2(math.sin(heading - from), math.cos(heading - from))
+	if math.abs(angle) < 0.01 then return nil, nil end
+	if a.x < 0 and a.z == 63 then
+		local doorway = math.atan2(-a.x, 40 - a.z)
+		carry.offering = smooth((time - 0.40) / 0.55) * smooth((1.82 - time) / 0.44)
+		if time < 1.78 then return pivot(v, position, from, doorway - from, time / 0.40, 1) end
+		return pivot(v, position, doorway, heading - doorway, (time - 1.78) / (pause - 1.78), 2)
+	end
+	return pivot(v, position, from, angle, time / math.min(1.05, pause), 2)
+end
+
+local function carrying(root: CFrame, carry: Carry, swing: number): (CFrame, CFrame, CFrame, CFrame)
+	local amount = carry.offering
+	local lean = 0.13 * amount
+	local coat = CFrame.new(0, 3.1 - 0.15 * swing^2, 0)
+		* CFrame.Angles(lean, 0, 0) * CFrame.new(0, -3.1, 0)
+	-- Both sleeves turn around their shoulder line. Counter the dip of
+	-- each stride with the arms, then move the level tray by the exact
+	-- displacement of the wrists, including during an interrupted offer.
+	local arms = coat * CFrame.new(carry.shoulder) * CFrame.Angles(-lean - 0.093 * swing^2 - 0.24 * amount, 0, 0)
+		* CFrame.new(-carry.shoulder)
+	local tray = root * CFrame.new(arms:PointToWorldSpace(carry.wrist) - carry.wrist)
+	local body = root * coat
+	local head = body * CFrame.new(0, 4.4, 0) * CFrame.Angles(0.13 * amount, 0, 0) * CFrame.new(0, -4.4, 0)
+	return body, root * arms, tray, head
+end
+
 local function animate(v: Villager, dt: number)
 	local a, b, d, span
 	local onErrand = not alarm and travel == 0
@@ -172,19 +246,38 @@ local function animate(v: Villager, dt: number)
 		a, b, d, span = shelter(v.shelter)
 	end
 	local dx, dz = b.x - a.x, b.z - a.z
-	local turn = math.atan2(dx, dz) - v.facing
-	v.facing += math.atan2(math.sin(turn), math.cos(turn)) * (1 - math.exp(-14 * dt))
 	local position = Vector3.new(a.x + dx * d / span, 0, a.z + dz * d / span)
 	if onErrand then v.errandPosition = position end
+	local heading = math.atan2(dx, dz)
+	local turnLeft, turnRight
+	local carry = v.carry
+	if carry then
+		if not onErrand then carry.arrived = nil end
+		turnLeft, turnRight = offer(v, carry, a, position, heading, dt)
+	end
+	if not turnLeft then
+		local turn = heading - v.facing
+		v.facing += math.atan2(math.sin(turn), math.cos(turn)) * (1 - math.exp(-14 * dt))
+	end
 
 	local root = villagerWorldCFrame(position, v.facing)
 	local left, ly, right, ry = stepPose(d, span, v.step)
 	local swing = (left - right) * 0.5
-	local upper = root * CFrame.new(0, -0.15 * swing^2, 0)
+	local upper, arms, tray, head
+	if carry then
+		upper, arms, tray, head = carrying(root, carry, swing)
+	else
+		upper = root * CFrame.new(0, -0.15 * swing^2, 0)
+	end
 	for i, bodyPart in v.parts do
 		local name = bodyPart.Name
 		local pose = upper
-		if name == "LeftShoe" or name == "RightShoe" then
+		if turnLeft and (name == "LeftShoe" or name == "LeftLeg") then pose = turnLeft
+		elseif turnRight and (name == "RightShoe" or name == "RightLeg") then pose = turnRight
+		elseif arms and (name == "LeftSleeve" or name == "RightSleeve") then pose = arms
+		elseif tray and (name == "BreadBoard" or name == "LoafOne" or name == "LoafTwo") then pose = tray
+		elseif head and (name == "Head" or name == "Headwear") then pose = head
+		elseif name == "LeftShoe" or name == "RightShoe" then
 			local shift, lift = if name == "LeftShoe" then left else right, if name == "LeftShoe" then ly else ry
 			pose = root * CFrame.new(0, lift, shift)
 		elseif name == "LeftLeg" or name == "RightLeg" then
@@ -255,6 +348,10 @@ local function buildFolk(origin: CFrame)
 			)
 			bodyPart.Name = spec.name
 			local offset = CFrame.new(spec.ox, spec.oy, spec.oz) * CFrame.Angles(spec.rx, spec.ry, spec.rz)
+			if archetype == "baker" and spec.name == "LeftSleeve" then
+				local tip = offset.YVector * (spec.sy / 2)
+				villager.carry = { shoulder = offset.Position + tip, wrist = offset.Position - tip, arrived = nil, offering = 0 }
+			end
 			table.insert(villager.parts, bodyPart)
 			table.insert(parts, bodyPart)
 			table.insert(villager.offsets, offset)

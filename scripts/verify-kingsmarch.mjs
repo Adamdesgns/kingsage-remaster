@@ -20,7 +20,7 @@ try {
     const xml = readFileSync(path, "utf8");
     assert.ok(xml.includes("<roblox"), "Missing place root");
     if (project === "spike") continue;
-    for (const name of ["MerlinActing", "SaltmarshWatch", "MooredPunt", "SaltmarshCurrent", "CrossingVision", "MarshGulls", "SaltmarshLens", "PrivateDelivery", "SaltmarshBanks", "SaltmarshHills", "SaltmarshWoodland", "RingFortVision", "EmberSky", "Heraldry", "MerlinWayfarer", "MerlinCouncil", "MerlinTrial", "MerlinEffigy", "BeaconMemory",
+    for (const name of ["ElinVision", "FieldTap", "MerlinActing", "SaltmarshWatch", "MooredPunt", "SaltmarshCurrent", "CrossingVision", "MarshGulls", "SaltmarshLens", "PrivateDelivery", "SaltmarshBanks", "SaltmarshHills", "SaltmarshWoodland", "RingFortVision", "EmberSky", "Heraldry", "MerlinWayfarer", "MerlinCouncil", "MerlinTrial", "MerlinEffigy", "BeaconMemory",
       "BeaconScene", "WinterMap", "WinterMemory", "LakeMemory", "LakeScene", "SupperMemory", "SupperScene", "GuestMemory", "PennantMemory", "PennantScene", "SealMemory", "SealScene", "BakerMemory", "BakerScene", "SmithyWork", "SaddleMemory", "StableScene", "CaptainElin", "DefenseDrill", "Herald", "PracticeSiege", "PracticeSiegeConfig", "CommandService", "MarchColumns", "WarTable"]) {
       assert.ok(xml.includes('name="Name">' + name + '</string>'), project + " omitted " + name);
     }

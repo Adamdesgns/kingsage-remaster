@@ -1114,6 +1114,18 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 		if compared then
 			local difference = Drill.difference(drill, Review)
 			if difference then
+				-- Each side belongs to the button above it. A missing carving
+				-- leaves both the comparison and the text account playable.
+				local ok, shown = pcall(function()
+					local module = script.Parent:FindFirstChild("ElinVision")
+					if not module or not module:IsA("ModuleScript") then return nil end
+					return require(module).mount(root, drill, difference.step, self.revealedEvents, parent.AbsoluteSize.X - 12)
+				end)
+				if ok and shown then
+					label(root, "Shield = held. Bent hinge = breached.", 13, true)
+				elseif not ok then
+					warn("Elin miniature unavailable: " .. tostring(shown))
+				end
 				local focus = button(root, if drill.focus then "Full report" else "Show first change",
 					Color3.fromRGB(65, 58, 105), function()
 						if self.uiRevision ~= revision or self.busy or not self.result then return end

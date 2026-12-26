@@ -1185,8 +1185,7 @@ export class SharedWorldStore {
         return event;
 
       case "village.changed":
-      case "recruitment.completed":
-      case "troop.level.changed": {
+      case "recruitment.completed": {
         const village = payload.village as VillageState | undefined;
         if (!village || village.kingdomId === kingdomId) return event;
         // Foreign: the village is fogged and the job/message details
@@ -1194,11 +1193,25 @@ export class SharedWorldStore {
         return { ...event, payload: { village: this.fogVillageForKingdom(village, kingdomId) } };
       }
 
+      case "troop.level.changed": {
+        // A captured smithy can finish its previous ruler's research.
+        // Read the original job for both live delivery and historical events.
+        const village = payload.village as VillageState | undefined;
+        if (!village) return null;
+        const visible = this.fogVillageForKingdom(village, kingdomId);
+        const ownsJob = this.db.prepare("SELECT 1 FROM local_research_jobs WHERE id = ? AND kingdom_id = ?")
+          .get(String(payload.completedJobId ?? ""), kingdomId);
+        return { ...event, payload: ownsJob ? { ...payload, village: visible } : { village: visible } };
+      }
+
       case "march.changed":
       case "march.arrived":
       case "march.completed": {
         const march = payload.march as { kingdomId?: string } | undefined;
-        return march?.kingdomId === kingdomId ? event : null;
+        if (march?.kingdomId !== kingdomId) return null;
+        // A recall may start after the departure village changed hands.
+        const village = payload.village as VillageState | undefined;
+        return village ? { ...event, payload: { ...payload, village: this.fogVillageForKingdom(village, kingdomId) } } : event;
       }
 
       case "recruitment.queued": {
@@ -3053,11 +3066,18 @@ export class SharedWorldStore {
   }
 
   private readBattleSessions(kingdomId: string): BattleSessionState[] {
+    // An attended field can outlast many later raids. Limit only finished
+    // reports, by settlement time, so reconnecting never hides a live order.
     return (this.db.prepare(`
+      WITH involved AS (
+        SELECT id, status, resolved_at FROM local_battle_sessions WHERE attacker_kingdom_id = ? OR defender_kingdom_id = ?
+      ), recent AS (
+        SELECT id FROM involved WHERE status <> 'open' ORDER BY resolved_at DESC, id DESC LIMIT 20
+      )
       SELECT b.*, (SELECT COUNT(*) FROM local_battle_orders o WHERE o.battle_id = b.id) AS accepted_orders
       FROM local_battle_sessions b
-      WHERE b.attacker_kingdom_id = ? OR b.defender_kingdom_id = ?
-      ORDER BY b.opened_at DESC, b.id DESC LIMIT 20
+      WHERE b.id IN (SELECT id FROM involved WHERE status = 'open' UNION ALL SELECT id FROM recent)
+      ORDER BY b.opened_at DESC, b.id DESC
     `).all(kingdomId, kingdomId) as DbRow[]).map((row) => this.mapBattle(row));
   }
 

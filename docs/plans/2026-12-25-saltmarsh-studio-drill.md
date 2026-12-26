@@ -4,6 +4,21 @@
 
 [Production plan](2026-12-25-the-watch-at-saltmarsh.md) · [Practice playtest](kingsmarch-merlin-playtest.md) · [Gate register](2026-09-07-player-first-decisions.md)
 
+## Checkpoint after `d79ba3b`
+
+Add these observations after the first uncoached visit. Keep every command inside the disposable local drill. Leave real troops, player accounts and production saves alone.
+
+| Where | Try | What to record |
+|---|---|---|
+| Hall court | Follow the baker through the first turn and watch the offering about twelve seconds into a quiet walk. Repeat with an approaching force. | Shoes clear one another, the board stays in his arms and he turns toward the hall. An alarm should interrupt the offer. No recipient, item exchange or reward exists. |
+| Elin | Try each post against the same army. Revisit **Show first change**, switch posts, return to the full account and face the next army. | The open keep has the bent hinge in wave one. In wave two it moves to the open gate on the other side. The shield marks what held at that moment. Record whether the player can predict the next defense unaided. |
+| Attacking field | Start overhead. Walk the field. Drag the camera, pinch, switch squads during a touch, then make one clean ground tap. Try a rejected order. | Only a deliberate tap should request a new order. The squad should move toward the point only after an accepted response. Check the order count and the selected squad. Closing the view does not end the fight. |
+| Defending field | Open the same fight from the other seat. Rotate both screens, disconnect, rejoin and inspect the report. | The defender sees a live defense without attacker controls. The uninvolved seat sees neither. Record accidental commands, readability, safe insets and thumb access. |
+
+**Offline evidence.** In controlled Luau input, touching down used to post before a drag and a refusal moved the squad. The new test includes stale Charge and Fall back callbacks, camera replacement, reconnect, a delayed receipt and layout bounds at six sizes. A 24 Hz geometry sample measures the baker’s turn and loaded board. These measurements are simulations. A real device, native camera, HUD insets and the feel of the controls still need observation.
+
+The store regression suite assigns a new owner in disposable SQLite fixtures to inspect both the origin village on recall and a completed research job. The leaks were in filtered world events. A separate restart test opens a field and settles 21 later attacks. Both participants must still receive their active field in snapshots. The limit of twenty applies to completed reports. No live data, schema, combat formulas or defense settings change in this exercise.
+
 ## Checkpoint after `85d4e69`
 
 Start with an uncoached run. Keep this section for the observer until the player has tried it. Record build, screen size, input, reduced motion setting and the first point of hesitation.

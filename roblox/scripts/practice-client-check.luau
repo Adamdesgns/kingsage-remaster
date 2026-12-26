@@ -94,10 +94,11 @@ local Config = luau.load(fs.readFile("roblox/src/shared/PracticeSiegeConfig.luau
 local inputService = { WindowFocusReleased = signal(), InputChanged = signal(), InputEnded = signal() }
 local shared = { WaitForChild = function(_, name) return name end }
 local storage = { WaitForChild = function() return shared end }
-local art = instance("ModuleScript")
+local art, elin = instance("ModuleScript"), instance("ModuleScript")
 local omitArt = false
 function shared:FindFirstChild(name)
 	if name == "RingFortVision" and not omitArt then return art end
+	if name == "ElinVision" and not omitArt then return elin end
 end
 local vision = luau.load(fs.readFile("roblox/src/client/RingFortVision.luau"), { environment = {
 	Instance = { new = instance }, Enum = enum, UDim2 = roblox.UDim2, Color3 = roblox.Color3,
@@ -107,6 +108,10 @@ local vision = luau.load(fs.readFile("roblox/src/client/RingFortVision.luau"), {
 		return { Create = function() return { Play = function() end } end }
 	end },
 	TweenInfo = { new = function() return {} end },
+} })()
+local defenses = luau.load(fs.readFile("roblox/src/client/ElinVision.luau"), { environment = {
+	Instance = { new = instance }, Enum = enum, UDim2 = roblox.UDim2, Color3 = roblox.Color3,
+	Vector3 = roblox.Vector3, CFrame = roblox.CFrame,
 } })()
 local trialModule = luau.load(fs.readFile("roblox/src/client/MerlinTrial.luau"), { environment = {
 	game = { GetService = function() return storage end },
@@ -121,6 +126,7 @@ local planner = luau.load(fs.readFile("roblox/src/client/PracticeSiege.luau"), {
 	script = { Parent = shared },
 	require = function(name)
 		if name == art then return vision end
+		if name == elin then return defenses end
 		if name == "PracticeReview" then return require("../src/client/PracticeReview") end
 		if name == "DefenseDrill" then return require("../src/client/DefenseDrill") end
 		if name == "MerlinTrial" then return trialModule end
@@ -1269,6 +1275,8 @@ for _, width in { 320, 390 } do
 			assert(submitted.kind == "practiceSiege" and submitted.defensePlan == post)
 			assert(fingerprint(submitted.routes) == fixed)
 			if width == 320 then plans[key] = submitted end
+			local draft = build(c, width)
+			assert(not find(draft, "PracticeSiege"):FindFirstChild("ElinVision"), "Comparison visible before both replies")
 			if results then callbacks[#sent]({ok = true, practiceSiege = results[key]})
 			else callbacks[#sent](accepted(c)) end
 		end
@@ -1279,6 +1287,15 @@ for _, width in { 320, 390 } do
 			assert(c.status:find("Gate 17") and c.status:find("Keep 16"))
 			assert(c.status:find(if wave == 1 then "KEEP, step 12" else "WALL, step 5"), c.status)
 			local replay = build(c, width)
+			local sculpture = find(replay, "ElinVision")
+			assert(not sculpture.Active and text(replay, "Shield = held. Bent hinge = breached."))
+			local hinge, shield = find(sculpture, "BentHinge"), find(sculpture, "ShieldFace")
+			assert((hinge.CFrame.X < 0) == (wave == 1) and hinge.CFrame.X * shield.CFrame.X < 0)
+			omitArt = true
+			local plain = build(c, width)
+			assert(not text(plain, "Shield = held") and find(plain, "DefenseChange") and text(plain, "Gate 17"))
+			omitArt = false
+			replay = build(c, width)
 			local previous = find(replay, "DefenseChange")
 			assert(text(replay, "Show first change") and dimension(previous, "Y", 700) >= 44)
 			previous.Activated:Fire()
@@ -1290,6 +1307,7 @@ for _, width in { 320, 390 } do
 				local event = results[post .. wave].phaseEvents[step]
 				assert(c.revealedEvents == step and c.result == c.trial.drill.records[post])
 				assert(text(view, "Full report") and text(view, event.text))
+				assert(find(find(view, "ElinVision"), "BentHinge").CFrame.X == hinge.CFrame.X)
 				assert(not text(view, "moving to the next stage") and not text(view, "Face the second army"))
 				assert(not text(view, "FORT TAKEN") and not text(view, "FORT HELD"))
 				assert(not text(view, "Gate 17") and not text(view, "Keep 16"))
