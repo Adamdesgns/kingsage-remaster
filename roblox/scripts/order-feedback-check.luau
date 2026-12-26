@@ -96,6 +96,54 @@ send(attack, { reject("WORLD_VERSION_CONFLICT", "World changed."), accept }, "ac
 assert(posts[1].commandId ~= posts[2].commandId)
 print("PASS  confirmed acceptance, refusals, rate limit and unrelated world version retry")
 
+-- A version conflict may mean another device already ordered the level
+-- on screen. Repeating village.build.queue then spends on the NEXT level.
+do
+	local home = state.world.villages[1]
+	home.buildings = { timber = 1 }
+	local stale = "Construction changed. Check the level and orders again."
+	local intent = { kind = "build", villageId = "home", building = "timber", expectedLevel = 2 }
+	local conflict = reject("WORLD_VERSION_CONFLICT", "World changed.")
+	for _, change in { "started", "waiting", "finished", "capture", "other", "prior" } do
+		local job = { villageId = "home", building = "timber", targetLevel = 2 }
+		local request = table.clone(intent)
+		if change == "prior" then request.expectedLevel = nil end
+		local function bump(id)
+			if change == "capture" then home.kingdomId = "theirs"
+			elseif change == "finished" then home.buildings.timber = 2
+			elseif change == "waiting" then state.waitingConstructionJobs = { job }
+			else
+				if change == "other" then job.villageId = "salt" end
+				state.constructionJobs = { job }
+			end
+			return conflict(id)
+		end
+		if change == "other" then
+			send(request, { bump, accept }, "accepted", "By your order.", 2)
+			local data = posts[2].command.payload
+			assert(data.villageId == "home" and data.building == "timber" and data.expectedLevel == nil)
+		else
+			send(request, { bump }, "refused", if change == "capture" then "That is not your village." else stale, 1)
+			if change ~= "capture" then send(intent, {}, "refused", stale, 0, true) end
+		end
+		home.buildings.timber, home.kingdomId = 1, "ours"
+		state.constructionJobs, state.waitingConstructionJobs = nil, nil
+	end
+	local player = {}
+	table.clear(posts)
+	replies = { accept, accept }
+	assert(service.queue(player, intent).ok)
+	assert(service.queue(player, intent).ok and #posts == 1)
+	state.waitingConstructionJobs = { { villageId = "home", building = "timber", targetLevel = 2 } }
+	assert(not service.queue(player, intent).ok and #posts == 1)
+	local nextOrder = table.clone(intent)
+	nextOrder.expectedLevel = 3
+	assert(service.queue(player, nextOrder).ok and #posts == 2)
+	state.waitingConstructionJobs = nil
+	home.buildings = nil
+	print("PASS  building retries respect the selected level through waits, completions, captures and other holdings")
+end
+
 local fieldChanged = "Field order refused. Review the order count before trying again."
 do
 	local open = state.battleSessions[1]

@@ -64,6 +64,7 @@ type QueueRequest = {
 	-- Battles, march cancellation, and practice do not require a village.
 	villageId: string?,
 	building: string?,
+	expectedLevel: number?,
 	troop: string?,
 	quantity: number?,
 	targetVillageId: string?,
@@ -94,7 +95,7 @@ type QueueRequest = {
 type QueueResult = { ok: boolean, message: string, practiceSiege: { [string]: any }? }
 
 local inFlight: { [Player]: boolean } = {}
-type ReceiptCache = { [Player]: { fingerprint: string, at: number, result: QueueResult, refusedVersion: number?, refusedReport: string? } }
+type ReceiptCache = { [Player]: { fingerprint: string, buildKey: string?, at: number, result: QueueResult, refusedVersion: number?, refusedReport: string? } }
 -- Practicing between two taps of a live command must not evict its receipt.
 -- Bound both caches to the repeat window, even on long-lived servers.
 local lastCompleted: ReceiptCache = {}
@@ -292,9 +293,13 @@ local function buildCommand(request: QueueRequest, snapshot: any, kingdomId: str
 	end
 
 	if request.kind == "build" and typeof(request.building) == "string" then
+		local level = Buildings.buildOffer(snapshot, findVillage(snapshot, villageId), request.building)
+		if not level or (request.expectedLevel ~= nil and request.expectedLevel ~= level) then
+			return nil, nil, "Construction changed. Check the level and orders again."
+		end
+		-- The level is a veto only. Never send it as an instruction to the realm.
 		return { type = "village.build.queue", payload = { villageId = villageId, building = request.building } },
-			"build:" .. villageId .. ":" .. request.building,
-			nil
+			"build:" .. villageId .. ":" .. request.building .. ":" .. level, nil
 	end
 
 	if request.kind == "recruit" then
@@ -799,7 +804,11 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 		local report = march and reportFor(snapshot, march.targetVillageId)
 		seal = report and report.id
 	end
-	if recent and recent.fingerprint == fingerprint and (os.clock() - recent.at) < REPEAT_SECONDS
+	-- Legacy prompts have no explicit next-level consent. Keep their
+	-- broad repeat protection even if the first order is already visible.
+	local buildKey = if request.kind == "build" then command.payload.villageId .. ":" .. command.payload.building else nil
+	local legacyRepeat = buildKey and request.expectedLevel == nil and recent and recent.buildKey == buildKey
+	if recent and (recent.fingerprint == fingerprint or legacyRepeat) and (os.clock() - recent.at) < REPEAT_SECONDS
 		and (recent.refusedVersion == nil or (recent.refusedVersion == command.payload.targetVillageVersion
 			and recent.refusedReport == seal)) then
 		return recent.result
@@ -916,6 +925,17 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 						break
 					end
 				end
+				if request.kind == "build" then
+					if not ownsVillage(snapshot, identity.kingdomId, request.villageId :: string) then
+						result = { ok = false, message = "That is not your village." }
+						break
+					end
+					local _, nextOffer = buildCommand(request, snapshot, identity.kingdomId)
+					if nextOffer ~= fingerprint then
+						result = { ok = false, message = "Construction changed. Check the level and orders again." }
+						break
+					end
+				end
 				if request.kind == "attack" or request.kind == "scout" then
 					-- A corrective post is a new command. Recheck both ends.
 					if not ownsVillage(snapshot, identity.kingdomId, request.villageId :: string) then
@@ -966,7 +986,7 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 	-- A missing practice response is safe to recompute on an immediate
 	-- manual retry. A live order may already have charged the player.
 	if not practice or failure ~= "unconfirmed" then
-		receipts[player] = { fingerprint = fingerprint, at = os.clock(), result = result,
+		receipts[player] = { fingerprint = fingerprint, buildKey = buildKey, at = os.clock(), result = result,
 			refusedVersion = refusedVersion, refusedReport = if refusedVersion then seal else nil }
 	end
 	return result

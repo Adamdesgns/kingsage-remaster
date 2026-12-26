@@ -1,13 +1,15 @@
 // The same closed SQLite save is run with and without readers. A waiting
 // order must spend exactly once at the first eligible millisecond in either.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import {
   buildingCost, buildingDurationSeconds, emptyArmy, makeCommandEnvelope,
-  productionPerHour, UNPLANNED_ATTACK_PLAN, type GameCommand,
+  productionPerHour, storageCapacity, UNPLANNED_ATTACK_PLAN, type BuildingType, type GameCommand,
 } from "../../packages/game-core/src/index.ts";
 import { SharedWorldStore, type SessionPlayer } from "../src/store.ts";
 
@@ -53,7 +55,11 @@ test("restarting without readers catches both income thresholds and uses the upg
         id: receipt.payload.constructionJob!.id, villageId: id, building: "timber",
         targetLevel: index + 2, position: index + 1, cost: buildingCost("timber", index + 1),
       })));
-      assert.deepEqual(store.getSnapshot(neighbor).waitingConstructionJobs, []);
+      assert.deepEqual(pending.villageEconomy[0].buildQuotes.timber, { targetLevel: 4, cost: buildingCost("timber", 3) });
+      const other = store.getSnapshot(neighbor);
+      assert.deepEqual(other.waitingConstructionJobs, []);
+      assert.deepEqual(other.villageEconomy.map((e) => e.villageId), [other.kingdom.capitalVillageId]);
+      assert.deepEqual(other.villageEconomy[0].buildQuotes.timber, { targetLevel: 2, cost: buildingCost("timber", 1) });
       return orders;
     } finally { store.close(); }
   })();
@@ -111,6 +117,96 @@ test("restarting without readers catches both income thresholds and uses the upg
   assert.deepEqual(recover("absent", [6 * HOUR, 6 * HOUR]), [final, final]);
 });
 
+test("an affordable Timber 3 cannot spend ahead of Timber 2 behind an unfunded keep", (t) => {
+  let elapsed = 0;
+  const store = new SharedWorldStore(":memory:", { now: () => new Date(START + elapsed) });
+  t.after(() => store.close());
+  const { player } = store.linkRobloxPlayer({ robloxUserId: 847001, displayName: "Builder" });
+  const view = () => store.getSnapshot(player);
+  const villageId = view().kingdom.capitalVillageId;
+  const home = () => view().world.villages.find((v) => v.id === villageId)!;
+  const build = (id: string, building: "hq" | "timber") => issue(store, player, id,
+    { type: "village.build.queue", payload: { villageId, building } });
+
+  issue(store, player, "guard", { type: "village.recruit.queue", payload: { villageId, troop: "spear", quantity: 23 } });
+  build("keep", "hq");
+  build("lower", "timber");
+  const price = buildingCost("timber", 2);
+  elapsed = Math.ceil((price.wood - home().resources.wood) * HOUR / productionPerHour(1));
+  const stock = home().resources;
+  assert.ok(stock.wood < buildingCost("hq", 1).wood);
+  assert.ok(stock.wood >= price.wood && stock.stone >= price.stone && stock.iron >= price.iron);
+  const { request, receipt } = build("higher", "timber");
+  assert.deepEqual(home().resources, stock, "a later level was charged before its predecessor");
+  assert.deepEqual(view().constructionJobs, []);
+  assert.deepEqual(view().waitingConstructionJobs.map((j) => [j.building, j.targetLevel, j.position]),
+    [["hq", 2, 1], ["timber", 2, 2], ["timber", 3, 3]]);
+
+  elapsed = 24 * HOUR;
+  assert.equal(home().buildings.timber, 3, "the older job rolled back a paid level");
+  const [keep, lower, higher] = jobs(store, villageId);
+  assert.ok(String(keep.completes_at) <= String(lower.started_at));
+  assert.ok(String(lower.completes_at) <= String(higher.started_at));
+  assert.equal(higher.status, "complete");
+  assert.deepEqual(store.applyCommand(player, request), receipt);
+  assert.equal(jobs(store, villageId).length, 3);
+});
+
+test("five private construction books agree with the actual Village tab across a day of work", (t) => {
+  let minutes = 0, serial = 0;
+  const store = new SharedWorldStore(":memory:", { now: () => new Date(START + minutes * 60000) });
+  t.after(() => store.close());
+  const seats = Array.from({ length: 5 }, (_, i) => store.linkRobloxPlayer({
+    robloxUserId: 7403100 + i, displayName: "Craft" + i,
+  }).player);
+  const books: unknown[] = [];
+  function record() {
+    for (const seat of seats) {
+      const { kingdom, world, constructionJobs, waitingConstructionJobs, villageEconomy } = store.getSnapshot(seat);
+      const home = world.villages.find(v => v.id === kingdom.capitalVillageId)!;
+      assert.deepEqual(villageEconomy.map(e => e.villageId), [home.id]);
+      for (const job of [...constructionJobs, ...waitingConstructionJobs]) assert.equal(job.villageId, home.id);
+      books.push({ id: home.id, buildings: home.buildings, resources: home.resources,
+        snapshot: { constructionJobs, waitingConstructionJobs, villageEconomy } });
+    }
+  }
+  function submit(seat: SessionPlayer, building: BuildingType) {
+    const v = store.getSnapshot(seat);
+    const villageId = v.kingdom.capitalVillageId;
+    const quote = v.villageEconomy[0].buildQuotes[building];
+    const request = makeCommandEnvelope({
+      actorPlayerId: seat.id, worldId: v.world.id, expectedWorldVersion: v.snapshotVersion,
+      commandId: "bench-" + ++serial, issuedAt: v.serverTime,
+      command: { type: "village.build.queue", payload: { villageId, building } },
+    });
+    const result = store.applyCommand(seat, request);
+    assert.deepEqual(store.applyCommand(seat, request), result);
+    if ("problem" in quote) {
+      assert.equal(result.type, "command.rejected");
+      assert.equal(result.payload.message, quote.problem);
+    } else {
+      assert.equal(result.type, "command.accepted");
+      assert.equal(result.payload.constructionJob!.targetLevel, quote.targetLevel);
+      assert.deepEqual(quote.cost, buildingCost(building, quote.targetLevel - 1));
+    }
+  }
+  record();
+  for (let round = 0; round < 11; round++) {
+    submit(seats[0], "timber");
+    submit(seats[1], round % 2 ? "quarry" : "timber");
+    submit(seats[2], (["farm", "warehouse", "hq", "timber"] as const)[round % 4]);
+    submit(seats[3], "wall");
+    // The last seat watches without placing any orders.
+    record();
+  }
+  for (minutes of [1, 9, 15, 17, 20, 33, 60, 217, 360, 720, 1440]) record();
+  assert.equal(books.length, 115);
+  const proof = execFileSync("lune", ["run", "roblox/scripts/client-audit-check.luau", "--quotes"], {
+    cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8", input: JSON.stringify(books),
+  });
+  assert.match(proof, /PASS  1495 owner construction rows/);
+});
+
 function raid(t: TestContext, attackers: number) {
   let elapsed = 0;
   const store = new SharedWorldStore(":memory:", {
@@ -128,6 +224,160 @@ function raid(t: TestContext, attackers: number) {
   const march = attack.receipt.payload.march!;
   return { store, player, rival, ...endpoints, march, report, advance(at: number) { elapsed = at; } };
 }
+
+test("the same warehouse frees a camp when ordered at crew release or one millisecond earlier", (t) => {
+  const week = 7 * 24 * HOUR;
+  const directory = mkdtempSync(join(tmpdir(), "warehouse-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const freeAt = week + buildingDurationSeconds("timber", 7, 1) * 1000;
+  const capacity = storageCapacity(1);
+  const bill = buildingCost("timber", 8);
+  const stores = buildingCost("warehouse", 1);
+  assert.ok(bill.stone > capacity && bill.stone <= storageCapacity(2));
+  const fundedAt = week + Math.ceil((buildingCost("timber", 7).stone + bill.stone + stores.stone - capacity)
+    * HOUR / productionPerHour(1));
+
+  function run(label: string, offset: number, observe: boolean) {
+    let at = 0;
+    const open = () => new SharedWorldStore(join(directory, label), { now: () => new Date(START + at) });
+    let store = open();
+    try {
+      const { player } = store.linkRobloxPlayer({ robloxUserId: 847001, displayName: "Builder" });
+      const view = () => store.getSnapshot(player);
+      const villageId = view().kingdom.capitalVillageId;
+      const home = () => view().world.villages.find(v => v.id === villageId)!;
+      const place = (building: BuildingType, level: number) => issue(store, player, building + level,
+        { type: "village.build.queue", payload: { villageId, building } });
+      for (let level = 2; level <= 7; level++) place("timber", level);
+      at = week;
+      assert.equal(home().resources.stone, capacity);
+      place("timber", 8);
+      const camp = place("timber", 9);
+      at = freeAt + offset;
+      const before = home().resources;
+      const warehouse = place("warehouse", 2);
+      if (offset < 0) {
+        assert.deepEqual(home().resources, before);
+        assert.deepEqual(view().waitingConstructionJobs.map(j => j.building), ["timber", "warehouse"]);
+      }
+      store.close();
+      store = open();
+      if (observe) {
+        at = freeAt;
+        const active = view().constructionJobs[0];
+        assert.equal(active?.id, warehouse.receipt.payload.constructionJob!.id);
+        assert.equal(active.startedAt, iso(freeAt));
+        assert.equal(home().resources.stone, before.stone - stores.stone);
+        at = fundedAt - 1;
+        assert.equal(home().resources.stone, bill.stone - 1);
+        assert.deepEqual(view().constructionJobs, []);
+        at = fundedAt;
+        assert.equal(view().constructionJobs[0].id, camp.receipt.payload.constructionJob!.id);
+        assert.equal(home().resources.stone, 0);
+      }
+      at = 2 * week;
+      const final = home();
+      assert.equal(final.buildings.warehouse, 2);
+      assert.equal(final.buildings.timber, 9);
+      assert.deepEqual(view().waitingConstructionJobs, []);
+      assert.deepEqual(store.applyCommand(player, warehouse.request), warehouse.receipt);
+      const work = jobs(store, villageId);
+      assert.equal(work.length, 9);
+      assert.equal(work[7].started_at, iso(fundedAt));
+      assert.equal(work[8].started_at, iso(freeAt));
+      return { work, stock: final.resources };
+    } finally { store.close(); }
+  }
+  const onTime = run("on-time", 0, true);
+  assert.deepEqual(run("early", -1, true), onTime);
+  assert.deepEqual(run("no-readers", -1, false), onTime);
+});
+
+test("recovery respects a frozen village, the first warehouse and the original head once it fits", (t) => {
+  const r = raid(t, 1);
+  const villageId = r.targetVillageId;
+  const view = () => r.store.getSnapshot(r.rival);
+  const village = view().world.villages.find(v => v.id === villageId)!;
+  r.store.db.prepare("UPDATE local_villages SET buildings_json = ? WHERE id = ?")
+    .run(JSON.stringify({ ...village.buildings, timber: 8 }), villageId);
+  r.advance(Date.parse(r.march.arrivesAt) - START);
+  const battle = issue(r.store, r.player, "open", {
+    type: "battle.open", payload: { marchId: r.march.id, targetVillageVersion: r.report.targetVillageVersion, plan: UNPLANNED_ATTACK_PLAN },
+  }).receipt.payload.battle!;
+  const deadline = Date.parse(battle.openedAt) - START + 180_000;
+  for (const [index, building] of (["timber", "warehouse", "warehouse"] as const).entries()) {
+    issue(r.store, r.rival, "build-" + index, { type: "village.build.queue", payload: { villageId, building } });
+  }
+  r.advance(deadline - 1);
+  assert.equal(view().waitingConstructionJobs.length, 3);
+  assert.deepEqual(view().constructionJobs, []);
+  assert.deepEqual(r.store.getSnapshot(r.player).waitingConstructionJobs, []);
+  r.advance(deadline);
+  assert.equal(view().constructionJobs[0]?.targetLevel, 2);
+  assert.equal(view().constructionJobs[0].startedAt, iso(deadline));
+  r.advance(deadline + HOUR);
+  assert.deepEqual(view().constructionJobs, []);
+  assert.deepEqual(view().waitingConstructionJobs.map(j => j.targetLevel), [9, 3]);
+});
+
+test("warehouse recovery respects request time, payment, prerequisites and banked loot", (t) => {
+  let at = 0;
+  const store = new SharedWorldStore(":memory:", { now: () => new Date(START + at) });
+  t.after(() => store.close());
+  const view = store.getSnapshot(store.linkRobloxPlayer({ robloxUserId: 847001, displayName: "Builder" }).player);
+  const [poor, later, locked, banked] = view.world.villages;
+  const price = buildingCost("warehouse", 1);
+  const funded = Math.ceil(price.stone * HOUR / productionPerHour(1));
+  for (const v of [poor, later, locked, banked]) {
+    const levels = { ...v.buildings, timber: 8, wall: 7, hq: 2, warehouse: 1, quarry: 1, iron: 1 };
+    // Banked loot can already cover the over-cap ingredient while
+    // ordinary production is still working on the rest of the bill.
+    const stone = v === banked ? buildingCost("timber", 8).stone : 0;
+    store.db.prepare("UPDATE local_villages SET resources_json = ?, buildings_json = ? WHERE id = ?")
+      .run(JSON.stringify({ wood: 0, stone, iron: 0 }), JSON.stringify(levels), v.id);
+    for (const building of [v === locked ? "wall" : "timber", "warehouse"] as const)
+      assert.equal(store.queueVillageBuild(view.world.id, v.id, building).type, "command.accepted");
+    if (v === locked) store.db.prepare("UPDATE local_villages SET buildings_json = ? WHERE id = ?")
+      .run(JSON.stringify({ ...levels, hq: 1 }), v.id);
+  }
+  // A restored save can have a request later than its last economy timestamp.
+  store.db.prepare("UPDATE local_construction_jobs SET started_at = ? WHERE village_id = ? AND building = 'warehouse'")
+    .run(iso(funded + 1), later.id);
+  at = funded - 1;
+  store.materializeDueJobs();
+  assert.equal(jobs(store, poor.id)[1].status, "waiting");
+  at = funded;
+  store.materializeDueJobs();
+  assert.equal(jobs(store, poor.id)[1].started_at, iso(funded));
+  assert.equal(jobs(store, later.id)[1].status, "waiting");
+  at += HOUR;
+  store.materializeDueJobs();
+  assert.equal(jobs(store, later.id)[1].started_at, iso(funded + 1));
+  for (const v of [locked, banked]) assert.deepEqual(jobs(store, v.id).map(j => j.status), ["waiting", "waiting"]);
+});
+
+test("loot arriving with crew release pays the original head before warehouse recovery", (t) => {
+  const r = raid(t, 20);
+  const villageId = r.fromVillageId;
+  r.advance(Date.parse(r.march.arrivesAt) - START + r.store.autoResolveMs);
+  const view = () => r.store.getSnapshot(r.player);
+  const home = view().world.villages.find(v => v.id === villageId)!;
+  const returning = view().marches.find(m => m.id === r.march.id)!;
+  const cap = storageCapacity(1);
+  const bill = buildingCost("barracks", 6);
+  assert.ok(bill.wood > cap && bill.wood <= cap - buildingCost("farm", 1).wood + returning.loot.wood);
+  r.store.db.prepare("UPDATE local_villages SET buildings_json = ?, resources_json = ? WHERE id = ?")
+    .run(JSON.stringify({ ...home.buildings, barracks: 6 }), JSON.stringify({ wood: cap, stone: cap, iron: cap }), villageId);
+  for (const building of ["farm", "barracks", "warehouse"] as const)
+    issue(r.store, r.player, building, { type: "village.build.queue", payload: { villageId, building } });
+  r.store.db.prepare("UPDATE local_construction_jobs SET completes_at = ? WHERE village_id = ? AND status = 'queued'")
+    .run(returning.arrivesAt, villageId);
+  r.advance(Date.parse(returning.arrivesAt) - START);
+  const delivered = view();
+  assert.equal(delivered.constructionJobs[0].building, "barracks");
+  assert.equal(delivered.constructionJobs[0].startedAt, returning.arrivesAt);
+  assert.deepEqual(delivered.waitingConstructionJobs.map(j => j.building), ["warehouse"]);
+});
 
 test("returned loot funds the waiting job at delivery, even if production alone could not yet pay", (t) => {
   const r = raid(t, 20);
@@ -190,6 +440,10 @@ test("impossible thresholds do not stall other villages or bypass prerequisites"
   assert.equal(jobs(store, ready.id)[0].status, "complete");
   for (const v of [idle, full, locked]) assert.equal(jobs(store, v.id)[0].status, "waiting");
   assert.deepEqual(store.materializeDueJobs(), []);
+
+  // A different building can still lift the cap blocking the camp.
+  assert.equal(store.queueVillageBuild(world.id, full.id, "warehouse").type, "command.accepted");
+  assert.deepEqual(jobs(store, full.id).map((job) => job.status), ["waiting", "queued"]);
 });
 
 test("at an exact tie the siege resolves before a newly funded order can move stock", (t) => {

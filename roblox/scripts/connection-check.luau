@@ -134,6 +134,7 @@ local function bannerClient(now: () -> number)
 	-- Parse the full declaration even when a new local story needs a
 	-- second line. A truncated table makes this fixture invalid Luau.
 	local initial = assert(string.match(client, "local invitation = %b{}"))
+		.. "\n" .. assert(string.match(client, "local doorRevision = %d+"))
 	local ready = assert(string.match(client, "invitation%.ready = function%(%).-\nend"))
 	local availability = assert(string.match(client, "local function refreshLocalPromptAvailability%(%).-\nend"))
 	local refresh = assert(string.match(client, "local function refreshBattleCall%(%).-\nend"))

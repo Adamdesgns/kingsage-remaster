@@ -177,6 +177,38 @@ test("a wall upgrade completed during battle survives the siege's frozen wall da
   } finally { w.close(); }
 });
 
+for (const timing of ["before", "during"] as const) test(`a wall order placed ${timing} a siege blocks paying for its level twice after damage`, () => {
+  const w = world();
+  try {
+    // The existing target can equal or exceed what an order based on
+    // the damaged wall would buy. Neither should cost another payment.
+    const standing = timing === "before" ? 1 : 2;
+    w.setVillage(w.a.id, { army: { ram: 80 } });
+    w.setVillage(w.d.id, { buildings: { wall: standing, hq: 2 } });
+    const wall = { type: "village.build.queue", payload: { villageId: w.d.id, building: "wall" } } as const;
+    const order = () => w.accepted(w.defender, wall).constructionJob;
+    const paid = timing === "before" && order();
+    const battle = w.openBattle({ ram: 80 });
+    const first = paid || order();
+    w.accepted(w.attacker, { type: "battle.resolve", payload: { battleId: battle.id } });
+    const damaged = w.own(w.defender);
+    assert.equal(damaged.buildings.wall, 0);
+    assert.equal(first.targetLevel, standing + 1);
+    const retry = w.command(w.defender, wall);
+    assert.equal(retry.type, "command.rejected");
+    assert.match(retry.payload.message, /finish/i);
+    assert.deepEqual(w.own(w.defender).resources, damaged.resources);
+    const view = w.store.getSnapshot(w.defender);
+    assert.deepEqual(view.villageEconomy[0].buildQuotes.wall, { code: "INVALID_COMMAND", problem: retry.payload.message });
+    assert.deepEqual(view.constructionJobs.map((j) => j.id), [first.id]);
+    assert.deepEqual(view.waitingConstructionJobs, []);
+    w.accepted(w.defender, { type: "village.build.queue", payload: { villageId: w.d.id, building: "timber" } });
+    w.advance(501);
+    assert.equal(w.own(w.defender).buildings.wall, standing + 1);
+    assert.equal(order().targetLevel, standing + 2, "a fresh upgrade remains available after the damaged project completes");
+  } finally { w.close(); }
+});
+
 for (const eliminated of [false, true]) test(`returning armies never reinforce a captured home (${eliminated ? "eliminated" : "another holding remains"})`, () => {
   const w = world();
   try {

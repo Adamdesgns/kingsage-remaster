@@ -40,7 +40,7 @@ local function pixels(value: any, parent: any)
 end
 
 local function instance(class: string): any
-	local props = { ClassName = class, ZIndex = 1, children = {}, attributes = {}, Activated = signal(), Triggered = signal(),
+	local props = { ClassName = class, ZIndex = 1, children = {}, attributes = {}, Activated = signal(), Triggered = signal(), PromptButtonHoldBegan = signal(),
 		CanvasPosition = { X = 0, Y = 0 }, ScrollingEnabled = true, InputBegan = signal() }
 	local object = {}
 	local changed = {}
@@ -200,7 +200,7 @@ local function context(width: number, screen: any?): any
 	local camera = { ViewportSize = { X = width, Y = if screen then screen.height else 844 }, CameraType = "Scriptable" }
 	function camera:GetPropertyChangedSignal(name) assert(name == "ViewportSize"); return resized end
 	local input = { InputChanged = signal(), InputEnded = signal(), WindowFocusReleased = signal() }
-	local village = { id = "home", name = "Emberfall", kingdomId = "mine", army = { scout = 5 } }
+	local village = { id = "home", name = "Emberfall", kingdomId = "mine", army = { scout = 5 }, buildings = { barracks = 1 } }
 	local latest = { status = "online", snapshot = { world = { villages = { village } } } }
 	local detail = instance("Model")
 	detail:SetAttribute("VillageId", "home")
@@ -317,6 +317,7 @@ local function context(width: number, screen: any?): any
 			local building = instance("Model")
 			building:SetAttribute("VillageId", villageId or "home")
 			building:SetAttribute("Building", "barracks")
+			building:SetAttribute("Level", 1)
 			building.Parent = detail
 			local part = instance("Part")
 			part.Parent = building
@@ -918,7 +919,56 @@ lost.api.heartbeat()
 lost.flush()
 check("lost village ownership closes the practice table", lost.api.state().panel == nil and not lost.api.state().practice and not lost.api.state().inTable and lost.planner.hides == hides + 1)
 
+do
+	local ctx = context(390)
+	local action = ctx.buildPrompt("InteractPrompt")
+	assert(action.ActionText == "Upgrade to Lv 2")
+	action.PromptButtonHoldBegan:Fire()
+	ctx.snapshot.waitingConstructionJobs = { { villageId = "home", building = "barracks", targetLevel = 2 } }
+	local quotes = { barracks = { targetLevel = 3, cost = { wood = 113, stone = 135, iron = 90 } } }
+	ctx.snapshot.villageEconomy = { { villageId = "home", buildQuotes = quotes } }
+	ctx.api.refreshPrompts()
+	assert(action.ActionText == "Queue Lv 3" and action.ObjectText:find("113 wood", 1, true))
+	ctx.snapshot.villageEconomy[1].storageCapacity = 132
+	local stock = {wood=120,iron=130,stone=132}
+	ctx.snapshot.world.villages[1].resources = stock
+	ctx.api.refreshPrompts()
+	assert(action.ActionText:find("Over storage limit",1,true))
+	stock.stone=135
+	ctx.api.refreshPrompts()
+	check("the door compares the price with delivered stock as well as storage", action.ActionText == "Queue Lv 3")
+	action.Triggered:Fire()
+	ctx.flush()
+	check("an upgrade cannot become a more expensive order during a hold", #ctx.sent == 0)
+	action.PromptButtonHoldBegan:Fire()
+	action.Triggered:Fire()
+	ctx.flush()
+	check("the next deliberate hold asks for the newly displayed level", #ctx.sent == 1 and ctx.sent[1].expectedLevel == 3)
+	action.PromptButtonHoldBegan:Fire()
+	action.Triggered:Fire()
+	quotes.barracks = { problem = "Queue full" }
+	ctx.api.refreshPrompts()
+	ctx.flush()
+	check("an unavailable quote cancels a delayed door order", not action.Enabled and #ctx.sent == 1)
+end
+
 for _, name in { "RecruitPrompt", "InteractPrompt" } do
+	local delayed = context(390)
+	local door = delayed.buildPrompt(name)
+	door.PromptButtonHoldBegan:Fire()
+	door.Triggered:Fire()
+	delayed.setStatus("offline")
+	delayed.api.refreshPrompts()
+	delayed.setStatus("online")
+	delayed.api.refreshPrompts()
+	delayed.flush()
+	door.Triggered:Fire()
+	delayed.flush()
+	check(name .. " never carries a hold or tap through an outage", #delayed.sent == 0)
+	door.PromptButtonHoldBegan:Fire()
+	door.Triggered:Fire()
+	delayed.flush()
+	check(name .. " permits a fresh hold after recovery", #delayed.sent == 1)
 	local live = context(390)
 	local action = live.buildPrompt(name)
 	live.respond({ ok = true })

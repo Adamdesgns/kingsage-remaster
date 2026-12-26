@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { GAME_CONTRACT_VERSION } from "../../packages/game-core/src/contracts.ts";
-import { TROOP_ORDER, TROOPS } from "../../packages/game-core/src/economy.ts";
+import { buildingCost, TROOP_ORDER, TROOPS } from "../../packages/game-core/src/economy.ts";
 import { createWorldHttpServer } from "../src/http.ts";
 import { SharedWorldStore } from "../src/store.ts";
 
@@ -65,6 +65,8 @@ test("session founds once, state returns the founded village, duplicate command 
     const village = snapshot.world.villages.find((entry: any) => entry.kingdomId === identity.kingdomId);
     assert.ok(village, "founded village present");
     const woodBefore = village.resources.wood;
+    const quote = snapshot.villageEconomy.find((entry: any) => entry.villageId === village.id).buildQuotes.timber;
+    assert.deepEqual(quote, { targetLevel: village.buildings.timber + 1, cost: buildingCost("timber", village.buildings.timber) });
 
     const command = {
       robloxUserId: 42,
@@ -86,7 +88,9 @@ test("session founds once, state returns the founded village, duplicate command 
     const afterBody = await after.json() as { states: Record<string, any> };
     const afterVillage = afterBody.states["42"].world.villages.find((entry: any) => entry.id === village.id);
     const woodSpent = woodBefore - afterVillage.resources.wood;
-    assert.ok(woodSpent > 0, `exactly one charge expected, wood spent: ${woodSpent}`);
+    assert.equal(woodSpent, quote.cost.wood);
+    const next = afterBody.states["42"].villageEconomy.find((entry: any) => entry.villageId === village.id).buildQuotes.timber;
+    assert.deepEqual(next, { targetLevel: quote.targetLevel + 1, cost: buildingCost("timber", quote.targetLevel) });
     // One queue entry, not two: a second identical POST must not have queued again.
     const jobs = afterBody.states["42"].constructionJobs ?? afterBody.states["42"].queues?.construction ?? null;
     if (jobs) {

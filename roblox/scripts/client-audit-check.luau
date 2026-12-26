@@ -209,18 +209,155 @@ local env = {
 	Instance = { new = instance }, Enum = enum, UDim = { new = dim }, UDim2 = { new = dim2 },
 	Color3 = { fromRGB = function(...) return { ... } end, new = function(...) return { ... } end },
 	Buildings = Buildings, latest = latest, panelRows = {},
+	TimeUtil = { isoToEpoch = function(v) return tonumber(v) end },
+	Vector2 = {new = function(x,y) return {X=x,Y=y} end},
+	inTableView = true, activeTab = "village", tablePanel = instance("Frame"),
+	myVillage = function(id) return if id == village.id then village else nil end,
 	MarchBriefing = load(fs.readFile("roblox/src/shared/MarchBriefing.luau"), {}),
 	invokeQueue = function(request) table.insert(requests, request) end,
 	buildTablePanel = function() end, myKingdomId = function() return "mine" end,
 	musterCount = function() return 0, 0 end, attackPlan = Buildings.defaultAttackPlan(), rideWithNobles = false,
 	armySummary = function() return "No troops" end, ageText = function() return "2m ago" end,
 }
+do
+	local pending, sent = nil, 0
+	local issue = load(between(client, "local connectionRevision = 0", "-- ---- war-table row helpers") .. [[
+return function(panel)
+	tablePanel = panel
+	invokeQueue({ kind = "build", building = "timber", villageId = "holding-50", expectedLevel = 21 })
+	return function() tablePanel = nil end
+end]], {
+		latest = { status = "online", snapshot = latest.snapshot }, Buildings = Buildings, myVillage = env.myVillage,
+		task = { spawn = function(fn) pending = fn end }, inTableView = true, activeTab = "village",
+		queueCommand = { InvokeServer = function() sent += 1; return {ok = true, message = "OK"} end },
+		toast = function() end,
+	})
+	local close = issue(env.tablePanel)
+	close()
+	pending()
+	issue(env.tablePanel)
+	latest.snapshot.waitingConstructionJobs = {{villageId = village.id, building = "timber", targetLevel = 21}}
+	pending()
+	assert(sent == 0)
+	latest.snapshot.waitingConstructionJobs = nil
+	issue(env.tablePanel)
+	pending()
+	assert(sent == 1)
+	pass("scheduled build taps require the visible table and the original level")
+end
 local helpers = between(client, "local function makeLabel", "-- The world stays visually quiet")
 	.. between(client, "local function sectionHeader", "-- Every troop the report actually saw")
 	.. between(client, "local orders = {", "-- Defined down in the battle-view")
 	.. between(client, "local function scoutPowerText", "function buildTablePanel()")
 	.. "\nreturn { buildVillageTab = buildVillageTab, buildWarTab = buildWarTab, actionRow = actionRow, dualActionRow = dualActionRow, scoutPowerText = scoutPowerText }"
 local ui = load(helpers, env)
+
+-- Synthetic private state from build-queue-recovery.test.ts. A disabled
+-- row may explain a refusal, but must never send a purchase.
+if require("@lune/process").args[1] == "--quotes" then
+	local books = require("@lune/serde").decode("json", require("@lune/stdio").readToEnd())
+	local total, live, full, locked = 0, 0, 0, 0
+	for _, book in books do
+		local root = instance("ScrollingFrame")
+		root.Parent = env.tablePanel
+		table.clear(env.panelRows)
+		village.id, village.buildings, village.resources = book.id, book.buildings, book.resources
+		latest.snapshot = book.snapshot
+		ui.buildVillageTab(root, village, book.id)
+		local quotes = book.snapshot.villageEconomy[1].buildQuotes
+		for _, building in Buildings.ORDER do
+			local quote = assert(quotes[building])
+			local title = Buildings.displayName(building) .. "  Lv " .. book.buildings[building]
+			local row = findText(root, title)
+			if quote.problem then
+				assert(row.Name == "Note" and row.Text:find(quote.problem,1,true))
+				if quote.code == "QUEUE_FULL" then full += 1 end
+				if quote.code == "PREREQUISITE_MISSING" then locked += 1 end
+			else
+				local c = quote.cost
+				assert(row.Text:find(string.format("Wood %d · Stone %d · Iron %d",c.wood,c.stone,c.iron),1,true))
+				local buy = buttonIn(row.Parent)
+				assert(buy.Text:match("Lv (%d+)$") == tostring(quote.targetLevel))
+				table.clear(requests)
+				buy.Activated.callback()
+				local intent = requests[1]
+				assert(#requests == 1 and intent.kind == "build" and intent.villageId == book.id
+					and intent.building == building and intent.expectedLevel == quote.targetLevel and not intent.cost)
+				live += 1
+			end
+			total += 1
+		end
+		root:Destroy()
+	end
+	assert(live>0 and full>0 and locked>0)
+	print(string.format("PASS  %d owner construction rows, %d available, %d full, %d prerequisites",total,live,full,locked))
+	return
+end
+
+do
+	local book = latest.snapshot
+	local cost = {wood=1281,stone=1538,iron=1025}
+	local warehouse = { targetLevel=2, cost={wood=87,stone=73,iron=58} }
+	local ledger = { timber={targetLevel=9,cost=cost}, warehouse=warehouse }
+	local oldLevels = village.buildings
+	village.buildings = { timber=8,warehouse=1 }
+	village.resources = { wood=1464,stone=1464,iron=1464 }
+	local localBook = {villageId=village.id,storageCapacity=1464,buildQuotes=ledger}
+	book.villageEconomy = { {villageId="other",storageCapacity=99999}, localBook }
+	local function page()
+		local root=instance("ScrollingFrame")
+		root.Parent=env.tablePanel
+		root.AbsolutePosition,root.CanvasPosition={Y=60},{Y=0}
+		root.AbsoluteCanvasSize,root.AbsoluteSize={Y=1200},{Y=426}
+		ui.buildVillageTab(root,village,village.id)
+		return root
+	end
+	local function no(root,fragment)
+		for _,node in descendants(root) do
+			assert(not node.Text or not node.Text:find(fragment,1,true),fragment)
+		end
+	end
+	local root=page()
+	assert(findText(root,"Timber Camp  Lv 8").Text:find("Storage stops at 1464 stone",1,true))
+	village.resources.stone=1538
+	no(page(),"Storage stops")
+	village.resources.stone=1464
+	local order = {villageId=village.id,building="timber",targetLevel=9,cost=cost,position=1}
+	book.waitingConstructionJobs = {order,{villageId="other",building="warehouse",targetLevel=20,position=2}}
+	ledger.timber = {targetLevel=10,cost={wood=1922,stone=2307,iron=1538}}
+	root=page()
+	local read = findText(root,"Review Warehouse")
+	local row = findText(root,"Warehouse  Lv 1")
+	row.Parent.AbsolutePosition={Y=624}
+	local before = #requests
+	read.Activated.callback()
+	assert(root.CanvasPosition.Y==556 and #requests==before)
+	root.Parent=nil
+	root.CanvasPosition={Y=0}
+	read.Activated.callback()
+	assert(root.CanvasPosition.Y==0 and #requests==before)
+	local queued = {villageId=village.id,building="warehouse",targetLevel=2,cost=warehouse.cost,position=2}
+	book.waitingConstructionJobs={order,queued}
+	ledger.warehouse={targetLevel=3,cost={wood=126,stone=105,iron=84}}
+	root=page()
+	assert(findText(root,"Warehouse Lv 2 can go first"))
+	no(root,"Review Warehouse")
+	book.waitingConstructionJobs={order}
+	book.constructionJobs={queued}
+	root=page()
+	assert(findText(root,"Check the limit again when Warehouse Lv 2 finishes."))
+	no(root,"Review Warehouse")
+	book.constructionJobs=nil
+	ledger.warehouse={problem="Queue full"}
+	root=page()
+	no(root,"Review Warehouse")
+	village.resources.stone=1538
+	no(page(),"Rowan")
+	book.waitingConstructionJobs,book.villageEconomy=nil,nil
+	village.buildings,village.resources=oldLevels,nil
+	table.clear(env.panelRows)
+	pass("Rowan reads this holding only, accounts for over-cap stock and leads to a price without spending")
+end
 
 for _, batch in { 1, 5, 25 } do
 	local root = instance("ScrollingFrame")
@@ -242,14 +379,34 @@ pass("x1/x5/x25 cavalry rows name actual consumed soldiers and horses; callbacks
 
 do
 	local root = instance("ScrollingFrame")
-	local pending = { id = "test-2", villageId = village.id, building = "timber", targetLevel = 22 }
-	latest.snapshot.constructionJobs = { { villageId = village.id, building = "timber", targetLevel = 21 } }
+	root.Parent = env.tablePanel
+	local pending = { id = "test-2", villageId = village.id, building = "timber", targetLevel = 22,
+		position = 2, cost = { wood = 200, stone = 300, iron = 155 } }
+	village.resources = { wood = 199, stone = 400, iron = 150 }
+	latest.snapshot.constructionJobs = { { villageId = village.id, building = "timber", targetLevel = 21, completesAt = "728" } }
+	local quotes = { timber = { targetLevel = 23, cost = { wood = 777, stone = 88, iron = 99 } },
+		hq = { problem = "No room for another floor." } }
+	latest.snapshot.villageEconomy = { { villageId = "other", buildQuotes = {} }, { villageId = village.id, buildQuotes = quotes } }
 	latest.snapshot.waitingConstructionJobs = { pending, { villageId = "other", building = "timber", targetLevel = 99 } }
 	ui.buildVillageTab(root, village, village.id)
-	local row = findText(root, "Timber Camp")
-	assert(row.Text:find("Lv 20") and row.Text:find("2 orders") and row.Text:find("Lv 22") and not row.Text:find("99"))
-	assert(buttonIn(row.Parent).Text == "Queue")
-	latest.snapshot.constructionJobs, latest.snapshot.waitingConstructionJobs = nil, nil
+	assert(findText(root, "Paid · Timber Camp Lv 21") and env.panelRows[1].completesAt == 728)
+	local waiting = findText(root, "Waiting · Timber Camp Lv 22")
+	assert(waiting.Text:find("Wood 200") and waiting.Text:find("Still need 1 wood, 5 iron") and #env.panelRows == 1)
+	assert(findText(root, "No room for another floor.").Name == "Note")
+	local row = findText(root, "Timber Camp  Lv 20")
+	assert(row.Text:find("Lv 20") and row.Text:find("2 orders") and row.Text:find("Lv 22") and not row.Text:find("Lv 99"))
+	local button = buttonIn(row.Parent)
+	assert(button.Text == "Queue Lv 23" and row.Text:find("Wood 777"))
+	local count = #requests
+	button.Activated.callback()
+	assert(#requests == count+1 and requests[#requests].expectedLevel == 23 and requests[#requests].villageId == village.id)
+	quotes.timber.targetLevel = 24
+	button.Activated.callback()
+	quotes.timber.targetLevel = 23
+	root.Parent = nil
+	button.Activated.callback()
+	assert(#requests == count+1, "stale build was sent")
+	latest.snapshot.constructionJobs, latest.snapshot.waitingConstructionJobs, latest.snapshot.villageEconomy = nil, nil, nil
 	pass("construction rows show the last ordered level only for this holding")
 end
 -- The actual row constructors must reserve full-width wrapping text above

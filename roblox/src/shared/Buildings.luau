@@ -27,6 +27,55 @@ Buildings.NAMES = {
 	market = "Market",
 } :: { [string]: string }
 
+-- The realm prices the standing level plus the number of unfinished
+-- orders for this building. A damaged rampart can have a higher target
+-- outstanding. Never offer to pay twice for a level already covered.
+function Buildings.buildOffer(snapshot: any, village: any, building: string): (number?, number, number, any)
+	local standing = village and village.buildings and village.buildings[building]
+	if not snapshot or not Buildings.NAMES[building] or type(standing) ~= "number" then return nil, 0, 0, nil end
+	local count, highest = 0, standing
+	for _, list in { snapshot.constructionJobs or {}, snapshot.waitingConstructionJobs or {} } do
+		for _, job in list do
+			if job.villageId == village.id and job.building == building then
+				count += 1
+				highest = math.max(highest, job.targetLevel)
+			end
+		end
+	end
+	local nextLevel = standing + count + 1
+	-- Older snapshots have no prices. Never guess a price or use a
+	-- different village's quote, even if it happens to match the level.
+	for _, economy in snapshot.villageEconomy or {} do
+		if economy.villageId == village.id and economy.buildQuotes then
+			local quote = economy.buildQuotes[building]
+			if quote and quote.problem then return nil, count, highest, quote end
+			if not quote or quote.targetLevel ~= nextLevel or not quote.cost or nextLevel <= highest then
+				return nil, count, highest, nil
+			end
+			return nextLevel, count, highest, quote
+		end
+	end
+	return if nextLevel > highest then nextLevel else nil, count, highest, nil
+end
+
+-- Passive income stops at the warehouse limit. A delivery can legally
+-- leave more than that in stock, so compare both before giving advice.
+function Buildings.storageGap(snapshot: any, village: any, cost: any): string?
+	if not cost or not village.resources then return nil end
+	for _, economy in snapshot.villageEconomy or {} do
+		if economy.villageId ~= village.id or type(economy.storageCapacity) ~= "number" then continue end
+		local cap = economy.storageCapacity
+		for _, kind in { "wood", "stone", "iron" } do
+			local stock, bill = village.resources[kind], cost[kind]
+			if type(stock) == "number" and type(bill) == "number" and bill > cap and bill > stock then
+				return string.format("Storage stops at %d %s. This needs %d.",cap,kind,bill)
+			end
+		end
+		break
+	end
+	return nil
+end
+
 -- Mirrors game-core's TROOP_ORDER (economy.ts). Scout reports and any other
 -- army display walk this, so every list of troops reads the same way.
 Buildings.TROOP_ORDER = {

@@ -179,12 +179,49 @@ end
 local invitation = { ready = function(): boolean return false end, stitch = nil :: ((Model, any?) -> boolean)?, oar = nil :: ProximityPrompt?,
 	bell = nil :: ProximityPrompt?, dawn = nil :: { prompt: ProximityPrompt, expires: number }? }
 
+-- A hold and its scheduled order both expire when walking controls
+-- lose authority, even if the very same door is available on return.
+local doorRevision = 0
+local function offerAtDoor(prompt: ProximityPrompt)
+	local structure = prompt.Parent
+	local lot = structure and structure.Parent
+	local id = lot and lot:GetAttribute("VillageId")
+	local building = lot and lot:GetAttribute("Building")
+	local root = ownerDetailRoot(prompt)
+	-- Owner detail can arrive before the first snapshot or village lookup.
+	local village = latest.snapshot and root and type(id) == "string" and id == root:GetAttribute("VillageId")
+		and myVillage and myVillage(id)
+	local level = lot and lot:GetAttribute("Level")
+	if not village or not village.buildings or type(building) ~= "string" or village.buildings[building] ~= level then
+		prompt.Enabled = false
+		prompt:SetAttribute("OfferLevel", nil)
+		return
+	end
+	local target, count, _, quote = Buildings.buildOffer(latest.snapshot,village,building)
+	prompt:SetAttribute("OfferLevel", target)
+	if not target then prompt.Enabled = false; return end
+	prompt.ActionText = (if count > 0 then "Queue Lv " elseif level == 0 then "Build Lv " else "Upgrade to Lv ") .. target
+	local cost = quote and quote.cost
+	if Buildings.storageGap(latest.snapshot,village,cost) then prompt.ActionText ..= " · Over storage limit" end
+	prompt.ObjectText = Buildings.displayName(building) .. (if cost then
+		string.format(" · %d wood · %d stone · %d iron",cost.wood,cost.stone,cost.iron) else "")
+end
+
 local function hookLocalPrompt(prompt: ProximityPrompt)
 	prompt.Enabled = latest.status == "online" and not latest.outdated and not inTableView
 	-- The same local story listener handles owner and streamed public prompts.
 	if prompt.Name == "MeetMerlin" or prompt.Name == "TrainDefense" or prompt.Name == "ReadBell" then
 		prompt.Enabled = invitation.ready()
 		return
+	end
+	local heldLevel: number? = nil
+	local heldRevision: number? = nil
+	if prompt.Name == "InteractPrompt" then offerAtDoor(prompt) end
+	if prompt.Name == "InteractPrompt" or prompt.Name == "RecruitPrompt" then
+		prompt.PromptButtonHoldBegan:Connect(function()
+			heldRevision = doorRevision
+			heldLevel = prompt:GetAttribute("OfferLevel")
+		end)
 	end
 	local function currentOwner(): Model?
 		if not prompt.Enabled or latest.status ~= "online" or latest.outdated or inTableView then return nil end
@@ -210,6 +247,8 @@ local function hookLocalPrompt(prompt: ProximityPrompt)
 			return
 		end
 
+		if latest.sessionError or (heldRevision and heldRevision ~= doorRevision) then return end
+		local revision = doorRevision
 		local structure = prompt.Parent
 		local buildingModel = structure and structure.Parent
 		if not buildingModel or not buildingModel:IsA("Model") then
@@ -222,7 +261,9 @@ local function hookLocalPrompt(prompt: ProximityPrompt)
 		end
 		local request: any
 		if prompt.Name == "InteractPrompt" then
-			request = { kind = "build", villageId = villageId, building = building }
+			local level = prompt:GetAttribute("OfferLevel")
+			if not level or (heldLevel and heldLevel ~= level) then return end
+			request = { kind = "build", villageId = villageId, building = building, expectedLevel = level }
 		elseif prompt.Name == "RecruitPrompt" then
 			request = {
 				kind = "recruit",
@@ -234,7 +275,9 @@ local function hookLocalPrompt(prompt: ProximityPrompt)
 			return
 		end
 		task.spawn(function()
-			if currentOwner() ~= root then return end
+			if revision ~= doorRevision or latest.sessionError or currentOwner() ~= root then return end
+			if request.kind == "build" and (request.expectedLevel ~= prompt:GetAttribute("OfferLevel")
+				or request.expectedLevel ~= Buildings.buildOffer(latest.snapshot, myVillage(villageId), building)) then return end
 			local ok, result = pcall(function()
 				return queueCommand:InvokeServer(request)
 			end)
@@ -248,6 +291,7 @@ end
 
 local function refreshLocalPromptAvailability()
 	local enabled = latest.status == "online" and not latest.outdated and not inTableView
+	if not enabled or latest.sessionError then doorRevision += 1 end
 	local offered = invitation.ready()
 	if not offered then invitation.dawn = nil end
 	for _, detail in localDetails do
@@ -260,6 +304,7 @@ local function refreshLocalPromptAvailability()
 				end
 				local story = descendant.Name == "MeetMerlin" or descendant.Name == "TrainDefense" or descendant.Name == "ReadBell"
 				descendant.Enabled = (if story then offered else enabled) and not MerlinCouncil.holds(descendant)
+				if descendant.Name == "InteractPrompt" then offerAtDoor(descendant) end
 			end
 		end
 	end
@@ -1066,11 +1111,15 @@ end
 local connectionRevision = 0
 local function invokeQueue(request: { [string]: any }, accepted: (() -> ())?)
 	local revision = connectionRevision
+	local issuedFrom = tablePanel
 	task.spawn(function()
 		if revision ~= connectionRevision or latest.status ~= "online" or latest.outdated then
 			toast("Connection changed. Review the order again.", false)
 			return
 		end
+		if request.kind == "build" and (not issuedFrom or issuedFrom ~= tablePanel or not inTableView
+			or activeTab ~= "village" or latest.sessionError or request.expectedLevel ~=
+				Buildings.buildOffer(latest.snapshot, myVillage(request.villageId), request.building)) then return end
 		local ok, result = pcall(function()
 			return queueCommand:InvokeServer(request)
 		end)
@@ -1268,33 +1317,86 @@ local function buildVillageTab(scroll: ScrollingFrame, village: any, villageId: 
 	if horsesMax > 0 then
 		sectionHeader(scroll, 0, string.format("HORSES  ·  %d / %d", horses, horsesMax))
 		noteRow(scroll, 0, if horses >= horsesMax
-			then "The stable is full. Every hour from here is breeding wasted — spend them on cavalry, or sell them."
+			then "The stable is full. Training cavalry makes room for new horses."
 			else "Bred at the Stable, never bought. A Crusader is a Berserker plus a horse; a Black Knight is a Templar plus a horse.", 44)
 	end
 
-	local queued: { [string]: number } = {}
-	local targets: { [string]: number } = {}
 	local snapshot = latest.snapshot
-	for _, list in { snapshot.constructionJobs or {}, snapshot.waitingConstructionJobs or {} } do
-		for _, job in list do
-			if job.villageId == villageId then
-				local key = job.building
-				queued[key] = (queued[key] or 0) + 1
-				targets[key] = math.max(targets[key] or 0, job.targetLevel)
+	sectionHeader(scroll, -5, "CONSTRUCTION")
+	local warehouseRow: Frame? = nil
+	local expanding, planned = nil, nil
+	for _, job in snapshot.constructionJobs or {} do
+		if job.villageId == villageId then
+			if job.building == "warehouse" then expanding = job.targetLevel end
+			countdownRow(scroll, -4, string.format("Paid · %s Lv %d", Buildings.displayName(job.building), job.targetLevel),
+				TimeUtil.isoToEpoch(job.completesAt))
+		end
+	end
+	local first = nil
+	for _, job in snapshot.waitingConstructionJobs or {} do
+		if job.villageId ~= villageId or not job.cost then continue end
+		if not first or job.position < first.position then first = job end
+		if job.building == "warehouse" and (not planned or job.position < planned.position) then planned = job end
+	end
+	if first then
+		local short = {}
+		for _, key in { "wood", "stone", "iron" } do
+			local stock = village.resources and village.resources[key]
+			if stock and stock < first.cost[key] then table.insert(short, (first.cost[key]-stock) .. " " .. key) end
+		end
+		local balance = if #short > 0 then "\nStill need " .. table.concat(short, ", ") .. "." else ""
+		noteRow(scroll, -3, string.format("Waiting · %s Lv %d\n%s%s", Buildings.displayName(first.building),
+			first.targetLevel, recruitCostText(first, 1), balance))
+		local gap = Buildings.storageGap(snapshot,village,first.cost)
+		if gap then
+			local advice = "Rowan · " .. gap .. "\n"
+			local _, _, _, quote = Buildings.buildOffer(snapshot,village,"warehouse")
+			if expanding then
+				noteRow(scroll,-2,advice .. string.format("Check the limit again when Warehouse Lv %d finishes.",expanding))
+			elseif first.building == "warehouse" or (planned and Buildings.storageGap(snapshot,village,planned.cost)) then
+				noteRow(scroll,-2,advice .. "Production alone cannot cover the warehouse bill. Check returning supplies.")
+			elseif planned then
+				noteRow(scroll,-2,advice .. string.format("Warehouse Lv %d can go first once the crew and supplies are free.",planned.targetLevel))
+			elseif quote and quote.cost and not Buildings.storageGap(snapshot,village,quote.cost) then
+				actionRow(scroll,-2,advice .. "Check the price of more storage.", "Review Warehouse",
+					Color3.fromRGB(62,77,109),function()
+						local row = warehouseRow
+						if not row or not tablePanel or row.Parent ~= scroll or scroll.Parent ~= tablePanel
+							or not inTableView or activeTab ~= "village" or not myVillage(villageId) then return end
+						local y = scroll.CanvasPosition.Y + row.AbsolutePosition.Y - scroll.AbsolutePosition.Y - 8
+						local limit = math.max(0,scroll.AbsoluteCanvasSize.Y-scroll.AbsoluteSize.Y)
+						scroll.CanvasPosition = Vector2.new(0,math.clamp(y,0,limit))
+					end)
+			else
+				noteRow(scroll,-2,advice .. "Production alone cannot fill this order. Check storage and returning supplies.")
 			end
 		end
 	end
+	noteRow(scroll, -1, "Materials are charged when work starts. Waiting orders reserve no supplies.")
 	for index, building in Buildings.ORDER do
+		local target, count, highest, quote = Buildings.buildOffer(snapshot,village,building)
 		local level = tonumber(village.buildings and village.buildings[building]) or 0
 		local title = string.format("%s  Lv %d", Buildings.displayName(building), level)
-		local count = queued[building]
-		if count then
-			title ..= string.format(" → Lv %d · %d %s", targets[building], count, if count == 1 then "order" else "orders")
+		if count > 0 then
+			title ..= string.format(" → Lv %d · %d %s", highest, count, if count == 1 then "order" else "orders")
 		end
-		actionRow(scroll, index, title, if count then "Queue" else "Upgrade",
-			Color3.fromRGB(72, 112, 72), function()
-				invokeQueue({ kind = "build", villageId = villageId, building = building })
-			end)
+		if not target then
+			noteRow(scroll, index, title .. "\n" .. (if quote then quote.problem else "Check the latest orders."))
+			continue
+		end
+		if quote then
+			title ..= "\n" .. recruitCostText(quote, 1)
+			local gap = Buildings.storageGap(snapshot,village,quote.cost)
+			if gap then title ..= "\n" .. gap end
+		end
+		local verb = if count > 0 then "Queue" elseif level > 0 then "Upgrade to" else "Build"
+		local row = actionRow(scroll, index, title, verb .. " Lv " .. target, Color3.fromRGB(72, 112, 72), function()
+			if not tablePanel or scroll.Parent ~= tablePanel or not inTableView or activeTab ~= "village"
+				or latest.sessionError or (tableInfo and tableInfo.villageId and tableInfo.villageId ~= villageId) then return end
+			if target ~= Buildings.buildOffer(latest.snapshot, myVillage(villageId), building) then return end
+			invokeQueue({ kind = "build", villageId = villageId, building = building, expectedLevel = target })
+		end)
+		if building == "warehouse" then warehouseRow = row end
 	end
 
 	-- --- recruitment: the FULL roster, costed by the server's own catalog.
@@ -3501,6 +3603,13 @@ do
 		return module.start(RunService, workspace, localDetails, player, function()
 			return if viewingMarsh() and not MerlinCouncil.isOpen() then actingSnapshot else nil
 		end, require(keeper).warning, takeDawn)
+	end)
+	attach("TimberWork", function(module)
+		local keeper = script:FindFirstChild("MerlinActing") or script:WaitForChild("MerlinActing", 8)
+		if not keeper then return function() end end
+		return module.start(RunService, workspace, localDetails, player, function()
+			return actingSnapshot, not viewingMarsh() or MerlinCouncil.isOpen()
+		end, require(keeper).warning, nowServerSeconds, TimeUtil.isoToEpoch)
 	end)
 	attach("TomaWatch", function(module)
 		local keeper = script:FindFirstChild("MerlinActing") or script:WaitForChild("MerlinActing", 8)

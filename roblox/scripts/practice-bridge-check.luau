@@ -25,7 +25,7 @@ local function harness(response: any, options: any?): any
 	local statistics = { refetches = 0, guids = 0 }
 	local player = { Name = "Practitioner", UserId = 42 }
 	local identity = { robloxUserId = 42, kingdomId = "mine", outdated = options.outdated == true }
-	local snapshot = { world = { version = 37, villages = { { id = "owned", kingdomId = "mine" } } } }
+	local snapshot = { world = { version = 37, villages = { { id = "owned", kingdomId = "mine", buildings = { warehouse = 1 } } } } }
 	local api = {
 		postFull = function(path, body)
 			local entry = { path = path, body = body }
@@ -43,7 +43,7 @@ local function harness(response: any, options: any?): any
 		refetch = function() statistics.refetches += 1 end,
 	}, { __index = function(_, key) error("unexpected production session operation: " .. tostring(key)) end })
 	local modules = {
-		Buildings = {},
+		Buildings = require("../src/shared/Buildings"),
 		BattleConfig = setmetatable({}, { __index = function() error("practice consulted production battle rules") end }),
 		PracticeSiegeConfig = Config,
 		MarchBriefing = require("../src/shared/MarchBriefing"),

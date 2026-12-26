@@ -128,7 +128,10 @@ export type ResearchJob = {
   completesAt: string;
 };
 
+type BuildQuote = { targetLevel: number; cost: ResourceStock } | { code: string; problem: string };
+
 export type VillageEconomy = {
+  buildQuotes: Record<BuildingType, BuildQuote>;
   villageId: string;
   productionPerHour: ResourceStock;
   storageCapacity: number;
@@ -331,6 +334,28 @@ const TROOP_TYPES = TROOP_ORDER as readonly TroopType[];
  * whole evening of building.
  */
 export const BUILD_QUEUE_LIMIT = 10;
+
+// The private price list and the actual purchase must agree on the level,
+// cap and prerequisites. A quote promises neither a start nor a completion.
+function quoteBuild(buildings: BuildingLevels, pending: DbRow[], building: BuildingType): BuildQuote {
+  if (pending.length >= BUILD_QUEUE_LIMIT) {
+    return { code: "QUEUE_FULL", problem: `That village is already holding ${BUILD_QUEUE_LIMIT} construction orders.` };
+  }
+  const same = pending.filter((job) => job.building === building);
+  const level = buildings[building] + same.length;
+  // A ram can lower the standing level while an older order still targets
+  // the original height. Never resell that level or substitute a costlier one.
+  if (same.some((job) => Number(job.target_level) > level)) {
+    return { code: "INVALID_COMMAND", problem: `An earlier ${BUILDINGS[building].name} order covers this level. Let it finish first.` };
+  }
+  if (level >= BUILDINGS[building].maxLevel) {
+    return { code: "INVALID_COMMAND", problem: `${BUILDINGS[building].name} is already at its maximum level.` };
+  }
+  const problem = buildingRequirementProblem(building, buildings);
+  if (problem) return { code: "PREREQUISITE_MISSING", problem };
+  return { targetLevel: level + 1, cost: buildingCost(building, level) };
+}
+
 const RESOURCE_KINDS = ["wood", "stone", "iron"] as const;
 
 // Each millisecond adds the integer hourly rate in ticks. Queue forecasting
@@ -1048,7 +1073,7 @@ export class SharedWorldStore {
     // contract and expose only their queue position and price to the owner.
     const jobs: ConstructionJob[] = [];
     const waitingConstructionJobs: WaitingConstruction[] = [];
-    const positions = new Map<string, number>();
+    const byVillage = new Map<string, DbRow[]>();
     const construction = this.db.prepare(`
       SELECT id, village_id, building, target_level, started_at, completes_at, status
       FROM local_construction_jobs
@@ -1061,8 +1086,9 @@ export class SharedWorldStore {
       const building = String(row.building) as BuildingType;
       const targetLevel = Number(row.target_level);
       const order = { id: String(row.id), villageId, building, targetLevel };
-      const position = (positions.get(villageId) ?? 0) + 1;
-      positions.set(villageId, position);
+      const pending = byVillage.get(villageId) ?? [];
+      const position = pending.push(row);
+      byVillage.set(villageId, pending);
       if (row.status === "waiting") {
         waitingConstructionJobs.push({ ...order, position, cost: buildingCost(building, targetLevel - 1) });
       } else {
@@ -1117,7 +1143,7 @@ export class SharedWorldStore {
             : null,
         };
       }),
-      villageEconomy: fullWorld.villages.filter((village) => village.kingdomId === player.kingdomId).map((village) => this.readVillageEconomy(village)),
+      villageEconomy: fullWorld.villages.filter((village) => village.kingdomId === player.kingdomId).map((village) => this.readVillageEconomy(village, byVillage.get(village.id) ?? [])),
       constructionJobs: jobs,
       waitingConstructionJobs,
       recruitmentJobs: this.readRecruitmentJobs(worldId).filter((job) => fullWorld.villages.some((village) => village.id === job.villageId && village.kingdomId === player.kingdomId)),
@@ -1521,37 +1547,25 @@ export class SharedWorldStore {
     const pending = this.db.prepare(
       "SELECT building, target_level, status FROM local_construction_jobs WHERE village_id = ? AND status IN ('queued', 'waiting') ORDER BY rowid",
     ).all(villageId) as DbRow[];
-    if (pending.length >= BUILD_QUEUE_LIMIT) {
-      return this.reject(commandId, "QUEUE_FULL",
-        `That village is already holding ${BUILD_QUEUE_LIMIT} construction orders.`, currentVersion);
-    }
-
     const resources = parseJson<ResourceStock>(villageRow.resources_json);
     const buildings = parseJson<BuildingLevels>(villageRow.buildings_json);
-
-    // Stack on top of what is already queued. Two Timber Camp orders mean
-    // level 2 THEN level 3 - reading the standing level twice would silently
-    // throw the second upgrade away.
-    const alreadyQueued = pending.filter((job) => String(job.building) === building).length;
-    const currentLevel = buildings[building] + alreadyQueued;
-    if (currentLevel >= BUILDINGS[building].maxLevel) {
-      return this.reject(commandId, "INVALID_COMMAND",
-        `${BUILDINGS[building].name} is already at its maximum level.`, currentVersion);
-    }
-    const prerequisiteProblem = buildingRequirementProblem(building, buildings);
-    if (prerequisiteProblem) {
-      return this.reject(commandId, "PREREQUISITE_MISSING", prerequisiteProblem, currentVersion);
-    }
+    const quote = quoteBuild(buildings, pending, building);
+    if ("problem" in quote) return this.reject(commandId, quote.code, quote.problem, currentVersion);
+    const currentLevel = quote.targetLevel - 1;
+    const cost = quote.cost;
 
     // Resources are charged when a job STARTS, never when it is queued.
     // Adam's rule: line up what you want, and it goes ahead as production
     // covers it. Queueing is free; building is not.
     const runningJob = pending.some((job) => String(job.status) === "queued");
-    const canStartNow = !runningJob && !this.openBattleForVillage(villageId) && canAfford(resources, buildingCost(building, currentLevel));
+    // An idle crew can still have a lower level of this building waiting
+    // behind an unfunded order. Starting the higher level first would let
+    // that older job downgrade the completed building when the queue drains.
+    const canStartNow = currentLevel === buildings[building] && !runningJob
+      && !this.openBattleForVillage(villageId) && canAfford(resources, cost);
     const startedAt = this.now();
     let job: ConstructionJob;
     if (canStartNow) {
-      const cost = buildingCost(building, currentLevel);
       resources.wood -= cost.wood;
       resources.stone -= cost.stone;
       resources.iron -= cost.iron;
@@ -2485,6 +2499,29 @@ export class SharedWorldStore {
     return { type: "command.accepted", payload: { commandId: envelope.commandId, worldVersion, battle, march } };
   }
 
+  // Forecast and payment must choose the same order. Keep the head unless
+  // passive storage cannot supply a missing resource. Loot already banked
+  // above the cap counts. Only the first requested warehouse can unblock it.
+  private constructionCandidate(head: DbRow, levels: BuildingLevels, stock: ResourceStock, throughMs: number, allowBypass: boolean) {
+    const building = String(head.building) as BuildingType;
+    const requested = Date.parse(String(head.started_at));
+    if (requested > throughMs || buildingRequirementProblem(building, levels)) return;
+    const cost = buildingCost(building, Number(head.target_level) - 1);
+    const cap = storageCapacity(levels.warehouse);
+    if (!RESOURCE_KINDS.some(k => cost[k] > cap && stock[k] < cost[k])) {
+      return { job: head, cost, requested };
+    }
+    if (!allowBypass || building === "warehouse" || buildingRequirementProblem("warehouse", levels)) return;
+    const job = this.db.prepare(`
+      SELECT id, building, target_level, started_at FROM local_construction_jobs
+      WHERE village_id = ? AND status = 'waiting' AND building = 'warehouse' ORDER BY rowid LIMIT 1
+    `).get(String(head.village_id)) as DbRow | undefined;
+    if (!job || Number(job.target_level) !== levels.warehouse + 1) return;
+    const earliest = Math.max(requested, Date.parse(String(job.started_at)));
+    if (earliest > throughMs) return;
+    return { job, cost: buildingCost("warehouse", levels.warehouse), requested: earliest };
+  }
+
   /**
    * Start the next waiting construction job in a village, if it can be paid for.
    *
@@ -2497,7 +2534,7 @@ export class SharedWorldStore {
    * stacked upgrade pays the price of the level it builds, not the one that was
    * standing when it was queued.
    */
-  private startNextConstruction(villageId: string, at: Date): boolean {
+  private startNextConstruction(villageId: string, at: Date, allowBypass = true): boolean {
     // The battle has committed its opening stock. Already-paid work and new
     // arrivals still complete, but another job cannot spend those same stores.
     if (this.openBattleForVillage(villageId)) return false;
@@ -2506,10 +2543,10 @@ export class SharedWorldStore {
     ).get(villageId);
     if (running) return false;
 
-    const next = this.db.prepare(
-      "SELECT id, building, target_level, started_at FROM local_construction_jobs WHERE village_id = ? AND status = 'waiting' ORDER BY rowid LIMIT 1",
+    const head = this.db.prepare(
+      "SELECT id, village_id, building, target_level, started_at FROM local_construction_jobs WHERE village_id = ? AND status = 'waiting' ORDER BY rowid LIMIT 1",
     ).get(villageId) as DbRow | undefined;
-    if (!next || Date.parse(String(next.started_at)) > at.getTime()) return false;
+    if (!head) return false;
 
     // Bring income up to the moment the job would start. A queue catching up
     // after an offline day must be paid for with the resources the village had
@@ -2521,11 +2558,11 @@ export class SharedWorldStore {
 
     const resources = parseJson<ResourceStock>(villageRow.resources_json);
     const buildings = parseJson<BuildingLevels>(villageRow.buildings_json);
+    const candidate = this.constructionCandidate(head, buildings, resources, at.getTime(), allowBypass);
+    if (!candidate || !canAfford(resources, candidate.cost)) return false;
+    const { job: next, cost } = candidate;
     const building = String(next.building) as BuildingType;
-    if (buildingRequirementProblem(building, buildings)) return false;
     const fromLevel = Number(next.target_level) - 1;
-    const cost = buildingCost(building, fromLevel);
-    if (!canAfford(resources, cost)) return false;
 
     resources.wood -= cost.wood;
     resources.stone -= cost.stone;
@@ -2540,7 +2577,7 @@ export class SharedWorldStore {
   }
 
   /**
-   * Forecast only the head of each idle, unfrozen queue using its stored
+   * Forecast the next eligible job of each idle, unfrozen queue using its stored
    * economy timestamp. A completed building, incoming loot or siege payment
    * can change the answer. Recompute after each earlier event instead of
    * persisting a forecast or replaying a heartbeat for every missed second.
@@ -2564,17 +2601,17 @@ export class SharedWorldStore {
     let earliest = Infinity;
     const villageIds: string[] = [];
     for (const row of heads) {
-      const building = String(row.building) as BuildingType;
       const levels = parseJson<BuildingLevels>(row.buildings_json);
-      if (buildingRequirementProblem(building, levels)) continue;
-      const cost = buildingCost(building, Number(row.target_level) - 1);
-      const cap = storageCapacity(levels.warehouse);
       const resources = parseJson<ResourceStock>(row.resources_json);
+      const candidate = this.constructionCandidate(row, levels, resources, horizonMs, true);
+      if (!candidate) continue;
+      const { cost, requested } = candidate;
+      const cap = storageCapacity(levels.warehouse);
       const carry = parseJson<ResourceStock>(row.resource_carry_json);
       const rates = productionRates(levels);
       const last = Date.parse(String(row.last_materialized_at));
       // For waiting jobs, started_at still holds the original request time.
-      let atMs = Math.max(last, Date.parse(String(row.started_at)));
+      let atMs = Math.max(last, requested);
       for (const kind of RESOURCE_KINDS) {
         const deficit = cost[kind] - resources[kind];
         if (deficit <= 0) continue;
@@ -2680,7 +2717,9 @@ export class SharedWorldStore {
           // Start the next order the instant this one finished, not "now".
           // Otherwise a player away for a day comes back to ONE completed job
           // and a queue that only began ticking when they looked at it.
-          this.startNextConstruction(villageId, new Date(String(job.completes_at)));
+          // Preserve normal handoffs. A warehouse bypass must wait until
+          // same-time arrivals and battles have had a chance to change stock.
+          this.startNextConstruction(villageId, new Date(String(job.completes_at)), false);
           message = `${BUILDINGS[building].name} reached level ${job.amount}.`;
         } else if (String(job.kind) === "recruitment") {
           const army = parseJson<Army>(row.army_json);
@@ -2900,8 +2939,11 @@ export class SharedWorldStore {
       .run(target.toISOString(), JSON.stringify(carry), villageId);
   }
 
-  private readVillageEconomy(village: VillageState): VillageEconomy {
+  private readVillageEconomy(village: VillageState, pending: DbRow[]): VillageEconomy {
+    const buildQuotes = {} as Record<BuildingType, BuildQuote>;
+    for (const building of BUILDING_TYPES) buildQuotes[building] = quoteBuild(village.buildings, pending, building);
     return {
+      buildQuotes,
       villageId: village.id,
       productionPerHour: productionRates(village.buildings),
       storageCapacity: storageCapacity(village.buildings.warehouse),
