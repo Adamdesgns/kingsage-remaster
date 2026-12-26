@@ -1021,6 +1021,10 @@ for _, width in { 320, 390 } do
 		inputService.InputChanged:Fire(finger)
 		assert(c:isDrawing(), "Swipe did not capture the first touch")
 		find(view, if anchor == "gate" then "Land_westTower" else "Land_gate").Activated:Fire()
+		find(view, "Rewind").Activated:Fire()
+		for _, item in view:GetDescendants() do
+			if item.Name == "RideFirst" or item.Name == "RideNow" then item.Activated:Fire() end
+		end
 		inputService.InputEnded:Fire(finger)
 		assert(not c:isDrawing() and view.ScrollingEnabled)
 		assert(c.result == result and c.revealedEvents == cursor and c.status == status,
@@ -1030,6 +1034,17 @@ for _, width in { 320, 390 } do
 	end
 	local function checkEcho(result, expected, view)
 		local count = #sent
+		local moved = result ~= memory and result ~= results.eastTower
+		local function checkRideChoices(page, enabled)
+			local seen = 0
+			for _, item in page:GetDescendants() do
+				if item.Name == "RideFirst" or item.Name == "RideNow" then
+					seen += 1
+					assert(dimension(item, "Y", 700) >= 44)
+				end
+			end
+			assert(seen == (if enabled then 2 else 0), "Offer both rides only after the wall decision changes")
+		end
 		local oldGate = find(view, "Echo_gate")
 		assert(dimension(oldGate, "Y", 700) >= 44)
 		local model = find(view, "RingFortVision")
@@ -1050,6 +1065,7 @@ for _, width in { 320, 390 } do
 			assert(text(echo, result.phaseEvents[step].text))
 			assert(find(echo, "GateState").Text == "OPEN")
 			assert(find(echo, "eastTowerRange").Visible == (key == "gate"))
+			checkRideChoices(echo, moved and key == "riders")
 			local miniature = find(echo, "RingFortVision")
 			assert(miniature:FindFirstChild("GateBolt").CFrame.X < -2 and miniature:FindFirstChild("Echo"))
 			assert((miniature:FindFirstChild("EastFire") ~= nil) == (key == "gate"))
@@ -1098,6 +1114,36 @@ for _, width in { 320, 390 } do
 		assert((text(ending, "Defend the fort with Elin") ~= nil) == (expected == "enteredFort"))
 		assert((text(ending, "gate bolt") ~= nil) == (expected == "enteredFort"))
 		assert(math.abs(find(ending, "ServerEvent").Position.Y.Scale - 0.12) < 0.001)
+		checkRideChoices(ending, moved)
+		if moved then
+			local first, now = find(ending, "RideFirst"), find(ending, "RideNow")
+			assert(find(first, "Stopped") and find(now, if expected == "enteredFort" then "Entered" else "Stopped"))
+			first.Activated:Fire()
+			local earlier = screen()
+			now.Activated:Fire()
+			local fort = find(earlier, "RingFortVision")
+			assert(fort:FindFirstChild("Riders").CFrame.X > 6 and fort:FindFirstChild("WallStop"))
+			assert(fort:FindFirstChild("Echo") and not find(screen(), "RingFortVision"):FindFirstChild("Echo"))
+			assert(c.status:find(memory.phaseEvents[9].text, 1, true) and c.result == result and c.revealedEvents == 9)
+			assert(not text(earlier, "FORT TAKEN") and not text(earlier, "You foresaw"))
+			assert(fingerprint(c:_request()) == route and #sent == count)
+			omitArt = true
+			local flatRide = screen()
+			checkRideChoices(flatRide, true)
+			find(flatRide, "RideNow").Activated:Fire()
+			omitArt = false
+			local current = find(screen(), "RingFortVision")
+			local x = (result.phaseEvents[9].position.x - Config.GATE.x) * 0.32
+			assert(math.abs(current:FindFirstChild("Riders").CFrame.X - x) < 0.01 and c.result == result)
+			assert(c.status:find(result.phaseEvents[9].text, 1, true))
+			press("RideFirst")
+			press("Echo_gate")
+			local gate = screen()
+			checkRideChoices(gate, false)
+			assert(not find(gate, "RingFortVision"):FindFirstChild("Riders"))
+			press("Echo_end")
+			assert(c.status == c.trial.account and math.abs(find(screen(), "RingFortVision"):FindFirstChild("Riders").CFrame.X - x) < 0.01)
+		end
 		assert(#sent == count and fingerprint(c:_request()) == route)
 	end
 	local firstVision = screen()

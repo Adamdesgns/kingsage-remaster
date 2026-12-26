@@ -30,6 +30,7 @@ local queueCommandRemote = remotes:WaitForChild("QueueCommand") :: RemoteFunctio
 local toastRemote = remotes:WaitForChild("Toast") :: RemoteEvent
 
 local COPY_RECONNECTING = "Reconnecting to the realm…"
+local COPY_CONNECTION_CHANGED = "Connection changed. Review the order again."
 local COPY_OUTDATED = "The kingdom has been updated — rejoin to get the new version."
 local COPY_KEPT_CHANGING = "The world kept changing — try again."
 local COPY_PRACTICE_RETRY = "Practice result missing. Your city troops are safe. Try the plan again."
@@ -685,6 +686,11 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 
 	local result: QueueResult
 	local failure = "refused"
+	local revision = identity.connectionRevision
+	local function stillConnected(): boolean
+		local current = WorldSession.getIdentity(player)
+		return current ~= nil and current == identity and current.connectionRevision == revision and WorldSession.getStatus() == "online"
+	end
 	for attempt = 1, 2 do
 		local confirmed, body = postOnce(identity.robloxUserId, snapshot.world.version, command)
 		if not confirmed then
@@ -740,7 +746,17 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 				-- acted). Refresh and try once more; same-player double-taps
 				-- never reach here (layers 1-2).
 				WorldSession.refetch(player)
-				snapshot = WorldSession.getState(player) or snapshot
+				if not stillConnected() then
+					result = { ok = false, message = COPY_CONNECTION_CHANGED }
+					break
+				end
+				-- A watch may have beaten the direct pull. Never resubmit the
+				-- stale version when neither path has caught up to the refusal.
+				snapshot = WorldSession.getState(player)
+				if not snapshot or snapshot.world.version < body.payload.currentWorldVersion then
+					result = { ok = false, message = "The world changed. Review the order again." }
+					break
+				end
 				-- An unrelated version bump is safe to retry. A changed muster
 				-- requires fresh consent, even when the old force still fits.
 				if request.kind == "marchCancel" and request.expectedRecallKey ~= nil then
@@ -767,6 +783,10 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 				-- they cannot see.
 				local told = tonumber(string.match(body.payload.message, "sequence (%d+)"))
 				if told then
+					if not stillConnected() then
+						result = { ok = false, message = COPY_CONNECTION_CHANGED }
+						break
+					end
 					orderSequence[request.battleId] = told - 1
 					local rebuilt, _rebuiltFingerprint = buildCommand(request, snapshot, identity.kingdomId)
 					if rebuilt then

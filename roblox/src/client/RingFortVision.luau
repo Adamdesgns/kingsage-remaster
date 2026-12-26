@@ -186,6 +186,11 @@ function Vision.mount(parent: Frame, config: any, events: any, shown: number, wi
 	-- One short ripple on an explicit cast or rewind. Repainting for a
 	-- heartbeat, rotation or resize never restarts the spell.
 	if pulse then
+		-- A missing preference must not take the static lesson down.
+		local ok, reduced = pcall(function() return game:GetService("GuiService").ReducedMotionEnabled end)
+		if ok and reduced then pulse = false end
+	end
+	if pulse then
 		local ripple = disc("Echo", focus, 0.09, 0.86, light)
 		ripple.Material, ripple.Transparency = Enum.Material.Neon, 0.28
 		local fade = TweenInfo.new(0.52, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)

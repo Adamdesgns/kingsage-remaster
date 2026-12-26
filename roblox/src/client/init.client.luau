@@ -3039,8 +3039,10 @@ end)
 
 -- Check live orders on receipt, never by scanning march lists each frame.
 local clearForLens = false
+local actingSnapshot: any = nil
 stateSync.OnClientEvent:Connect(function(payload: { snapshot: any?, status: string, clockOffset: number, outdated: boolean?, sessionError: string? })
 	clearForLens = false
+	actingSnapshot = nil
 	latest.snapshot = payload.snapshot or latest.snapshot
 	latest.status = tostring(payload.status)
 	latest.clockOffset = tonumber(payload.clockOffset) or latest.clockOffset
@@ -3060,6 +3062,7 @@ stateSync.OnClientEvent:Connect(function(payload: { snapshot: any?, status: stri
 	-- An offline banner may keep the last report readable. Only a current
 	-- owner snapshot can put moving troops, villagers or horses in the world.
 	local current = if latest.status == "online" and not latest.outdated then payload.snapshot else nil
+	actingSnapshot = if latest.sessionError then nil else current
 	clearForLens = current ~= nil and not latest.sessionError and not dangerPending()
 	MarchColumns.update(current, nowServerSeconds)
 	Paddock.update(current)
@@ -3097,6 +3100,11 @@ do
 		return gui.Enabled and not holding.Visible and not inTableView and not inBattleView
 			and latest.status == "online" and not latest.outdated
 	end
+	attach("MerlinActing", function(module)
+		return module.start(RunService, workspace, localDetails, player, function()
+			return if viewingMarsh() then actingSnapshot else nil
+		end)
+	end)
 	attach("SaltmarshCurrent", function(module)
 		return module.start(RunService, workspace, viewingMarsh)
 	end)

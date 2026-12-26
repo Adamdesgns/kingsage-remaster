@@ -16,12 +16,13 @@ local state = {
 local posts, logs, replies = {}, {}, {} :: { any }
 local refetches, guid = 0, 0
 local function log(line) table.insert(logs, line) end
+local owner = { kingdomId = "ours", robloxUserId = 1 }
 local modules: any = {
 	Buildings = Buildings, OrderFeedback = OrderFeedback, MarchBriefing = require("../src/shared/MarchBriefing"),
 	BattleConfig = { SQUADS = { { id = "vanguard" } }, ORDER_CAP = 5, ORDER_SPACE = 5000 },
 	WorldSession = {
 		getStatus = function() return "online" end,
-		getIdentity = function() return { kingdomId = "ours", robloxUserId = 1 } end,
+		getIdentity = function() return owner end,
 		getState = function() return state end,
 		refetch = function() refetches += 1 end,
 	},
@@ -176,3 +177,60 @@ replies = { reject("WORLD_VERSION_CONFLICT", "The watch has changed."), accept }
 local changed = recall()
 assert(not changed.ok and changed.message:find("Review") and #posts == 1, "a recall retried without renewed consent")
 print("PASS  a recall is bound to the actual column and never retried on a version conflict")
+
+-- These retries get a NEW commandId. The player can leave during either
+-- the original HTTP request or the refresh after a version conflict.
+for _, boundary in { "field", "refresh", "offline", "recovered", "replacement" } do
+	local linked, status = true, "online"
+	local identity = { kingdomId = "ours", robloxUserId = 1, connectionRevision = 0 }
+	modules.WorldSession.getIdentity = function() return if linked then identity else nil end
+	modules.WorldSession.getStatus = function() return status end
+	modules.WorldSession.getState = function() return if linked then state else nil end
+	modules.WorldSession.refetch = function()
+		if boundary == "refresh" then linked = false
+		elseif boundary == "replacement" then identity = table.clone(identity)
+		elseif boundary == "recovered" then identity.connectionRevision += 1
+		else status = "offline" end
+		return false
+	end
+	local field = { kind = "battleOrder", battleId = "field", squad = "vanguard" }
+	local function refused(id)
+		if boundary == "field" then
+			linked = false
+			return reject("INVALID_ORDER", "The next valid battle order is sequence 3.")(id)
+		end
+		return reject("WORLD_VERSION_CONFLICT", "World changed.")(id)
+	end
+	replies = { refused, accept }
+	table.clear(posts)
+	local result = service.queue({ Name = "Warden" }, if boundary == "field" then field else attack)
+	assert(not result.ok and #posts == 1, boundary .. " retried after a disconnect: " .. #posts .. " posts")
+	assert(result.message:find("Review"), result.message)
+end
+print("PASS  losing the commander or the realm blocks new orders after a confirmed refusal")
+
+-- A refresh may time out, or lose a race to the owner's newer watch.
+-- Only the latter has a usable snapshot for a corrective retry.
+for _, watchWon in { false, true } do
+	local version = state.world.version + 1
+	modules.WorldSession.getIdentity = function() return owner end
+	modules.WorldSession.getStatus = function() return "online" end
+	modules.WorldSession.getState = function() return state end
+	modules.WorldSession.refetch = function()
+		if watchWon then state.world.version = version end
+		return false
+	end
+	replies = { function(id)
+		local answered, status, receipt = reject("WORLD_VERSION_CONFLICT", "World changed.")(id)
+		receipt.payload.currentWorldVersion = version
+		return answered, status, receipt
+	end, accept }
+	table.clear(posts)
+	local result = service.queue({ Name = "Warden" }, attack)
+	if watchWon then
+		assert(result.ok and #posts == 2 and posts[2].expectedWorldVersion == version)
+	else
+		assert(not result.ok and #posts == 1, "a timed-out refresh resubmitted the known stale version")
+	end
+end
+print("PASS  a newer watch can rescue a failed refresh but a stale cache cannot")

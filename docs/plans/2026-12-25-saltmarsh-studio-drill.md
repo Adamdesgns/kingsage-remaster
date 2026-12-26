@@ -4,6 +4,18 @@
 
 [Production plan](2026-12-25-the-watch-at-saltmarsh.md) · [Practice playtest](kingsmarch-merlin-playtest.md) · [Gate register](2026-09-07-player-first-decisions.md)
 
+## Checkpoint after `85d4e69`
+
+Start with an uncoached run. Keep this section for the observer until the player has tried it. Record build, screen size, input, reduced motion setting and the first point of hesitation.
+
+* Walk past Merlin, approach from the front and step out of sight again. He should raise the book to read, look toward a nearby visitor and turn to the gate for an approaching or at-walls warning at his own village. His feet, the base of the staff and the prompt should stay put. The book has a fixed cover. Repeat after a respawn and with reduced motion on. The latter should leave him still.
+* In Ring Fort, compare the first ride with a turn at WEST, then try GATE. After the Riders reach the wall, tap **First ride** and **Waylight**. Watch the horse on the miniature, then ask which turn mattered. The board keeps the latest orders. **Gate** and **East** hide the later comparison, **End** restores the account and **Turn back time** restores the original plan. Choosing EAST again gives identical routes, so there is no extra choice. Revisit a moment with reduced motion enabled. The horse should be visible without the expanding ring.
+* Try a board swipe while a second finger touches **Turn back time**. Release, scroll and try a deliberate rewind. Check whether the comparison and miniature stay visible together at phone width. Note any view jump, obscured label or unintended second order.
+* Walk both banks at the crossing. Look up at the oak braces, doorway and lantern above the railing. Check the lens, the oar and the nearest woodland column for overlap. The lower part of the lantern sits behind the rail. The door is scenery.
+* In the isolated drill, losing the session after an order refusal must not issue a new order under a fresh identifier. Check current orders after reconnecting. A timed-out command may have landed. Do not blindly send it again.
+
+The branch tests exercise real game-core reports with simulated Luau controls, private poses, projected geometry, modeled paths and interrupted requests. These checks do not establish phone legibility, animation quality, usable warning time or a human playtest result. G01, G02 and release decisions remain open.
+
 ## What to open
 
 Use the local development place. The single-player launcher is for exploring the town and the alternate **Multiplayer Test** launcher is for this exercise. Stop the first test and close its local server before switching. Both use port 4178. The drill refuses to displace a running service. It keeps the entire test realm in memory, accepts only its preset synthetic player numbers and discards everything on exit. Do not publish either development place. A choice in the real War Table commits test troops inside this isolated world. The Ring Fort practice never spends those troops.

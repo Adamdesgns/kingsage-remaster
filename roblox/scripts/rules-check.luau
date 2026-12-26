@@ -154,6 +154,7 @@ do
 	}
 	local conflict = false
 	local addRecruits = false
+	local identity = { kingdomId = "ours", robloxUserId = 1 }
 	local modules = {
 		Buildings = Buildings,
 		OrderFeedback = require("../src/shared/OrderFeedback"),
@@ -161,7 +162,7 @@ do
 		BattleConfig = {},
 		WorldSession = {
 			getStatus = function() return "online" end,
-			getIdentity = function() return { kingdomId = "ours", robloxUserId = 1 } end,
+			getIdentity = function() return identity end,
 			getState = function() return snapshot end,
 			refetch = function()
 				if conflict then

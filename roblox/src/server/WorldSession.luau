@@ -38,7 +38,7 @@ remotes.Parent = ReplicatedStorage
 WorldSession.StateChanged = Instance.new("BindableEvent") -- (player, snapshot)
 WorldSession.StatusChanged = Instance.new("BindableEvent") -- (status)
 
-type Identity = { robloxUserId: number, playerId: string, kingdomId: string, outdated: boolean, refreshes: number }
+type Identity = { robloxUserId: number, playerId: string, kingdomId: string, outdated: boolean, refreshes: number, connectionRevision: number }
 
 local identities: { [Player]: Identity } = {}
 local snapshots: { [Player]: any } = {}
@@ -305,6 +305,7 @@ local function openSession(player: Player)
 				kingdomId = tostring(body.kingdomId),
 				outdated = outdated,
 				refreshes = 0,
+				connectionRevision = offlineThrough,
 			}
 			if outdated then
 				player:SetAttribute("WorldOutdated", true)
@@ -422,7 +423,10 @@ task.spawn(function()
 				-- the cache, but it cannot prove this outage has ended.
 				offlineThrough = pullSerial
 				setStatus("offline")
-				for player in identities do
+				for player, identity in identities do
+					-- A rejected order must not receive a new command ID after
+					-- recovery, even if the original player is still connected.
+					identity.connectionRevision = offlineThrough
 					pushToClient(player)
 				end
 				continue

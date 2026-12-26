@@ -1680,6 +1680,15 @@ local function buildWilderness(villages: { any })
 			return nil
 		end)
 		if ok then bankClearance = reserve else warn("Saltmarsh banks unavailable: " .. tostring(reserve)) end
+		-- The original lookout keeps its collision and its camera anchor.
+		local dressed, issue = pcall(function()
+			local crossing = wildernessFolder:FindFirstChild("StoneCrossing", true)
+			local module = script.Parent:FindFirstChild("SaltmarshWatch")
+			if crossing and crossing:IsA("BasePart") and module then
+				require(module).build(crossing.CFrame, wildernessFolder)
+			end
+		end)
+		if not dressed then warn("Saltmarsh watch unavailable: " .. tostring(issue)) end
 		-- The downland module checks the seed, map bounds and crossing
 		-- before building. A missing backdrop must leave the landing intact.
 		local built, slope = pcall(function()

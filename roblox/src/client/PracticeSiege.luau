@@ -172,6 +172,37 @@ local function row(parent: Instance, height: number): Frame
 	return item
 end
 
+-- Miniature route strips share a scale and the same open space at the
+-- gate. End each trace at its recorded decision, never at the planned keep.
+local function drawRide(item: TextButton, event: any, before: boolean)
+	local color = if before then Color3.fromRGB(163, 220, 242) else Color3.fromRGB(255, 224, 130)
+	local entered = event.code == "enteredFort"
+	local x = 0.5 + (event.position.x - Config.GATE.x) * 0.30 / (Config.EAST_TOWER.x - Config.GATE.x)
+	local function mark(name: string, left: number, top: number, span: number, width: number, height: number, tint: Color3)
+		local bar = Instance.new("Frame")
+		bar.Name, bar.BackgroundColor3, bar.BorderSizePixel = name, tint, 0
+		bar.Position, bar.Size = UDim2.new(left, -width / 2, 0, top), UDim2.new(span, width, 0, height)
+		bar.Active, bar.Parent = false, item
+	end
+	local stone = Color3.fromRGB(182, 171, 153)
+	mark("Wall", 0.1, 30, 0.31, 0, 5, stone)
+	mark("Wall", 0.59, 30, 0.31, 0, 5, stone)
+	mark("Approach", 0.8, 43, 0, 3, 10, color)
+	if x < 0.8 then mark("Turn", x, 42, 0.8 - x, 3, 3, color) end
+	if entered then
+		mark("Through", x, 24, 0, 3, 20, color)
+		mark("Entered", x, 21, 0, 8, 7, color)
+	else
+		mark("Stopped", x, 39, 0, 9, 8, color)
+	end
+	local caption = Instance.new("TextLabel")
+	caption.Size, caption.Position = UDim2.new(1, 0, 0, 19), UDim2.fromOffset(0, 54)
+	caption.BackgroundTransparency, caption.TextColor3 = 1, color
+	caption.Font, caption.TextSize = Enum.Font.GothamBold, 13
+	caption.Text = if entered then "Inside" else "Stopped"
+	caption.Parent = item
+end
+
 local function card(parent: Instance, color: Color3?): Frame
 	local item = Instance.new("Frame")
 	item.Size = UDim2.new(1, 0, 0, 0)
@@ -315,7 +346,7 @@ function Controller:_defend(wave: number)
 	self.trial.drill = Drill.new()
 	self.trial.drill.wave = wave
 	self.trial.anchor, self.trial.review, self.trial.account = nil, nil, nil
-	self.trial.prediction = nil
+	self.trial.prediction, self.trial.showFirst = nil, nil
 	self.routes, self.objectives = Drill.orders(wave, Config, Trial)
 	self.result = nil
 	self.status = "You defend. Choose a post to test. No city settings change."
@@ -370,7 +401,7 @@ function Controller:_aim(id: string)
 	if not trial or trial.drill or not trial.first or self.busy or self.drawing or not self.visible then return end
 	trial.anchor, trial.last, trial.echo = id, nil, nil
 	trial.pulse = false
-	trial.prediction = nil
+	trial.prediction, trial.showFirst = nil, nil
 	trial.review, trial.account = nil, nil
 	self.routes, self.objectives = Trial.plan(id)
 	self.result = nil
@@ -382,13 +413,13 @@ end
 
 function Controller:_rewind()
 	local trial = self.trial
-	if not trial or not trial.first or not self.visible then return end
+	if not trial or trial.drill or self.drawing or not trial.first or not self.visible then return end
 	self.requestToken += 1
 	self.replayToken += 1
 	self.busy = false
 	trial.anchor, trial.last, trial.echo = nil, nil, nil
 	trial.pulse = true
-	trial.prediction = nil
+	trial.prediction, trial.showFirst = nil, nil
 	trial.review = nil
 	self.routes, self.objectives = Trial.plan(nil)
 	self.result, self.revealedEvents = trial.first, #trial.first.phaseEvents
@@ -1105,11 +1136,36 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 			local result = self.result
 			local steps = Trial.echoes(result)
 			if steps.gate and steps.eastTower and steps.riders then
-				label(root, "Cast Echo to revisit the wall.", 14, true)
+				-- The board, account and draft always belong to the current
+				-- plan. Only the carved model can look back to the first ride.
+				local previous = trial.last == result and self.revealedEvents >= steps.riders
+					and trial.review and trial.review.previous and Trial.echoes(trial.first).riders
+				local first = previous and trial.showFirst and trial.echo == "riders"
+				local vision = if first then trial.first else result
+				label(root, if previous then "Tap either ride to see the turn." else "Cast Echo to revisit the wall.", 14, true)
 				local pulse = trial.pulse == true
 				trial.pulse = false
-				local ok, problem = pcall(mountVision, root, result.phaseEvents, self.revealedEvents, parent.AbsoluteSize.X - 12, pulse)
+				local ok, problem = pcall(mountVision, root, vision.phaseEvents, if first then previous else self.revealedEvents, parent.AbsoluteSize.X - 12, pulse)
 				if not ok then warn("Ring Fort miniature unavailable: " .. tostring(problem)) end
+				if previous then
+					local choices = row(root, 76)
+					for index, title in { "First ride", "Waylight" } do
+						local before = index == 1
+						local event = if before then trial.first.phaseEvents[previous] else result.phaseEvents[steps.riders]
+						local selectedRide = (if first then true else false) == before
+						local ink = if selectedRide then Color3.fromRGB(88, 64, 124) else Color3.fromRGB(38, 46, 66)
+						local ride = button(choices, (if selectedRide then "✓  " else "") .. title, ink, function()
+							if self.uiRevision ~= revision or self.trial ~= trial or self.result ~= result or self.busy or self.drawing then return end
+							trial.echo, trial.pulse, trial.showFirst = "riders", true, before
+							self.revealedEvents = steps.riders
+							self.status = title .. "\n" .. event.text
+							self.refresh()
+						end)
+						ride.Name, ride.LayoutOrder = if before then "RideFirst" else "RideNow", index
+						ride.Size, ride.TextYAlignment = UDim2.new(0.5, -3, 1, 0), Enum.TextYAlignment.Top
+						drawRide(ride, event, before)
+					end
+				end
 				local echoes = row(root, 44)
 				for index, choice in { { "gate", "Gate" }, { "eastTower", "East" }, { "riders", "Riders" }, { "end", "End" } } do
 					local key = choice[1]
@@ -1118,7 +1174,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 					local ink = if active then Color3.fromRGB(104, 77, 142) else Color3.fromRGB(56, 56, 91)
 					local cast = button(echoes, choice[2], ink, function()
 						if self.uiRevision ~= revision or self.result ~= result or self.busy or self.drawing then return end
-						trial.echo = key
+						trial.echo, trial.showFirst = key, nil
 						trial.pulse = true
 						self.revealedEvents = step
 						self.status = if key == "end" then trial.account

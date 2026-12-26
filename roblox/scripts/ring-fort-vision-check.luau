@@ -5,7 +5,9 @@ local fs, luau, r = require("@lune/fs"), require("@lune/luau"), require("@lune/r
 local config = require("../src/shared/PracticeSiegeConfig")
 local new, v = r.Instance.new, r.Vector3.new
 local pulses = {}
+local reduced = false
 local function service(_, name)
+	if name == "GuiService" then return { ReducedMotionEnabled = reduced } end
 	assert(name == "TweenService", "Scene requested " .. name)
 	return { Create = function(_, item, info, goal)
 		return { Play = function()
@@ -118,6 +120,13 @@ for _, width in { 220, 256, 292, 328 } do
 	assert(shut.GateBolt.CFrame.X == 0 and shut.EastEmbers and not shut:FindFirstChild("Riders"))
 end
 print(string.format("PASS  Ring Fort private projections, bolt, torch, pennons, Riders, rewind and pulse (%d parts max)", maxParts))
+
+reduced = true
+local count = #pulses
+vision.mount(parent, config, report(config.GATE), 6, 292, true)
+local still = assert(parent:FindFirstChild("RingFortVision"))
+assert(still:FindFirstChild("Riders") and not still:FindFirstChild("Echo") and #pulses == count, "Reduced motion must retain riders without ripples")
+reduced = false
 
 local function reject(events, n)
 	local count = #pulses

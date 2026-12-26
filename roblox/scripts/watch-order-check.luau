@@ -159,6 +159,7 @@ check("rejoined player receives the next legitimate warning", session.getState(r
 	and #received[replacement] == 2 and session.getStatus() == "online")
 
 local stalled = pull(b)
+local beforeOutage = session.getIdentity(b).connectionRevision
 for _ = 1, 2 do
 	clock += 10
 	resume(batch(), false, "UNREACHABLE")
@@ -169,6 +170,7 @@ check("a pre-outage reply cannot indicate recovery even if newer than the last c
 respond(batch(), 151, state(1, 9, 151, false), state(2, 9, 151, true))
 check("newer batch restores the watch on recovery", session.getStatus() == "online"
 	and #session.getState(b).watchReports == 1 and received[b][#received[b]].status == "online")
+check("recovery invalidates pre-outage order retries", session.getIdentity(b).connectionRevision ~= beforeOutage)
 
 local joining = arrive(3)
 players.PlayerRemoving.fire(joining)
