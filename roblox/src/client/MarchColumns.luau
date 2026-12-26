@@ -15,9 +15,10 @@ export type Leg = {
 	march: any, path: MarchPath.Path, started: number, ends: number, turn: number, returning: boolean,
 	count: number, color: Color3, distance: number, root: CFrame, formation: Formation?,
 	minX: number, maxX: number, minZ: number, maxZ: number,
-	position: Vector3, dx: number, dz: number,
+	position: Vector3, dx: number, dz: number, along: number,
 }
 local legs: { Leg } = {}
+local ownerId: string?, realmId: string?, rulerId: string?, livery: string?
 -- Reuse these short lists. Camera selection never reorders the map's legs.
 local shown: { Leg } = {}
 local nearest: { Leg } = {}
@@ -59,27 +60,86 @@ local function move(part: BasePart, pose: CFrame)
 	frames[#frames + 1] = pose
 end
 
+-- One rigid part from hip to sole. Keep the low edge on the ground
+-- through heel-to-toe roll, with the upper end directly under the hip.
+local function hose(body: SoldierBuild.Body, index: number, pose: CFrame, reach: number, lift: number)
+	local part = body.parts[index]
+	local length = part.Size.Y
+	local sine = reach / length
+	local height = math.sqrt(length * length - reach * reach)
+	local y = lift + height * 0.5 + part.Size.Z * 0.5 * math.abs(sine)
+	move(part, pose * CFrame.new(body.offsets[index].X, y, -reach * 0.5) * CFrame.Angles(math.asin(sine), 0, 0))
+end
+
+-- Wheel the standard smoothly into a corner. Only the two displayed
+-- columns need this adjustment. The leader still follows the exact map
+-- sample, and reversal at recall uses the same heading in reverse.
+local function heading(leg: Leg): (number, number)
+	local points, distance = leg.path.points, leg.path.distances
+	for i = 2, #points - 1 do
+		local offset = leg.along - distance[i]
+		if offset > 16 then continue end
+		if offset < -16 then break end
+		local half = math.min(16, (distance[i] - distance[i-1])/2, (distance[i+1] - distance[i])/2)
+		if half < 0.001 or math.abs(offset) >= half then continue end
+		local a, b, c = points[i-1], points[i], points[i+1]
+		local from = math.atan2(b.x-a.x, b.z-a.z)
+		local delta = math.atan2(c.x-b.x, c.z-b.z) - from
+		local u = 0.5 + offset / (2*half)
+		local angle = from + math.atan2(math.sin(delta), math.cos(delta)) * u*u*(3 - 2*u)
+		return math.sin(angle), math.cos(angle)
+	end
+	return leg.dx, leg.dz
+end
+
 local function draw(leg: Leg, now: number)
 	local formation = leg.formation or build(leg)
 	leg.formation = formation
 	local dir = if leg.returning then -1 else 1
-	local root = CFrame.lookAt(leg.position, leg.position + Vector3.new(leg.dx * dir, 0, leg.dz * dir))
+	local dx, dz = heading(leg)
+	local root = CFrame.lookAt(leg.position, leg.position + Vector3.new(dx * dir, 0, dz * dir))
 	leg.root = root
+	-- At walking pace the planted sole cancels travel on the road. Fast
+	-- orders compress miles into seconds. Cap cadence, never the route.
+	local length = leg.path.length * (if leg.returning then math.clamp(leg.turn, 0, 1) else 1)
+	local speed = math.min(length / (leg.ends - leg.started), 6.1)
+	local span = 1.22 + speed * 0.086
+	local steps = (now - leg.started) * speed / span
+	local mast = root
 	-- Let a single standard bearer lead, then ranks three abreast.
 	for i, body in formation.bodies do
 		local rank = math.ceil((i - 1) / 3)
 		local file = if i == 1 then 0 else (i - 2) % 3 - 1
-		local stride = math.sin(now * 13 + i * 0.45)
-		local pose = root * CFrame.new(file * 3.6, math.abs(stride) * 0.12, rank * 3.6)
-		for j, part in body.parts do
-			local base = pose * body.offsets[j]
-			if j >= 5 then
-				base *= CFrame.Angles(stride * (if j == 5 then 0.41 else -0.41), 0, 0)
-			end
-			move(part, base)
+		local pose = root * CFrame.new(file * 3.6, 0, rank * 3.6)
+		local phase = steps + file * 0.055 + rank * 0.08
+		local support = math.round(phase)
+		local u = phase - support + 0.5
+		local planted = (0.5 - u) * span
+		local swing = planted + (2 * u * u * (3 - 2 * u) - 1) * span
+		local lift = 0.175 * math.sin(math.pi * u)^2
+		local onLeft = support % 2 == 0
+		local left = if onLeft then planted else swing
+		local right = if onLeft then swing else planted
+		local drive = (left - right) * 0.5
+		local drop = -0.03 - 0.18 * drive^2
+		local offsets, pieces = body.offsets, body.parts
+		local upper = pose * CFrame.new(0, drop, 0) * CFrame.Angles(0, 0.09 * drive, 0)
+		move(pieces[1], upper * offsets[1] * CFrame.Angles(-0.055, 0, 0))
+		move(pieces[2], upper * CFrame.new(0, 0, -0.075) * offsets[2])
+		-- The leading arm pivots at the shoulder, opposite its own foot.
+		-- Keep the bearer's hand on the staff and carry the weapon upright.
+		local shoulder = pieces[3].Size.Y * 0.42
+		local arm = upper * offsets[3] * CFrame.new(0, shoulder, 0)
+			* CFrame.Angles(if i == 1 then 0.24 else -0.29 * drive, 0, 0) * CFrame.new(0, -shoulder, 0)
+		if i == 1 then
+			local grip = arm * CFrame.new(-pieces[3].Size.X * 0.5, -shoulder, 0)
+			mast = root + (grip.Position - root.Position) + Vector3.new(0, 3.65, 0)
 		end
+		move(pieces[3], arm)
+		move(pieces[4], upper * CFrame.new(0, 0, -0.16 * drive) * offsets[4])
+		hose(body, 5, pose, left, if onLeft then 0 else lift)
+		hose(body, 6, pose, right, if onLeft then lift else 0)
 	end
-	local mast = root * CFrame.new(-1.45, 6, 0)
 	local cloth = mast * CFrame.Angles(0, 0.17 * math.sin(now * 7), 0) * CFrame.new(0, 3.5, 2)
 	move(formation.pole, mast)
 	move(formation.flag, cloth)
@@ -122,7 +182,7 @@ local function tick(now: number)
 		if slot > MarchPath.MAX_COLUMNS then continue end
 		if #nearest == MarchPath.MAX_COLUMNS then table.remove(nearest) end
 		table.insert(nearest, slot, leg)
-		leg.position, leg.dx, leg.dz = position, dx, dz
+		leg.position, leg.dx, leg.dz, leg.along = position, dx, dz, t * leg.path.length
 	end
 
 	-- Retire displaced formations before spending their part budget.
@@ -182,7 +242,7 @@ local function readLeg(march: any, snapshot: any, prior: Leg?): Leg?
 	local reach = MarchPath.VISIBLE_RANGE + 1
 	return {
 		minX = minX - reach, maxX = maxX + reach, minZ = minZ - reach, maxZ = maxZ + reach,
-		position = Vector3.zero, dx = 0, dz = 0,
+		position = Vector3.zero, dx = 0, dz = 0, along = 0,
 		march = march, path = path, started = started, ends = ends,
 		returning = returning, turn = march.returnFromFraction or 1,
 		count = count, color = Color3.fromHex(snapshot.kingdom.color),
@@ -191,13 +251,29 @@ local function readLeg(march: any, snapshot: any, prior: Leg?): Leg?
 end
 
 function MarchColumns.update(snapshot: any, serverNow: () -> number)
+	-- March IDs are local to a realm. A new owner or restored world may
+	-- have the same route names, timestamps and army but different geometry.
+	local playerId = snapshot and snapshot.player and snapshot.player.id
+	local worldId = snapshot and snapshot.world and snapshot.world.id
+	local kingdom = snapshot and snapshot.kingdom
+	local id = kingdom and kingdom.id
+	local color = kingdom and kingdom.color
+	if ownerId ~= playerId or realmId ~= worldId or rulerId ~= id or livery ~= color then
+		for _, leg in legs do clear(leg) end
+		table.clear(legs)
+		stop()
+		ownerId, realmId, rulerId, livery = playerId, worldId, id, color
+	end
 	local prior: { [string]: Leg } = {}
 	for _, leg in legs do prior[leg.march.id] = leg end
 	table.clear(legs)
-	if snapshot and snapshot.kingdom and snapshot.world and snapshot.world.villages then
+	if type(id) == "string" and type(color) == "string" and snapshot.world and snapshot.world.villages then
+		local accepted: { [string]: boolean } = {}
 		for _, march in (snapshot.marches or {}) do
+			if type(march) ~= "table" or type(march.id) ~= "string" or accepted[march.id] then continue end
 			local leg = readLeg(march, snapshot, prior[march.id])
 			if leg then
+				accepted[march.id] = true
 				table.insert(legs, leg)
 				if leg == prior[march.id] then prior[march.id] = nil end
 			end

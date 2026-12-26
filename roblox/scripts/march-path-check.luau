@@ -339,3 +339,41 @@ verify(318, north, 0)
 assert(not frame and folderCount == 0)
 columns.update(nil, clock)
 print("PASS  1,024 private marches match reference selection, timing and camera jumps within bounded rendering work")
+
+-- A restored realm can reuse the numerical order sequence with all the
+-- same timing fields. Never draw the earlier owner's uniform or route.
+do
+	now = 100
+	scene.CurrentCamera = { CFrame = north }
+	local same = attack("reused")
+	local first = { world = { id = "first", villages = villages }, player = { id = "rowan" },
+		kingdom = snapshot.kingdom, marches = {same} }
+	columns.update(first, clock)
+	local old = columns.activeLegs()[1]
+	assert(old.formation and folderCount == 1)
+	local second = table.clone(first)
+	second.player = { id = "other" }
+	second.kingdom = {id = "ruler", color = "#efbd38"}
+	local movedOrder = table.clone(same)
+	movedOrder.kingdomId = second.kingdom.id
+	second.marches = { movedOrder }
+	columns.update(second, clock)
+	local fresh = columns.activeLegs()[1]
+	assert(fresh ~= old and fresh.march.kingdomId == "ruler" and not old.formation, "reused a foreign march")
+	frame()
+	assert(fresh.formation and folderCount == 1)
+	local movedWorld = table.clone(second)
+	local towns = table.clone(villages)
+	towns[1] = {id = "A", x = 5, y = 4}
+	movedWorld.world = {id = "second", villages = towns}
+	columns.update(movedWorld, clock)
+	frame()
+	assert(columns.activeLegs()[1].path.points[1].x == 5*tile and not fresh.formation, "old realm coordinates")
+	movedWorld.marches = {movedOrder, table.clone(movedOrder)}
+	columns.update(movedWorld, clock)
+	frame()
+	assert(#columns.activeLegs() == 1 and folderCount == 1, "one column per receipt")
+	columns.update(nil, clock)
+	assert(not frame and folderCount == 0)
+end
+print("PASS  reused march ID cannot retain another owner's army, realm geometry or duplicate formation")

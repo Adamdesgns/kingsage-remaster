@@ -75,7 +75,7 @@ for (const drill of ["steady", "levy"]) test(`simulated War tab, reversed rejoin
   const app = await startStudioDrill(KEY, 0);
   try {
     const base = app.baseUrl;
-    const exercise = async (phase: "scout" | "attack" | "contact") => {
+    const exercise = async (phase: "scout" | "attack" | "contact" | "recover") => {
       const { stdout } = await promisify(execFile)("lune", [
         "run", "roblox/scripts/studio-drill-check.luau", base, phase, drill,
       ], { cwd: ROOT, timeout: 60_000 });
@@ -118,6 +118,24 @@ for (const drill of ["steady", "levy"]) test(`simulated War tab, reversed rejoin
     assert.equal(gate[-1].battleSessions.length, drill === "levy" ? 0 : 1);
     if (drill === "steady") assert.equal(gate[-1].battleSessions[0].status, "open");
     assert.deepEqual(gate[-3].battleSessions, []);
+    if (drill === "levy") {
+      // The rejection hasn't released the garrison or committed another army.
+      assert.equal(gate[-2].watchReports[0].status, "at_walls");
+      const retry = gate[-1].marches.find(m => m.kind === "scout" && m.status === "outbound")!;
+      assert.equal(retry.army.scout, 1);
+      t.mock.timers.setTime(Date.parse(retry.arrivesAt));
+      const updated = await state(base);
+      assert.equal(updated[-1].scoutReports[0].observedArmy.militia, 1);
+      assert.notEqual(updated[-1].scoutReports[0].id, report[-1].scoutReports[0].id);
+      await exercise("recover");
+      const recovered = await state(base);
+      assert.equal(recovered[-1].marches.filter(m => m.kind === "attack").length, 1);
+      assert.equal(recovered[-1].battleSessions.length, 1);
+      assert.equal(recovered[-1].battleSessions[0].marchId, march.id);
+      assert.equal(recovered[-1].battleSessions[0].status, "open");
+      assert.deepEqual(recovered[-2].watchReports, []);
+      assert.deepEqual(recovered[-3].battleSessions, []);
+    }
   } finally { await app.close(); }
   const fresh = await startStudioDrill(KEY, 0);
   try {

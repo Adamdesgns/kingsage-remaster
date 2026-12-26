@@ -708,32 +708,64 @@ type CountdownRow = {
 local panelRows: { CountdownRow } = {}
 
 -- toasts
+-- Sibling ordering keeps a table's children together. Notices therefore
+-- have to sit above the panel itself, below the holding and update screens.
 local toastFrame = Instance.new("Frame")
 toastFrame.Name = "Toasts"
 toastFrame.Size = UDim2.new(0, 420, 0, 200)
-toastFrame.Position = UDim2.new(0.5, -210, 1, -240)
+toastFrame.Position = UDim2.new(0.5, -210, 1, -264)
 toastFrame.BackgroundTransparency = 1
+toastFrame.ZIndex = 4
 toastFrame.Parent = gui
 local toastList = Instance.new("UIListLayout")
 toastList.SortOrder = Enum.SortOrder.LayoutOrder
 toastList.VerticalAlignment = Enum.VerticalAlignment.Bottom
+toastList.Padding = UDim.new(0, 4)
 toastList.Parent = toastFrame
 
 local function toast(message: string, good: boolean?)
-	local label = Instance.new("TextLabel")
-	label.Size = UDim2.new(1, 0, 0, 34)
-	label.BackgroundColor3 = if good then Color3.fromRGB(25, 60, 25) else Color3.fromRGB(70, 30, 25)
-	label.BackgroundTransparency = 0.2
+	-- A scout and a job can finish in the same poll as a warning. A pair
+	-- of routine updates must never push the warning off a small screen.
+	local oldest: TextButton?, routine: TextButton? = nil, nil
+	local count = 0
+	for _, child in toastFrame:GetChildren() do
+		if not child:IsA("TextButton") then continue end
+		if child.Text == message and (child.Name == "Receipt") == (good == true) then return end
+		count += 1
+		oldest = oldest or child
+		if child.Name == "Receipt" then routine = routine or child end
+	end
+	if count >= 2 then
+		local replace = routine or (not good and oldest)
+		if not replace then return end
+		replace:Destroy()
+	end
+	-- The notice absorbs a tap over the underlying order and dismisses
+	-- itself. A player can clear it immediately without sending anything.
+	local label = Instance.new("TextButton")
+	label.Name = if good then "Receipt" else "Attention"
+	label.AutoButtonColor = false
+	label.Selectable = false
+	label.Size = UDim2.new(1, 0, 0, 44)
+	label.AutomaticSize = Enum.AutomaticSize.Y
+	label.BackgroundColor3 = if good then Color3.fromRGB(25, 60, 42) else Color3.fromRGB(78, 34, 26)
+	label.BackgroundTransparency = 0.04
 	label.TextColor3 = Color3.new(1, 1, 1)
-	label.Font = Enum.Font.Gotham
-	label.TextScaled = true
+	label.Font = Enum.Font.GothamMedium
+	label.TextWrapped = true
+	label.TextSize = 15
 	label.Text = message
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft, pad.PaddingRight = UDim.new(0, 10), UDim.new(0, 10)
+	pad.PaddingTop, pad.PaddingBottom = UDim.new(0, 6), UDim.new(0, 6)
+	pad.Parent = label
 	label.Parent = toastFrame
-	task.delay(3.5, function()
-		local tween = TweenService:Create(label, TweenInfo.new(0.6), { BackgroundTransparency = 1, TextTransparency = 1 })
+	label.Activated:Connect(function() label:Destroy() end)
+	task.delay(if good then 3.5 else 5, function()
+		if not label.Parent then return end
+		local tween = TweenService:Create(label, TweenInfo.new(0.25), { BackgroundTransparency = 1, TextTransparency = 1 })
+		tween.Completed:Once(function() if label.Parent then label:Destroy() end end)
 		tween:Play()
-		tween.Completed:Wait()
-		label:Destroy()
 	end)
 end
 localCommandFeedback = function(result: any)
@@ -746,6 +778,7 @@ end)
 -- status banner
 local banner = Instance.new("TextLabel")
 banner.Name = "StatusBanner"
+banner.ZIndex = 4
 banner.Size = UDim2.new(1, 0, 0, 30)
 banner.Position = UDim2.new(0, 0, 0, 46)
 banner.BackgroundColor3 = Color3.fromRGB(120, 70, 20)
@@ -926,7 +959,7 @@ applyHudLayout = function()
 	toastFrame.Size = UDim2.fromOffset(toastWidth, 200)
 	toastFrame.Position = UDim2.fromOffset(
 		safeLeft + math.floor((availableWidth - toastWidth) / 2),
-		math.max(0, math.floor(viewport.Y) - safeBottom - 232)
+		math.max(0, math.floor(viewport.Y) - safeBottom - 264)
 	)
 end
 
@@ -1926,12 +1959,13 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 			local where = villageLabel(tostring(march.targetVillageId))
 			actionRow(scroll, nextOrder(), string.format("Army at the walls of %s", where), "Take field",
 				Color3.fromRGB(105, 45, 35), function()
+					if scroll.Parent ~= tablePanel or not inTableView or activeTab ~= "war" or practiceOpen then return end
+					local current = latest.snapshot and latest.snapshot.marches
+					if not current or not table.find(current, march) or march.status ~= "awaiting_battle" then return end
 					if march.battleId then
 						local joined = battleById(tostring(march.battleId))
-						if joined then
-							enterBattle(joined)
-							return
-						end
+						if joined then enterBattle(joined) end
+						return
 					end
 					invokeQueue({ kind = "battleOpen", marchId = tostring(march.id), plan = attackPlan })
 				end)
@@ -2216,7 +2250,7 @@ function buildTablePanel()
 		end)
 	end
 	makeTab("village", "Village", 0)
-	makeTab("war", if latest.snapshot and #(latest.snapshot.watchReports or {}) > 0 then "War  !" else "War", 1 / 3)
+	makeTab("war", if dangerPending() then "War  !" else "War", 1 / 3)
 	makeTab("map", "Map", 2 / 3)
 
 	local scroll = Instance.new("ScrollingFrame")

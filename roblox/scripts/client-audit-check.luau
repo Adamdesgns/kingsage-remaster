@@ -135,6 +135,61 @@ pass("HUD root uses sibling ordering so raised table backgrounds cannot cover th
 
 local function dim(scale, offset) return { Scale = scale or 0, Offset = offset or 0 } end
 local function dim2(xs, xo, ys, yo) return { X = dim(xs, xo), Y = dim(ys, yo) } end
+-- Drive the real notice factory and expiry callbacks. The surface test is
+-- about sibling stacking and reading constraints, not physical touch hits.
+do
+	local root = instance("ScreenGui")
+	local timers = {}
+	local args: any = {
+		Instance = { new = function(kind)
+			local obj = instance(kind)
+			function obj:GetChildren() return table.clone(self.children) end
+			function obj:IsA(name) return self.ClassName == name end
+			return obj
+		end },
+		Enum = enum, gui = root, UDim = {new = dim}, UDim2 = {new = dim2, fromOffset = function(x,y) return dim2(0,x,0,y) end},
+		Color3 = {new = function() return {} end, fromRGB = function() return {} end},
+		task = {delay = function(_, callback) table.insert(timers, callback) end},
+		TweenInfo = {new = function() return {} end},
+		TweenService = {Create = function(_, obj)
+			assert(obj.Parent, "expired notice tween")
+			local done = {Once = function(self, f) self.callback = f end}
+			return {Completed = done, Play = function() done.callback() end}
+		end},
+	}
+	local show = load(between(client, "-- toasts", "localCommandFeedback = function") .. "\nreturn toast", args)
+	local tray = root:FindFirstChild("Toasts")
+	local tableLayer = tonumber(client:match("panel%.ZIndex = (%d+)"))
+	local holdLayer = tonumber(client:match("holding%.ZIndex = (%d+)"))
+	assert((tray.ZIndex or 1) > tableLayer and tray.ZIndex < holdLayer, "War Table hides order feedback")
+	local alarm = "Watch! Riders at the south gate"
+	show(alarm, false)
+	show("New horse", true)
+	show("Job complete", true)
+	show(alarm, false)
+	assert(#tray.children == 3 and #timers == 3)
+	local alert = findText(tray, alarm)
+	assert(alert.TextWrapped and alert.TextSize >= 14 and alert.AutomaticSize == enum.AutomaticSize.Y)
+	assert(alert.Size.Y.Offset >= 44 and not alert.Selectable)
+	show("The guard has changed. Send a scout.", false)
+	show("New horse", true)
+	assert(findText(tray, alarm) == alert and #tray.children == 3)
+	assert(findText(tray, "guard").Parent == tray)
+	alert.Activated.callback()
+	assert(alert.Parent == nil)
+	for _, f in timers do f() end
+	assert(#tray.children == 1 and tray.children[1].ClassName == "UIListLayout")
+	local size = load("return function(availableWidth, safeLeft, safeBottom, viewport)\n"
+		.. between(client, "local toastWidth =", "\nend") .. "\nend", {toastFrame=tray, UDim2=args.UDim2})
+	for _, screen in {{320,568},{390,844},{844,390},{1024,768}} do
+		local w,h = screen[1],screen[2]
+		size(w-42,24,24,{Y=h})
+		assert(tray.Position.X.Offset >= 24 and tray.Position.X.Offset + tray.Size.X.Offset <= w-18)
+		assert(tray.Position.Y.Offset + tray.Size.Y.Offset <= h-24-56, "exit hidden by order feedback")
+	end
+end
+pass("wrapped alerts above table, below holding, clear of Exit, survive bursts and dismiss without an order")
+
 local levels = {}
 for _, building in Buildings.ORDER do levels[building] = 20 end
 local village = { id = "holding-50", kingdomId = "mine", buildings = levels, army = { axe = 50, sword = 25, scout = 3 }, horses = 25, horsesMax = 102 }

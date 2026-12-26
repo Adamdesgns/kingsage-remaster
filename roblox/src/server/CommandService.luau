@@ -757,6 +757,10 @@ local function runQueue(player: Player, request: QueueRequest): QueueResult
 			elseif code == "WORLD_VERSION_CONFLICT" then
 				result = { ok = false, message = COPY_KEPT_CHANGING }
 				break
+			elseif request.kind == "battleOpen" and code == "STALE_SCOUT_REPORT" then
+				-- The army still waits at the walls. A new scout is a separate player order.
+				result = { ok = false, message = OrderFeedback.STALE_SCOUT_REPORT }
+				break
 			elseif code == "INVALID_ORDER" and attempt == 1 and typeof(request.battleId) == "string" then
 				-- The realm names the sequence it wants. Take it and try once
 				-- more, rather than making the player tap again for a number

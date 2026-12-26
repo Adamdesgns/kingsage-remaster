@@ -18,7 +18,7 @@
     "check:luau": "lune run roblox/scripts/syntax-check.luau",
     "check:luau-rules": "lune run roblox/scripts/rules-check.luau",
     "check:spike-sim": "lune run roblox/scripts/spike-sim-check.luau",
-    "check:marches": "lune run roblox/scripts/march-path-check.luau && lune run roblox/scripts/war-table-check.luau && lune run roblox/scripts/saltmarsh-road-check.luau",
+    "check:marches": "lune run roblox/scripts/march-path-check.luau && lune run roblox/scripts/column-stride-check.luau && lune run roblox/scripts/war-table-check.luau && lune run roblox/scripts/saltmarsh-road-check.luau",
     "test:luau": "npm run check:luau && npm run check:luau-rules && npm run check:spike-sim && lune run roblox/scripts/village-life-check.luau && npm run check:street && npm run check:marches && npm run check:merlin && lune run roblox/scripts/order-feedback-check.luau && npm run check:connections && npm run check:client-audit && npm run check:practice-contract && npm run check:practice-bridge && npm run check:practice-client && npm run check:practice-wiring",
     "check:gate-d": "node scripts/check-gate-d.mjs",
     "test:gate-d": "npm run test:gate-c && npm run check:gate-d",

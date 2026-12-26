@@ -5,7 +5,7 @@
 local fs, luau, net = require("@lune/fs"), require("@lune/luau"), require("@lune/net")
 local serde, date = require("@lune/serde"), require("@lune/datetime")
 local base, phase, drill = table.unpack(require("@lune/process").args)
-assert(base:match("^http://127%.0%.0%.1:%d+$") and (phase == "scout" or phase == "attack" or phase == "contact"))
+assert(base:match("^http://127%.0%.0%.1:%d+$") and table.find({ "scout", "attack", "contact", "recover" }, phase))
 local function signal()
 	return { Connect = function(self, callback) self.fire = callback end }
 end
@@ -147,7 +147,7 @@ local function hasText(text)
 end
 local function noop() end
 local function run(fn) fn() end
-local result
+local result, feedback
 local refresh = luau.load(scriptText, { debugName = "DrillWarTable", environment = {
 	Buildings = modules.Buildings, MarchBriefing = modules.MarchBriefing, OrderFeedback = modules.OrderFeedback,
 	TimeUtil = modules.TimeUtil, nowServerSeconds = function() return modules.TimeUtil.isoToEpoch(latest.snapshot.serverTime) end,
@@ -156,7 +156,8 @@ local refresh = luau.load(scriptText, { debugName = "DrillWarTable", environment
 	camera = { ViewportSize = rb.Vector2.new(390, 844) },
 	GuiService = { GetGuiInset = function() return rb.Vector2.zero, rb.Vector2.zero end },
 	Instance = { new = newInstance }, Color3 = rb.Color3, Vector2 = rb.Vector2, Enum = rb.Enum,
-	UDim = rb.UDim, UDim2 = rb.UDim2, addCorner = noop, addStroke = noop, toast = noop,
+	UDim = rb.UDim, UDim2 = rb.UDim2, addCorner = noop, addStroke = noop,
+	toast = function(message, good) feedback = { message = message, ok = good } end,
 	task = { spawn = run, defer = run, delay = noop },
 	queueCommand = { InvokeServer = function(_, request)
 		request.robloxUserId = if actor == a then -2 else -1 -- spoofed actor must not replace the caller
@@ -165,13 +166,30 @@ local refresh = luau.load(scriptText, { debugName = "DrillWarTable", environment
 	end },
 } })()
 refresh()
-if phase == "contact" then
+if phase == "contact" or phase == "recover" then
+	-- A tap queued on a previous panel must not spend an order after a
+	-- rebuild. The current menu remains usable without leaving the table.
+	local stale
+	for _, item in objects do
+		if item.Text == "Take field" then stale = item.click end
+	end
+	assert(stale)
+	refresh()
+	stale()
+	assert(#posts == 0, "retired panel opened a battle")
 	press("Take field")
 	assert(#posts == 1 and posts[1].robloxUserId == -1 and posts[1].command.type == "battle.open")
-	if drill == "levy" then
+	if drill == "levy" and phase == "contact" then
 		assert(not result.ok and receipt.type == "command.rejected" and receipt.payload.code == "STALE_SCOUT_REPORT")
+		assert(not feedback.ok and feedback.message == modules.OrderFeedback.STALE_SCOUT_REPORT, feedback.message)
+		-- Only this explicit tap should spend a scout. The original fighters
+		-- remain at the walls until the authority receives a valid order.
+		press("Scout", delivered[b].kingdom.name)
+		assert(result.ok and #posts == 2 and posts[2].command.type == "march.launch")
+		assert(posts[2].command.payload.kind == "scout" and posts[2].command.payload.targetVillageId == there)
 	else
 		assert(result.ok and receipt.type == "command.accepted", result.message)
+		assert(feedback.ok)
 	end
 else
 	local target = delivered[b].kingdom.name

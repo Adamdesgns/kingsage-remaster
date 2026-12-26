@@ -95,6 +95,14 @@ send({ kind = "battleOrder", battleId = "field", squad = "vanguard" },
 assert(posts[1].command.payload.sequence == 1 and posts[2].command.payload.sequence == 2)
 print("PASS  confirmed acceptance, refusals, rate limit, version and field sequence retries")
 
+state.marches = { { id = "at-gate", targetVillageId = "salt", status = "awaiting_battle" } }
+local takeField = { kind = "battleOpen", marchId = "at-gate" }
+assert(OrderFeedback.STALE_SCOUT_REPORT:find("Scout") and OrderFeedback.STALE_SCOUT_REPORT:find("Take field"))
+send(takeField, { reject("STALE_SCOUT_REPORT", "Old report.") }, "refused", OrderFeedback.STALE_SCOUT_REPORT, 0)
+send(takeField, { reject("STALE_SCOUT_REPORT", "Old report.", 500) }, "unconfirmed", OrderFeedback.UNCERTAIN, 0)
+send(takeField, { reject("MARCH_NOT_READY", "No army waiting.") }, "refused", "No army waiting.", 0)
+print("PASS  only a confirmed stale report directs the player to scout again, without issuing a new order")
+
 -- The sent force stays identical in each case. A snapshot refresh can
 -- still change what the player believed they were leaving or attacking.
 local watched = table.clone(attack)
