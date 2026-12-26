@@ -1,5 +1,5 @@
 --!strict
--- Drive both real story prompts and the actual client button closures using
+-- Drive the real story prompts and the actual client button closures using
 -- game-core's current memory. No live world, Studio or rendering in this test.
 local fs, luau = require("@lune/fs"), require("@lune/luau")
 local rb, process, serde = require("@lune/roblox"), require("@lune/process"), require("@lune/serde")
@@ -232,6 +232,7 @@ local function create(class: string, name: string?, parent: any?): any
 	local item: any = { ClassName = class, Name = name or class, Parent = parent, Destroying = signal(), AncestryChanged = signal(), Activated = signal() }
 	function item:IsA(kind) return self.ClassName == kind or (kind == "BasePart" and self.ClassName == "Part") end
 	function item:GetAttribute(key) return self[key] end
+	function item:SetAttribute(key, value) self[key] = value end
 	function item:GetDescendants()
 		local nodes = {}
 		for _, node in objects do
@@ -293,7 +294,8 @@ local function loadArt(name)
 		Vector2 = rb.Vector2, Enum = rb.Enum, UDim = rb.UDim, UDim2 = rb.UDim2,
 	} })()
 end
-local actualBaker = loadArt("BakerScene")
+local actualBaker, actualBell = loadArt("BakerScene"), loadArt("BakerBell")
+local flourArtFault = false
 local actualPennant, actualSeal = loadArt("PennantScene"), loadArt("SealScene")
 local actualSupper, actualStable = loadArt("SupperScene"), loadArt("StableScene")
 local actualLake, actualMap = loadArt("LakeScene"), loadArt("WinterMap")
@@ -329,7 +331,11 @@ local env: any = {
 			return crossing
 		end
 		if key == "BakerMemory" then return Baker end
-		if key == "BakerScene" then return actualBaker end
+		if key == "BakerBell" then return actualBell end
+		if key == "BakerScene" then
+			if flourArtFault then error("Scene unavailable") end
+			return actualBaker
+		end
 		if key == "SealMemory" then return Seal end
 		if key == "SealScene" then return actualSeal end
 		if key == "PennantMemory" then return Pennant end
@@ -366,7 +372,8 @@ local env: any = {
 	UDim = rb.UDim, UDim2 = rb.UDim2, latest = latest, player = avatar, gui = gui, localDetails = { home = root },
 	battleCall = battleCall, toast = function(line) table.insert(info, line) end,
 }
-env.myVillage = function(id) return if id == "home" then root else nil end
+local holdings = { home = root }
+env.myVillage = function(id) return holdings[id] end
 env.openTableView = function(info)
 	assert(info.villageId == "home" and info.centerX == 805 and info.centerZ == 604)
 	env.inTableView = true
@@ -378,6 +385,9 @@ env.openTableTraining = function(id, defense)
 end
 env.exitTableView = function() env.inTableView, env.practiceOpen = false, false end
 env.MerlinCouncil = luau.load(fs.readFile("roblox/src/client/MerlinCouncil.luau"), { environment = env })()
+env.settlementsFolder = world
+env.refreshSmithy = function() end
+env.refreshShell = function() end
 local bridge = table.concat({
 	[[
 local herald = { close = function() end }
@@ -387,15 +397,14 @@ local function openTableView(info) enter(info) inTableView = true end
 local function openTableTraining(id, defense) launch(id, defense) practiceOpen = true end
 local function exitTableView() leave() inTableView, practiceOpen = false, false end
 ]],
-	section("local function ownerDetailRoot(", "local function hookLocalPrompt("),
-	section("local function refreshLocalPromptAvailability(", "local function installPrivateDetail("),
+	section("local function ownerDetailRoot(", "local function watchShell("),
 	section("local function openBattle(): any", "local function openTableTraining("),
 	section("invitation.ready = function()", "battleCall.Activated:Connect("),
 	"return function() interruptStory() refreshLocalPromptAvailability() end, function()",
 	section("if MerlinCouncil.isOpen() or (practiceOpen", "local now = nowServerSeconds()"),
-	"end",
+	"end, installPrivateDetail",
 }, "\n")
-local refresh, quarterTick = luau.load(bridge, { environment = env })()
+local refresh, quarterTick, installDetail = luau.load(bridge, { environment = env })()
 local function find(name: string): any return gui:FindFirstChild(name, true) end
 local function node(name: string): any return assert(find(name), "Missing " .. name) end
 local function press(name: string)
@@ -430,6 +439,157 @@ press("leave")
 assert(oar.Enabled)
 closed()
 print("PASS  owner check, no phantom prompt, missing snapshot field and chair first")
+
+-- The market lesson opens at the local rack even when the private
+-- Merlin snapshot field is missing. Drive real hook and activation paths.
+do
+	local published = create("Model", "SettlementDetail_hill")
+	published.OwnerUserId, published.VillageId, published.PrivatePlayerGuiSource = avatar.UserId, "hill", true
+	local copy = create("Model", "SettlementDetail_hill")
+	copy.Foreign, copy.VillageId = false, "hill"
+	local market = create("Model", "B_market", copy)
+	market.Building, market.VillageId = "market", "hill"
+	local lip = create("Part", "BellLip", market)
+	lip.Position, lip.MarketRow = rb.Vector3.new(0, 3, 0), true
+	local breadParts = {}
+	for _, suffix in { "", "Cut1", "Cut2" } do
+		local crust = create("Part", "RackLoafTwo" .. suffix, market)
+		crust.MarketRow, crust.LocalTransparencyModifier = true, 0
+		table.insert(breadParts, crust)
+	end
+	local function served(value)
+		for _, part in breadParts do assert(part.LocalTransparencyModifier == value, "loaf and scoring disagree") end
+	end
+	function published:Clone() return copy end
+	holdings.hill = copy
+	latest.snapshot.watchReports = { { status="approaching" } }
+	installDetail(published)
+	local bell = assert(lip:FindFirstChild("ReadBell"), "no prompt on installed market")
+	assert(not published:FindFirstChild("ReadBell", true) and not bell.Enabled)
+	local function ring() promptEvent:fire(bell, avatar) end
+	ring()
+	closed()
+	latest.snapshot.watchReports = nil
+	refresh()
+	assert(bell.Enabled)
+	local fake = create("ProximityPrompt", "ReadBell", lip)
+	fake.Enabled, fake.MaxActivationDistance = true, 6
+	promptEvent:fire(fake, avatar)
+	closed()
+	fake:Destroy()
+	stand(6.01)
+	ring()
+	closed()
+	stand(6)
+	ring()
+	assert(not bell.Enabled and node("book").Text == "Leave" and not find("MagicLesson") and not find("RoadTales"), "rack did not open alone")
+	assert(node("Prompt").LayoutOrder < node("FlourRoad").LayoutOrder and node("Foot").Text:find("No supplies"))
+	local function targetBounds(name, viewport)
+		local target = node(name)
+		local caption = assert(target:FindFirstChild("Action"))
+		local y, height = target.Position.Y.Offset, target.Size.Y.Offset
+		local top = caption.Position.Y.Offset
+		local width = math.min(viewport - 20, 464) - 32
+		local w = width * target.Size.X.Scale
+		local left = width * target.Position.X.Scale - w * target.AnchorPoint.X
+		assert(left >= 0 and left+w <= width and w >= 44 and height >= 44)
+		assert(y >= 0 and y+height <= node("Valley").Size.Y.Offset)
+		assert(top >= 0 and top + caption.Size.Y.Offset <= height,
+			name .. " has a visible label outside its tap target")
+		assert(caption.Size.X.Scale == 1 and caption.Position.X.Offset == 0)
+		return left, left+w
+	end
+	press("farSight")
+	for _, width in {320,568} do
+		local _, right = targetBounds("SendCart",width)
+		assert(right < targetBounds("WaitPlanks",width), "route hit areas overlap")
+	end
+	local stale = node("WaitPlanks")
+	press("SendCart")
+	stale.Activated:fire()
+	assert(node("Prompt").Text:find("5:11"))
+	for _, width in {320,568} do targetBounds("PullRope",width) end
+	press("PullRope")
+	served(1)
+	assert(bell.ObjectText == "One loaf at the bell" and node("Line").Text:find("knife"))
+	for _, width in {320,568} do targetBounds("CheckMill",width) end
+	press("CheckMill")
+	served(1)
+	assert(not find("OtherWagon"))
+	press("rewindBell")
+	press("WaitPlanks")
+	press("ringBell")
+	served(0)
+	press("openStores")
+	assert(node("OtherWagon").Position.X.Scale > node("Bell").Position.X.Scale)
+	assert(node("Arrival").Position.X.Scale < node("Bell").Position.X.Scale)
+	assert(node("Line").Text:find("1:00 sooner") and bell.ObjectText == "Two loaves at the bell")
+	press("book")
+	closed()
+	ring()
+	assert(find("WaitPlanks") and not find("farSight"), "replayed the introduction after the bell")
+	press("sendNow")
+	local late = node("PullRope")
+	latest.snapshot.watchReports = { {status="approaching"} }
+	refresh()
+	assert(not bell.Enabled)
+	late.Activated:fire()
+	served(0)
+	closed()
+	latest.snapshot.watchReports = nil
+	refresh()
+	-- A return to this one local rack can compare the last bell even
+	-- if the player stepped outside the memory to see the bread.
+	for i = 1, 10 do
+		local early = i % 2 == 1
+		ring()
+		assert(node("SendCart").BackgroundTransparency == 1)
+		press(if early then "SendCart" else "WaitPlanks")
+		press("PullRope")
+		assert(node("CheckMill").BackgroundTransparency == 1)
+		press("CheckMill")
+		assert(find("OtherWagon") and node("Line").Text:find("1:00 sooner"))
+		served(if early then 1 else 0)
+		press("CloseStory")
+		closed()
+		if i <= 2 then
+			promptEvent:fire(oar, avatar)
+			local quote = node("FerrymanRemembers").Text
+			assert(quote:find(if early then "ford" else "bridge"))
+			assert(node("Line").Text:find("fine coat") and not find("MagicLesson"))
+			assert(oar:GetAttribute("FlourAtBell") == nil and oar.Parent:GetAttribute("FlourAtBell") == nil)
+			press("leave")
+			closed()
+		end
+	end
+	-- Even with no illustration, no optional memory and no network
+	-- service, the fixed controls still work and yield to ownership loss.
+	flourArtFault = true
+	ring()
+	assert(not find("FlourRoad") and find("waitBridge"))
+	press("sendNow")
+	local abandoned = node("ringBell")
+	holdings.hill = nil
+	abandoned.Activated:fire() -- before the next periodic check
+	closed()
+	quarterTick()
+	ring()
+	closed()
+	served(0)
+	promptEvent:fire(oar, avatar)
+	assert(not find("FerrymanRemembers") and node("Line").Text:find("fine coat"))
+	press("leave")
+	closed()
+	holdings.hill, flourArtFault = copy, false
+	ring()
+	stand(6.01)
+	quarterTick()
+	closed()
+	copy:Destroy()
+	env.localDetails.hill, holdings.hill = nil, nil
+	stand(4)
+	print("PASS  owner rack, ten repeats, label hits, private ferry echo, missing art, no army, interrupt and revoke")
+end
 
 latest.snapshot.merlinMemory = memory
 root.VillageId, root.CenterX, root.CenterZ = "home", 805, 604

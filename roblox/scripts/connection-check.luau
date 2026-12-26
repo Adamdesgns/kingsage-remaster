@@ -99,7 +99,8 @@ local function bannerClient(now: () -> number)
 	local listener
 	local function ignore() end
 	local function isPrompt(_, kind) return kind == "ProximityPrompt" end
-	local prompts = { { Name = "MeetMerlin", IsA = isPrompt }, { Name = "TrainDefense", IsA = isPrompt } }
+	local prompts = { { Name = "MeetMerlin", IsA = isPrompt }, { Name = "TrainDefense", IsA = isPrompt },
+		{ Name = "ReadBell", IsA = isPrompt } }
 	local visible: any = {}
 	local function capture(key: string)
 		return function(snapshot: any) visible[key] = snapshot or false end
@@ -116,7 +117,9 @@ local function bannerClient(now: () -> number)
 		TimeUtil = { isoToEpoch = tonumber }, watchText = function() return "approaching" end,
 		MarchBriefing = luau.load(fs.readFile("roblox/src/shared/MarchBriefing.luau"))(),
 	}
-	local initial = assert(string.match(client, "local invitation = [^\n]+"))
+	-- Parse the full declaration even when a new local story needs a
+	-- second line. A truncated table makes this fixture invalid Luau.
+	local initial = assert(string.match(client, "local invitation = %b{}"))
 	local ready = assert(string.match(client, "invitation%.ready = function%(%).-\nend"))
 	local availability = assert(string.match(client, "local function refreshLocalPromptAvailability%(%).-\nend"))
 	local refresh = assert(string.match(client, "local function refreshBattleCall%(%).-\nend"))
@@ -224,7 +227,7 @@ local function heartbeatCheck(count: number)
 		check("offline clears owner animations even with a cached snapshot",
 			visible.herd == false and visible.town == false and visible.marches == false)
 		check("offline hides the watch and disables private prompts", offline.Visible and not watch.Visible
-			and prompts[1].Enabled == false and prompts[2].Enabled == false)
+			and prompts[1].Enabled == false and prompts[2].Enabled == false and prompts[3].Enabled == false)
 	end
 	tick()
 	if count == 1 then
@@ -233,11 +236,12 @@ local function heartbeatCheck(count: number)
 			visible.herd == fresh and visible.town == fresh and visible.marches == fresh)
 		check("first recovery sync immediately exposes the short watch", deliveries[users[1]].status == "online"
 			and deliveries[users[1]].snapshot.tick == 30 and not offline.Visible and watch.Visible)
-		check("the recovering watch takes precedence over both invitations", not prompts[1].Enabled and not prompts[2].Enabled)
+		check("the recovering watch takes precedence over all invitations",
+			not prompts[1].Enabled and not prompts[2].Enabled and not prompts[3].Enabled)
 		check("the short watch offers a recall while the column can still return", string.find(watch.Text, "Recall 5", 1, true) ~= nil)
 		tick()
-		check("the next snapshot clears the expired watch and leaves both prompts available",
-			not watch.Visible and not offline.Visible and prompts[1].Enabled and prompts[2].Enabled)
+		check("the next snapshot clears the expired watch and restores all three invitations",
+			not watch.Visible and not offline.Visible and prompts[1].Enabled and prompts[2].Enabled and prompts[3].Enabled)
 	else
 		for _, player in users do assert(deliveries[player].status == "offline") end
 		check("a partial recovery never advertises online", server.getStatus() == "offline")
@@ -261,12 +265,13 @@ do
 		{ marches = { {status="awaiting_battle"} } } } do
 		sync({ status = "online", snapshot = snapshot })
 		assert(not available())
-		assert(not prompts[1].Enabled and not prompts[2].Enabled, "An emergency offered a dead training prompt")
+		assert(not prompts[1].Enabled and not prompts[2].Enabled and not prompts[3].Enabled,
+			"An emergency offered a dead story prompt")
 	end
 	check("watch, active battle and waiting army each preempt the lens", not available())
 	sync({ status = "online", outdated = true, snapshot = current })
 	check("an incompatible snapshot clears private animation", visible.herd == false and visible.town == false and visible.marches == false)
-	check("an incompatible snapshot disables owner prompts", not prompts[1].Enabled and not prompts[2].Enabled)
+	check("an incompatible snapshot disables owner prompts", not prompts[1].Enabled and not prompts[2].Enabled and not prompts[3].Enabled)
 end
 heartbeatCheck(1)
 heartbeatCheck(51)

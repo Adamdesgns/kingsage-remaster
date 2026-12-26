@@ -36,6 +36,7 @@ local location: any = { Parent = {}, Visible = true, ZIndex = 3, Destroying = lo
 	FindFirstChild = function(_, name) assert(name == "SaltmarshLens"); return lens end }
 local writes, casts = 0, 0
 local hstate: any = { Health = 100, MoveDirection = zero, CameraOffset = zero }
+hstate.GetState = function(self) return self.state or e.HumanoidStateType.Running end
 local h = setmetatable({}, { __index = hstate, __newindex = function(_, name, value)
 	assert(name == "CameraOffset", "changed player controls")
 	hstate.CameraOffset = value
@@ -44,7 +45,9 @@ end })
 local root: any = { Position = v(4000,3,8000), AssemblyLinearVelocity = zero,
 	IsDescendantOf = function() return true end, IsA = function(_, kind) return kind == "BasePart" end }
 root.CFrame = cf(root.Position)
-local character = { FindFirstChildOfClass = function() return h end, FindFirstChild = function() return root end }
+local character: any = { FindFirstChildOfClass = function(self, kind)
+	return if kind == "Humanoid" then h elseif kind == "Tool" then self.tool else nil
+end, FindFirstChild = function() return root end }
 local player: any = { Character = character, CharacterRemoving = signal() }
 local focus = root.Position + v(0,1.35,0)
 local live: any = { CameraType = e.CameraType.Custom, CameraSubject = h, FieldOfView = 70,
@@ -156,6 +159,144 @@ beat:fire(0.01)
 centered()
 allowed = true
 print("PASS  gate and lateral clearance, lens priority, reduced motion, stale tap, motion interruption, death and menus")
+-- Walk toward the short edge of a phone frame, then turn back. Translate
+-- both the simulated native eye and focus by the last accepted offset.
+do
+	local running, falling = e.HumanoidStateType.Running, e.HumanoidStateType.Freefall
+	local function steer(direction, speed, vertical)
+		hstate.MoveDirection = direction
+		root.AssemblyLinearVelocity = direction * speed + v(0,vertical or 0,0)
+	end
+	local function base()
+		hstate.state = running
+		steer(zero,0)
+		root.CFrame = cf(root.Position)
+		live.ViewportSize = r.Vector2.new(320,568)
+		aim(0,9)
+		engage()
+	end
+	local function advance(dt)
+		local prior = root.CFrame:VectorToWorldSpace(h.CameraOffset)
+		local frame, velocity, direction = root.CFrame, root.AssemblyLinearVelocity, h.MoveDirection
+		aim(0,9)
+		live.CFrame, live.Focus = live.CFrame + prior, live.Focus + prior
+		local count = casts
+		beat:fire(dt)
+		assert(casts-count <= 3 and live.FieldOfView == 70)
+		assert(frame == root.CFrame and velocity == root.AssemblyLinearVelocity and direction == h.MoveDirection)
+		return frame:VectorToWorldSpace(h.CameraOffset)
+	end
+	local left, right = v(-1,0,0), v(1,0,0)
+	local half = 9*math.tan(math.rad(35))*320/568
+	local function ahead(x) return 160*(1-x/half) end
+	local atTime
+	for _, hz in {30,60,120} do
+		base()
+		local start = h.CameraOffset.X
+		steer(left,16)
+		local before = start
+		for frame = 1,hz do
+			local shift = advance(1/hz)
+			assert(shift.Y == 0 and shift.Z == 0 and shift.X > 0 and shift.X <= before)
+			before = shift.X
+			if frame == hz/5 then
+				if atTime then assert(math.abs(atTime-shift.X)<0.0001, "Walk timing varied with frame rate") end
+				atTime = shift.X
+			end
+		end
+		assert(ahead(before)-ahead(start)>18, string.format("Left walk revealed %.2fpx of path",ahead(before)-ahead(start)))
+		assert(start <= half*0.22001 and before > start*0.4)
+		print(string.format("PASS  %d Hz, 320x568 leftward sightline %.1f to %.1fpx",hz,ahead(start),ahead(before)))
+		-- Input turns first. A skidding foot must not drag the shot on.
+		hstate.MoveDirection = right
+		assert(advance(1/hz).X > before, "No response on first frame of reversal")
+		steer(right,16)
+		for _ = 1,hz/5 do advance(1/hz) end
+		assert(h.CameraOffset.X > start*0.99 and h.CameraOffset.X <= start)
+		steer((left+v(0,0,-1)).Unit,16)
+		for _ = 1,hz do advance(1/hz) end
+		assert(h.CameraOffset.X > before and h.CameraOffset.X < start, "Diagonal used a full sideways lead")
+		steer(left,0)
+		for _ = 1,hz do advance(1/hz) end
+		assert(h.CameraOffset.X == start, "Pushing against a wall drifted the view")
+		local prior = writes
+		steer(zero,0)
+		for _ = 1,hz do advance(1/hz) end
+		assert(prior == writes, "Idle camera continued to move")
+		press()
+		centered()
+	end
+	local function drop(speed, ticks)
+		hstate.state = e.HumanoidStateType.Jumping
+		steer(zero,0,38)
+		assert(advance(1/60).Y==0)
+		hstate.state = falling
+		steer(zero,0,-speed)
+		for _ = 1,ticks do assert(advance(1/60).Y==0) end
+		hstate.state = e.HumanoidStateType.Landed
+		steer(zero,0)
+	end
+	base()
+	for _, fall in {{12,15},{35,3}} do
+		drop(fall[1],fall[2])
+		for _ = 1,20 do assert(advance(1/60).Y==0,"Stair or soft step moved the view") end
+	end
+	drop(46,16)
+	local lowest, previous, rising = 0, 0, false
+	for i = 1,30 do
+		local y = advance(1/60).Y
+		hstate.state = running
+		if y > previous then rising = true end
+		if rising then assert(y >= previous, "A second bounce followed touchdown") end
+		assert(y <= 0 and math.abs(y-previous)<0.04)
+		previous, lowest = y, math.min(lowest,y)
+	end
+	assert(lowest < -0.06 and lowest >= -0.09 and previous == 0)
+	print(string.format("PASS  one firm landing, %.2fpx peak at phone scale, steps and air unchanged", -lowest*284/(9*math.tan(math.rad(35)))))
+	drop(50,15)
+	assert(advance(0.55).Y == 0 and advance(1/60).Y == 0, "A hitch replayed an old landing")
+	drop(45,16)
+	assert(advance(1/60).Y < 0)
+	press()
+	centered()
+	base()
+	assert(h.CameraOffset.Y == 0)
+	drop(45,16)
+	blocked = "side"
+	advance(1/30)
+	centered()
+	blocked = ""
+	base()
+	steer(left,16)
+	for _ = 1,15 do advance(1/60) end
+	local notice = {Parent={}}
+	prompts.PromptShown:fire(notice)
+	centered()
+	prompts.PromptHidden:fire(notice)
+	base()
+	assert(h.CameraOffset.Y==0 and math.abs(h.CameraOffset.X-half*0.22)<0.001)
+	character.tool = {}
+	advance(1/60)
+	centered()
+	character.tool = nil
+	base()
+	drop(42,15)
+	allowed = false
+	advance(1/60)
+	centered()
+	allowed = true
+	base()
+	drop(42,15)
+	gui.ReducedMotionEnabled = true
+	advance(1/60)
+	centered()
+	gui.ReducedMotionEnabled = false
+	aim(0,9)
+	live.ViewportSize = r.Vector2.new(1280,720)
+	hstate.state = running
+	print("PASS  diagonal, immediate reversal, standstill, cancelled landing, tool, prompt, alert, reduced motion, clearance and release")
+end
+
 engage()
 player.CharacterRemoving:fire(character)
 centered()

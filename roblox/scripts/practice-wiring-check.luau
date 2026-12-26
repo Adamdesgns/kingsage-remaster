@@ -154,7 +154,7 @@ return {
 
 -- The layout cases use the production planner in the same tree as the
 -- production table. The other scenarios retain the controller spy.
-local function mobilePlanner(input, deferred)
+local function mobilePlanner(input, deferred, playback)
 	local shared = { WaitForChild = function(_, name) return name end }
 	local storage = { WaitForChild = function() return shared end }
 	local modules = {
@@ -172,7 +172,7 @@ local function mobilePlanner(input, deferred)
 		Instance = { new = instance }, Enum = enum, UDim = roblox.UDim, UDim2 = roblox.UDim2,
 		Vector2 = roblox.Vector2, Color3 = roblox.Color3,
 		task = { defer = function(callback) table.insert(deferred, callback) end,
-			spawn = function(callback) table.insert(deferred, callback) end, wait = function() end,
+			spawn = function(callback) table.insert(playback, callback) end, wait = function() end,
 			delay = function(seconds, _) assert(seconds == 30) end },
 	} })()
 end
@@ -196,7 +196,7 @@ local function context(width: number, screen: any?): any
 	prompt.Enabled = true
 	prompt.Parent = detail
 	local ownsVillage = true
-	local spawned, deferred, sent = {}, {}, {}
+	local spawned, deferred, playback, sent = {}, {}, {}, {}
 	local nextResponse: any = nil
 	local networkFailure = false
 	local beforeReply = nil
@@ -226,7 +226,7 @@ local function context(width: number, screen: any?): any
 		planner.submit, planner.changed = submit, changed
 		return planner
 	end
-	if screen then plannerModule = mobilePlanner(input, deferred) end
+	if screen then plannerModule = mobilePlanner(input, deferred, playback) end
 	local function forbidden() error("practice called a production battle/queue action") end
 	local moduleToken = {}
 	local remote = { InvokeServer = function(_self, request)
@@ -287,7 +287,8 @@ local function context(width: number, screen: any?): any
 			camera.ViewportSize = { X = screen.width, Y = screen.height }
 			resized:Fire()
 		end,
-		flush = function() drain(spawned); drain(deferred) end,
+		deliver = function() drain(spawned); drain(deferred) end,
+		flush = function() drain(spawned); drain(deferred); drain(playback); drain(deferred) end,
 		respond = function(response, fails) nextResponse = response; networkFailure = fails == true end,
 		onReply = function(callback) beforeReply = callback end,
 		loseVillage = function() ownsVillage = false end,
@@ -569,6 +570,64 @@ for _, small in {
 	phone.resize(small)
 	local compactBoard = project(small, 224, 232, true)
 	assert(compactBoard:FindFirstChild("archersFlag"):FindFirstChild("SelectedFlag"))
+end
+
+-- The table skips rebuilds beneath an active finger. In tap-turn mode a
+-- swipe scrolls the page and can outlast the final events of a replay.
+do
+	local ctx = context(portrait.width, portrait)
+	local c = ctx.api.controller
+	ctx.api.configure(true, "war")
+	ctx.api.build()
+	assert(findText(ctx.api.state().panel, "Practice siege")).Activated:Fire()
+	ctx.flush()
+	assert(findText(ctx.api.state().panel, "Drawing   /   Switch to tap turns")).Activated:Fire()
+	ctx.flush()
+	ctx.respond({ ok = true, practiceSiege = { outcome = "attackerWin", phaseEvents = {
+		{ phase = "gate", text = "The gate opened.", feature = "gate", code = "objectiveWon" },
+		{ phase = "keep", text = "The keep fell." },
+	} } })
+	assert(findText(ctx.api.state().panel, "Try this plan")).Activated:Fire()
+	ctx.deliver()
+	local route = c.routes.vanguard
+	local turns = #route
+	local function scrollBoard()
+		local canvas = c.canvas
+		canvas.AbsolutePosition = roblox.Vector2.new(8, 128)
+		local finger = { UserInputType = enum.UserInputType.Touch, Position = touch(canvas, "gate") }
+		canvas.InputBegan:Fire(finger)
+		assert(c:isDrawing() and c.scroll.ScrollingEnabled)
+		finger.Position -= roblox.Vector2.new(0, 48)
+		ctx.input.InputChanged:Fire(finger)
+		c.scroll.CanvasPosition = roblox.Vector2.new(0, 180)
+		return canvas, finger
+	end
+	local canvas, finger = scrollBoard()
+	ctx.flush()
+	assert(c.revealedEvents == 2 and c.canvas == canvas and not findText(ctx.api.state().panel, "FORT TAKEN"))
+	ctx.input.InputEnded:Fire(finger)
+	ctx.flush()
+	check("scroll release shows a replay that finished under a finger without waiting for a heartbeat",
+		findText(ctx.api.state().panel, "FORT TAKEN") ~= nil and findText(ctx.api.state().panel, "The keep fell.") ~= nil)
+	assert(c.routes.vanguard == route and #route == turns and not c:isDrawing() and #ctx.sent == 1)
+	assert(c.scroll.CanvasPosition.Y == 180 and findText(c.canvas, "OPEN"))
+	assert(findText(ctx.api.state().panel, "Back")).Activated:Fire()
+	ctx.flush()
+	local paused, drag = scrollBoard()
+	ctx.input.InputEnded:Fire(drag)
+	ctx.flush()
+	check("ordinary scrolling leaves a paused replay and its board untouched",
+		c.canvas == paused and c.manual and c.revealedEvents == 1 and not findText(ctx.api.state().panel, "FORT TAKEN"))
+	assert(findText(ctx.api.state().panel, "Try this plan")).Activated:Fire()
+	ctx.deliver()
+	local _, pending = scrollBoard()
+	ctx.flush()
+	ctx.snapshot.watchReports = { { targetVillageId = "home", status = "approaching" } }
+	ctx.api.interrupt()
+	ctx.input.InputEnded:Fire(pending)
+	ctx.flush()
+	check("a real watch retires the gesture before release can reopen practice",
+		not ctx.api.state().inTable and not c.visible and not c:isDrawing() and #ctx.sent == 2)
 end
 
 local transport = context(390)

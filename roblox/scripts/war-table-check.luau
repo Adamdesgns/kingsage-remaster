@@ -47,6 +47,7 @@ local snapshot: any = {
 local objects: { any } = {}
 local function newInstance(class: string): any
 	local obj: any = { ClassName = class, Activated = {} }
+	if class == "ScrollingFrame" then obj.CanvasPosition = rb.Vector2.zero end
 	function obj.Activated:Connect(callback) obj.click = callback end
 	function obj:FindFirstChild(name)
 		for _, item in objects do
@@ -121,6 +122,50 @@ local environment = {
 	end },
 }
 local refresh, paintWatch, setTable, leaveField, announce, tick = luau.load(scriptText, { environment = environment, debugName = "WarTable" })()
+do
+	-- Reading down the War tab as the 34s woods march comes into sight.
+	-- The defender gets only the rounded private window, never an army ID.
+	local viewport, start = environment.camera.ViewportSize, now
+	environment.camera.ViewportSize = rb.Vector2.new(844, 390)
+	local function body()
+		return assert(button("war").Parent.Parent:FindFirstChild("Body"))
+	end
+	now = start + 21.999
+	refresh()
+	body().CanvasPosition = rb.Vector2.new(0, 180)
+	press("War")
+	assert(body().CanvasPosition.Y == 180, "a quiet tab lost the reader's place")
+	now = start + 24.999
+	snapshot.watchReports = { { targetVillageId = "home", direction = "N", status = "approaching",
+		earliestArrival = "130", latestArrival = "135" } }
+	paintWatch()
+	refresh()
+	assert(not banner.Visible and hasText("WATCH FIRES") and hasText("5–11s") and body().CanvasPosition.Y == 180)
+	local jump = assert(button("war")).click
+	jump()
+	assert(body().CanvasPosition.Y == 0, "tapping the active War tab did not reach the warning")
+	assert(button("↑ Watch") and hasText("WATCH FIRES"))
+	body().CanvasPosition = rb.Vector2.new(0, 180)
+	jump()
+	assert(body().CanvasPosition.Y == 180, "a retired warning moved the new panel")
+	local current = assert(button("↑ Watch")).click
+	setTable(false)
+	current()
+	assert(body().CanvasPosition.Y == 180, "a hidden table still accepted a tap")
+	setTable(true)
+	press("Map")
+	assert(button("War  !") and not button("↑ Watch"), "inactive War tab lost its danger marker")
+	press("War  !")
+	assert(body().CanvasPosition.Y == 0 and button("↑ Watch"))
+	body().CanvasPosition = rb.Vector2.new(0, 180)
+	local cleared = assert(button("↑ Watch")).click
+	snapshot.watchReports = nil
+	cleared()
+	assert(body().CanvasPosition.Y == 180, "a cleared warning moved the panel")
+	assert(#requests == 0 and #entries == 0, "reading a warning sent an order or entered a battle")
+	environment.camera.ViewportSize, now = viewport, start
+	print("PASS  active War tab reaches a watch on demand, keeping scroll for quiet, retired and cleared alerts")
+end
 refresh()
 do
 	local harbor = snapshot.world.villages[2]
@@ -668,4 +713,51 @@ do
 	assert(#messages == before + 1 and messages[#messages]:find("report") and messages[#messages]:find("Saltmarsh"),
 		"the returning spy was described as home: " .. tostring(messages[#messages]))
 	print("PASS  a new scout report announces intelligence once without claiming troops have returned")
+end
+
+-- Fresh HUD outside the table. An earlier column can remain at Harbor
+-- for two minutes while the Keep comes under attack. No army can recall.
+do
+	local _, repaint, view, _, notify = luau.load(scriptText, { environment = environment, debugName = "RejoinWatch" })()
+	view(false)
+	local before, dispatched = #messages, #requests
+	harbor.kingdomId = "ours"
+	snapshot.marches, snapshot.battleSessions = {}, {}
+	local blocked = { targetVillageId = "unknown", direction = "E", status = "at_walls",
+		earliestArrival = "110", latestArrival = "115" }
+	local incomingKeep = { targetVillageId = "home", direction = "N", status = "approaching",
+		earliestArrival = "120", latestArrival = "125" }
+	local secondWave = { targetVillageId = "unknown", direction = "W", status = "approaching",
+		earliestArrival = "125", latestArrival = "130" }
+	local function publish(reports)
+		snapshot.watchReports = reports
+		notify(snapshot)
+		repaint()
+	end
+	now = 116
+	publish({ blocked })
+	assert(banner.Visible and banner.Text:find("Harbor") and #messages == before)
+	publish({ blocked, incomingKeep })
+	assert(banner.Text:find("Keep") and banner.Text:find("4–9s") and #messages == before,
+		"an older siege hid a second holding's approaching watch: " .. banner.Text)
+	publish({ blocked, incomingKeep, secondWave })
+	publish({ blocked, incomingKeep, secondWave })
+	assert(#messages == before + 1 and messages[#messages]:find("Harbor") and messages[#messages]:find("from W"),
+		"the second approaching wave should alert exactly once behind the active countdown")
+	-- A late packet still says "approaching". The ordinary watch tick can
+	-- pick the next live window without guessing the earlier outcome.
+	now = 125
+	repaint()
+	assert(banner.Text:find("Harbor") and banner.Text:find("any moment"))
+	incomingKeep.status = "at_walls"
+	publish({ blocked, incomingKeep, secondWave })
+	assert(banner.Text:find("from W") and #messages == before + 1)
+	publish({ blocked, incomingKeep })
+	assert(banner.Text:find("at the walls"))
+	harbor.kingdomId = "theirs"
+	publish({ blocked, incomingKeep, secondWave })
+	assert(banner.Text:find("Keep") and #messages == before + 1, "a fallen holding leaked a watch")
+	publish({})
+	assert(not banner.Visible and #requests == dispatched)
+	print("PASS  older contacts yield to the next countdown and a hidden incoming wave alerts once")
 end

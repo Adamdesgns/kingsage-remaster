@@ -79,6 +79,7 @@ local location: any = { Parent = {}, Visible = true, ZIndex = 3, Destroying = lo
 	FindFirstChild = function(_, name) assert(name == "SaltmarshLens"); return lens end }
 local writes, casts = 0, 0
 local hstate: any = { Health = 100, MoveDirection = zero, CameraOffset = zero }
+hstate.GetState = function(self) return self.state or e.HumanoidStateType.Running end
 local h = setmetatable({}, { __index = hstate, __newindex = function(_, name, value)
 	assert(name == "CameraOffset", "changed player controls")
 	hstate.CameraOffset = value
@@ -87,7 +88,9 @@ end })
 local root: any = { Position = v(4000,3,8000), AssemblyLinearVelocity = zero,
 	IsDescendantOf = function() return true end, IsA = function(_, kind) return kind == "BasePart" end }
 root.CFrame = cf(root.Position)
-local character = { FindFirstChildOfClass = function() return h end, FindFirstChild = function() return root end }
+local character: any = { FindFirstChildOfClass = function(self, kind)
+	return if kind == "Humanoid" then h elseif kind == "Tool" then self.tool else nil
+end, FindFirstChild = function() return root end }
 local player: any = { Character = character, CharacterRemoving = signal() }
 local focus = root.Position + v(0,1.35,0)
 local live: any = { CameraType = e.CameraType.Custom, CameraSubject = h, FieldOfView = 70,
@@ -188,6 +191,37 @@ assert(not obstacle(pivot,0.4,back+shoulder) and not obstacle(pivot+back,0.4,sho
 assert(obstacle(pivot+back+shoulder,0.4,-back)==tower)
 assert(gap2(tower.CFrame:PointToObjectSpace(pivot+shoulder),tower.Size/2)==0)
 check(corner,back,false,"gate corner")
+
+-- With a low, upward-looking phone camera, the unshifted eye remains
+-- 0.44 studs above the actual street. A hard landing would dip a
+-- 0.4-stud probe into the road. Cancel before that can happen.
+do
+	local floor = if street.CanCollide then street else detail.Ground
+	local at = v(street.CFrame.X,floor.CFrame.Y + floor.Size.Y/2 + 3,street.CFrame.Z + 97)
+	local low = v(0,-3.91,9)
+	pose(at,low,320,568)
+	assert(not obstacle(focus,0.4,low))
+	local offset = tryView()
+	assert(offset.Magnitude>0 and not obstacle(focus,0.4,low+offset))
+	assert(obstacle(focus,0.4,low+offset-v(0,0.09,0))==floor)
+	local function step(y,speed,state)
+		root.Position,root.AssemblyLinearVelocity=at+v(0,y,0),v(0,speed,0)
+		root.CFrame=cf(root.Position)
+		local translated=focus+v(0,y,0)+h.CameraOffset
+		live.Focus,live.CFrame=cf(translated),r.CFrame.lookAt(translated+low,translated)
+		hstate.state=state
+		beat:fire(0.075)
+		assert(not obstacle(focus+v(0,y,0),0.4,low+h.CameraOffset),"landing cut into "..floor.Name)
+	end
+	step(5.2,-16,e.HumanoidStateType.Freefall)
+	step(3.4,-31,e.HumanoidStateType.Freefall)
+	step(0.5,-46,e.HumanoidStateType.Freefall)
+	assert(h.CameraOffset==offset)
+	step(0,0,e.HumanoidStateType.Landed)
+	assert(h.CameraOffset==zero and not button.Visible,"unsafe landing retained shoulder mode")
+	hstate.state=e.HumanoidStateType.Running
+	print("PASS  low phone view yields before landing would enter "..floor.Name)
+end
 
 -- Execute the game's own HUD layout and project the active prompt
 -- anchor using a 70-degree vertical lens in both phone orientations.

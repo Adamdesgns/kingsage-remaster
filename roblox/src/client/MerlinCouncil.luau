@@ -14,7 +14,21 @@ local function optional(name: string): any
 	local ok, value = pcall(require, module)
 	return if ok and typeof(value) == "table" then value else nil
 end
+local Bell = optional("BakerBell")
 local Council = {}
+function Council.installBell(detail: Model)
+	if Bell and type(Bell.install) == "function" then Bell.install(detail) end
+end
+
+function Council.atBell(detail: Model, prompt: ProximityPrompt): boolean
+	return Bell ~= nil and type(Bell.here) == "function" and Bell.here(detail, prompt)
+end
+
+function Council.bellCenter(prompt: ProximityPrompt): Vector3?
+	if Bell and type(Bell.center) == "function" then return Bell.center(prompt) end
+	return nil
+end
+
 local ink = Color3.fromRGB(22, 28, 43)
 local cream = Color3.fromRGB(252, 240, 211)
 local gold = Color3.fromRGB(241, 190, 105)
@@ -119,25 +133,44 @@ function Council.close()
 	end
 	originalSelection = nil
 	frame:Destroy()
+	if prompt and prompt.Name == "ReadBell" and Bell and type(Bell.stop) == "function" then Bell.stop(prompt) end
 	if prompt and prompt.Parent then prompt.Enabled = true end
 end
 
-function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, train: (() -> ())?, lantern: any?): boolean
+function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, train: (() -> ())?, lantern: any?,
+	market: { atRack: (() -> boolean)?, atBell: number? }?): boolean
 	local carving = prompt.Name == "ReadOar"
-	if not carving and prompt.Name ~= "MeetMerlin" then return false end
-	local scene = Story.begin(memory, carving)
+	local atRack = market and market.atRack
+	local witness = nil
+	if carving and market then
+		if market.atBell == 1 then
+			witness = "“I saw that cart at the ford,” says Rhys. “By the time it crossed, Elin had cut her bread in two.”"
+		elseif market.atBell == 2 then
+			witness = "“First wheels over my bridge,” says Rhys. “The boy brought me the heel of a loaf. Still warm.”"
+		end
+	end
+	local rack = prompt.Name == "ReadBell"
+	if not carving and not rack and prompt.Name ~= "MeetMerlin" then return false end
 	local camera = workspace.CurrentCamera
-	if not scene or not camera or container then return false end
-	local story = scene :: Story.State
-	local chapter = if carving then nil else Beacon.begin(lantern, Story.time)
+	if not camera or container then return false end
+	local story = if rack then nil else Story.begin(memory, carving)
+	if not rack and not story then return false end
+	local chapter = if carving or rack then nil else Beacon.begin(lantern, Story.time)
 	local reading = false
 	local secondSight = false
 	local tale: any = nil
 	local volume: any = nil
 	local library = {}
 	local function addChapter(id: string, name: string, title: string, text: string, image: string)
-		if carving then return end
+		if carving or (rack and id ~= "BakerBell") then return end
 		local lesson, art = optional(text), optional(image)
+		if rack then
+			if lesson and type(lesson.begin) == "function" then
+				volume = { id = id, title = title, mount = if art then art.mount else nil }
+				tale = lesson.begin(true, prompt:GetAttribute("FlourAtBell"))
+			end
+			return
+		end
 		if lesson and art and type(lesson.begin) == "function" and type(art.mount) == "function" then
 			table.insert(library, { id = id, name = name, title = title, begin = lesson.begin, mount = art.mount })
 		end
@@ -150,6 +183,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 	addChapter("SilverPennant", "The Silver Pennant", "TOURNEY", "PennantMemory", "PennantScene")
 	addChapter("CountSeal", "The Count’s Seal", "RAVEN KEEP", "SealMemory", "SealScene")
 	addChapter("BakerBell", "The Baker’s Bell", "BEACON", "BakerMemory", "BakerScene")
+	if rack and (not tale or not atRack or not atRack()) then return false end
 	local frame = box(gui, "MerlinCouncil", ink, 5)
 	frame.Active = true
 	frame.AnchorPoint = Vector2.new(0, 0)
@@ -172,7 +206,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		local size = camera.ViewportSize - a - b
 		local width = math.clamp(math.floor(size.X) - 20, 1, 464)
 		local height = math.clamp(math.floor(size.Y) - 20, 1, if secondSight then 524
-			elseif carving then 298 elseif reading or tale or #library > 2 then 524 else 428)
+			elseif carving then (if witness then 398 else 298) elseif reading or tale or #library > 2 then 524 else 428)
 		frame.Size = UDim2.fromOffset(width, height)
 		frame.Position = UDim2.fromOffset(a.X + math.floor((size.X - width) / 2), a.Y + size.Y - height - 10)
 		local relief = frame:FindFirstChild("Crossing", true) or frame:FindFirstChild("ChairRelief", true)
@@ -204,7 +238,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		local pennant = volume and volume.id == "SilverPennant"
 		local seal = volume and volume.id == "CountSeal"
 		local baker = volume and volume.id == "BakerBell"
-		local page: any = if tale then tale.page() elseif reading and chapter then chapter.page() else story.page()
+		local page: any = if tale then tale.page() elseif reading and chapter then chapter.page() else (story :: Story.State).page()
 		secondSight = carving and page.secondSight == true
 		resize()
 		local old = frame:FindFirstChild("Leaf")
@@ -271,8 +305,12 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			return node
 		end
 		paragraph(1, "Heading", page.heading, 22, cream).Font = Enum.Font.Garamond
-		paragraph(if page.scale then 3 else 2, "Line", page.line, 16, cream).Font = Enum.Font.Gotham
-		paragraph(if page.scale then 2 else 3, "Prompt", page.prompt, 14, gold)
+		local resultFirst = page.scale or baker
+		paragraph(if resultFirst then 3 else 2, "Line", page.line, 16, cream).Font = Enum.Font.Gotham
+		paragraph(if resultFirst then 2 else 3, "Prompt", page.prompt, 14, gold)
+		if witness and not secondSight then
+			paragraph(4, "FerrymanRemembers", witness, 15, sage).Font = Enum.Font.Garamond
+		end
 		if page.limit and page.scale and page.road and page.woods then
 			local chart = box(body, "Compare", ink, 6)
 			chart.LayoutOrder = 4
@@ -305,17 +343,23 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		end
 		local function taleChoice(id: string)
 			if current ~= revision or not tale then return end
+			-- A button release can beat the next quarter-second range check.
+			if rack and atRack and not atRack() then Council.close() return end
 			if id == "book" then
+				if rack then Council.close() return end
 				tale, volume = nil, nil
 				draw()
 			elseif tale.choose(id) then
+				if rack and id == "ringBell" and Bell and type(Bell.show) == "function" then
+					Bell.show(prompt, tale.page().stock)
+				end
 				draw()
 			end
 		end
 		if baker then
 			local valley = box(body, "FlourRoad", ink, 6)
-			valley.LayoutOrder, valley.Size = 0, UDim2.new(1, -8, 0, 132)
-			local ok = pcall(volume.mount, valley, page)
+			valley.LayoutOrder, valley.Size = 4, UDim2.new(1, -8, 0, 132)
+			local ok = pcall(volume.mount, valley, page, taleChoice)
 			if not ok then valley:Destroy() end
 		elseif seal then
 			local keep = box(body, "SealKeep", ink, 6)
@@ -482,7 +526,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 					end
 				elseif action.id == "leave" then
 					Council.close()
-				elseif story.choose(action.id) then
+				elseif story and story.choose(action.id) then
 					draw()
 				end
 			end)

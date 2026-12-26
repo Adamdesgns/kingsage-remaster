@@ -176,12 +176,13 @@ end
 
 -- Owner copies can arrive before the HUD and the first valid snapshot.
 -- Keep story prompts unavailable until the real warning checks are bound.
-local invitation = { ready = function(): boolean return false end, oar = nil :: ProximityPrompt? }
+local invitation = { ready = function(): boolean return false end, oar = nil :: ProximityPrompt?,
+	bell = nil :: ProximityPrompt? }
 
 local function hookLocalPrompt(prompt: ProximityPrompt)
 	prompt.Enabled = latest.status == "online" and not latest.outdated and not inTableView
 	-- The same local story listener handles owner and streamed public prompts.
-	if prompt.Name == "MeetMerlin" or prompt.Name == "TrainDefense" then
+	if prompt.Name == "MeetMerlin" or prompt.Name == "TrainDefense" or prompt.Name == "ReadBell" then
 		prompt.Enabled = invitation.ready()
 		return
 	end
@@ -251,7 +252,7 @@ local function refreshLocalPromptAvailability()
 	for _, detail in localDetails do
 		for _, descendant in detail:GetDescendants() do
 			if descendant:IsA("ProximityPrompt") then
-				local story = descendant.Name == "MeetMerlin" or descendant.Name == "TrainDefense"
+				local story = descendant.Name == "MeetMerlin" or descendant.Name == "TrainDefense" or descendant.Name == "ReadBell"
 				descendant.Enabled = (if story then offered else enabled) and not MerlinCouncil.holds(descendant)
 			end
 		end
@@ -281,6 +282,7 @@ local function installPrivateDetail(source: Model)
 	if nonAuthoritativeSpawn then
 		nonAuthoritativeSpawn:Destroy()
 	end
+	MerlinCouncil.installBell(clone)
 	for _, descendant in clone:GetDescendants() do
 		if descendant:IsA("ProximityPrompt") then
 			hookLocalPrompt(descendant)
@@ -1562,14 +1564,20 @@ end
 -- can wait there for minutes while another holding still has time for aid.
 local function watchOffer(now: number): (any, any)
 	local snapshot = latest.snapshot
-	local first = nil
+	local first, approaching = nil, nil
 	for _, report in (snapshot and snapshot.watchReports or {}) do
 		if snapshot.world and not myVillage(report.targetVillageId) then continue end
 		first = first or report
+		if not approaching and report.status == "approaching" then
+			local latestArrival = TimeUtil.isoToEpoch(report.latestArrival)
+			if latestArrival and latestArrival > now then approaching = report end
+		end
 		local force = MarchBriefing.relief(snapshot, report, now, TimeUtil.isoToEpoch)
 		if force then return report, force end
 	end
-	return first, nil
+	-- Even without a column to recall, a countdown is more urgent than
+	-- a force already waiting at the walls.
+	return approaching or first, nil
 end
 
 local function recallArmed(id: string, context: string): boolean
@@ -1647,6 +1655,16 @@ practiceReady = function(): boolean
 		and myVillage(tableInfo.villageId) ~= nil and not dangerPending()
 end
 
+-- An echo at the ferry needs the exact same local market publication.
+-- Never write a private choice to the streamed oar or the shared world.
+local function ownsStoryPrompt(prompt: ProximityPrompt): boolean
+	local detail = ownerDetailRoot(prompt)
+	if not detail or detail:GetAttribute("PrivatePlayerGuiSource") or detail:GetAttribute("Foreign") then return false end
+	local id = detail:GetAttribute("VillageId")
+	if type(id) ~= "string" or localDetails[id] ~= detail or not myVillage(id) then return false end
+	return prompt.Name ~= "ReadBell" or MerlinCouncil.atBell(detail, prompt)
+end
+
 -- Running only fires on speed changes. A player already walking when a
 -- prompt is activated can pass its radius without sending another event.
 local function inStoryRange(prompt: ProximityPrompt): boolean
@@ -1656,13 +1674,12 @@ local function inStoryRange(prompt: ProximityPrompt): boolean
 		or not root or not root:IsA("BasePart") then return false end
 	if prompt.Name == "ReadOar" then
 		if not prompt:FindFirstAncestor("FerrymansChair") then return false end
-	else
-		local detail = ownerDetailRoot(prompt)
-		if not detail or detail:GetAttribute("PrivatePlayerGuiSource") or detail:GetAttribute("Foreign") then return false end
-		local id = detail:GetAttribute("VillageId")
-		if type(id) ~= "string" or localDetails[id] ~= detail or not myVillage(id) then return false end
+	elseif not ownsStoryPrompt(prompt) then
+		return false
 	end
-	return (anchor.Position - root.Position).Magnitude <= prompt.MaxActivationDistance
+	-- Swinging bronze must not move the six-stud interaction boundary.
+	local rest = if prompt.Name == "ReadBell" then MerlinCouncil.bellCenter(prompt) else nil
+	return ((rest or anchor.Position) - root.Position).Magnitude <= prompt.MaxActivationDistance
 end
 
 local function openTableTraining(villageId: string, defend: boolean)
@@ -2320,6 +2337,13 @@ function buildTablePanel()
 	tabs.Size = UDim2.new(1, 0, 0, 52)
 	tabs.BackgroundTransparency = 1
 	tabs.Parent = panel
+	-- Preserve a reader's place on a new sighting. Only a deliberate tap
+	-- on this panel's marked tab should take them up to Watch Fires.
+	local function watchHere(): boolean
+		local reports = latest.snapshot and latest.snapshot.watchReports
+		return activeTab == "war" and not practiceOpen and reports ~= nil and reports[1] ~= nil
+	end
+	local showWatch = watchHere()
 	local function makeTab(name: string, label: string, xScale: number)
 		local button = Instance.new("TextButton")
 		button.Name = name
@@ -2333,7 +2357,8 @@ function buildTablePanel()
 		button.Text = label
 		button.Parent = tabs
 		button.Activated:Connect(function()
-			if activeTab ~= name or practiceOpen then
+			if not inTableView or tablePanel ~= panel then return end
+			if activeTab ~= name or practiceOpen or (name == "war" and showWatch and watchHere()) then
 				practiceOpen = false
 				practiceSiege:hide()
 				disarmAttack()
@@ -2344,7 +2369,7 @@ function buildTablePanel()
 		end)
 	end
 	makeTab("village", "Village", 0)
-	makeTab("war", if dangerPending() then "War  !" else "War", 1 / 3)
+	makeTab("war", if showWatch then "↑ Watch" elseif dangerPending() then "War  !" else "War", 1 / 3)
 	makeTab("map", "Map", 2 / 3)
 
 	local scroll = Instance.new("ScrollingFrame")
@@ -2925,7 +2950,7 @@ end)
 game:GetService("ProximityPromptService").PromptTriggered:Connect(function(prompt: ProximityPrompt, who: Player)
 	if who ~= player or not prompt.Enabled or MerlinCouncil.isOpen() then return end
 	local defend = prompt.Name == "TrainDefense"
-	if defend or prompt.Name == "MeetMerlin" then
+	if defend or prompt.Name == "MeetMerlin" or prompt.Name == "ReadBell" then
 		if not ownerDetailRoot(prompt) or (defend and not prompt:FindFirstAncestor("CaptainElin")) then return end
 	elseif prompt.Name == "ReadOar" then
 		if not prompt:FindFirstAncestor("FerrymansChair") then return end
@@ -2957,7 +2982,27 @@ game:GetService("ProximityPromptService").PromptTriggered:Connect(function(promp
 		return
 	end
 	herald.close()
-	if not MerlinCouncil.open(gui, prompt, latest.snapshot.merlinMemory, train, latest.snapshot.merlinBeacon) then
+	if prompt.Name == "ReadBell" then
+		local function atRack()
+			return invitation.ready() and inStoryRange(prompt)
+		end
+		if MerlinCouncil.open(gui, prompt, nil, nil, nil, { atRack = atRack }) then
+			invitation.bell = prompt
+		else
+			toast("The baker’s memory is missing.", false)
+		end
+		return
+	end
+	local bell = invitation.bell
+	local echo = nil
+	if prompt.Name == "ReadOar" and bell then
+		if bell:IsDescendantOf(workspace) and ownsStoryPrompt(bell) then
+			echo = { atBell = bell:GetAttribute("FlourAtBell") }
+		else
+			invitation.bell = nil
+		end
+	end
+	if not MerlinCouncil.open(gui, prompt, latest.snapshot.merlinMemory, train, latest.snapshot.merlinBeacon, echo) then
 		toast("Merlin’s pages are missing. Try again after the realm updates.", false)
 	end
 end)
@@ -3033,14 +3078,18 @@ local ownedVillages: { [string]: boolean } = {}
 local seededOwnership = false
 
 local function announceNewReports(snapshot: any)
-	-- A player reading another tab or watching a battle may miss the banner.
+	-- Another warning can occupy the banner even on the street.
 	-- Only remember current alerts. Several columns in one time window can
 	-- share a single toast, while their individual reports stay on the table.
 	local current: { [string]: boolean } = {}
+	local now = nowServerSeconds()
+	local shown = if inTableView or inBattleView or openBattle() or waitingMarch() then nil else watchOffer(now)
+	local shownKey = shown and (shown.targetVillageId .. "/" .. shown.earliestArrival)
 	for _, report in (snapshot.watchReports or {}) do
+		if snapshot.world and not myVillage(report.targetVillageId) then continue end
 		local key = report.targetVillageId .. "/" .. report.earliestArrival
-		if not current[key] and not seenWatches[key] and (inTableView or inBattleView or openBattle() or waitingMarch()) then
-			toast("Watch! " .. watchText(report, nowServerSeconds()), false)
+		if key ~= shownKey and not current[key] and not seenWatches[key] then
+			toast("Watch! " .. watchText(report, now), false)
 		end
 		current[key] = true
 	end
@@ -3315,7 +3364,12 @@ do
 		end)
 	end)
 	attach("SaltmarshCurrent", function(module)
-		return module.start(RunService, workspace, viewingMarsh)
+		local ledger = gui:FindFirstChild("Herald")
+		return module.start(RunService, workspace, viewingMarsh, function()
+			return clearForLens and not battleCall.Visible and not MerlinCouncil.isOpen()
+				and not GuiService.MenuIsOpen and not UserInputService:GetFocusedTextBox()
+				and not (ledger and ledger:IsA("GuiObject") and ledger.Visible)
+		end)
 	end)
 	for _, effect in { "MarshGulls", "MooredPunt" } do
 		attach(effect, function(module)

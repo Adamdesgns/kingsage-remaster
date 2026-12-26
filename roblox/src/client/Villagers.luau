@@ -38,6 +38,7 @@ type Route = { Point }
 local alarm, travel, longest = false, 0, 0
 local parts: { BasePart } = {}
 local poses: { CFrame } = {}
+local stopGallery: (() -> ())? = nil
 
 type Carry = { shoulder: Vector3, wrist: Vector3, arrived: number?, offering: number }
 type Face = { surface: SurfaceGui, slot: number, shown: boolean }
@@ -70,6 +71,11 @@ local function clearFolk()
 	if state.connection then
 		state.connection:Disconnect()
 		state.connection = nil
+	end
+	if stopGallery then
+		local stop = stopGallery
+		stopGallery = nil
+		pcall(stop)
 	end
 	if state.folder then
 		state.folder:Destroy()
@@ -356,6 +362,7 @@ end
 
 local function tick(dt: number)
 	if not state.folder or #parts == 0 then return end
+	if state.folder.Parent ~= workspace then clearFolk(); return end
 	local returning = travel > 0
 	travel = math.clamp(travel + (if alarm then 9 else -7) * dt, 0, longest)
 	local camera = workspace.CurrentCamera
@@ -433,6 +440,25 @@ local function buildFolk(origin: CFrame)
 	folder.Parent = workspace
 	state.folder = folder
 	state.connection = RunService.Heartbeat:Connect(tick)
+	-- Never wait for the costume in a state listener. The old batch can
+	-- be emptied and refilled for a different capital while require yields.
+	if RunService.IsStudio and RunService:IsStudio() then
+		task.defer(function()
+			local ok, err = pcall(function()
+				local module = script.Parent:FindFirstChild("BakerGallery")
+				if not module or state.folder ~= folder then return end
+				local gallery = require(module)
+				if state.folder ~= folder or folder.Parent ~= workspace then return end
+				for _, actor in state.villagers do
+					if actor.archetype == "baker" then
+						stopGallery = gallery.start(folder, parts, actor)
+						return
+					end
+				end
+			end)
+			if not ok then warn("[World] keeping original baker: " .. tostring(err)) end
+		end)
+	end
 end
 
 -- Called on every applied snapshot with the client's server-time seconds.
@@ -501,7 +527,7 @@ function Villagers.update(snapshot: any, nowSeconds: number)
 		return
 	end
 	local origin = CFrame.new(x * Config.TILE_STUDS, VillagerSpec.PAVING, y * Config.TILE_STUDS)
-	if not state.folder or state.origin ~= origin then buildFolk(origin) end
+	if not state.folder or state.folder.Parent ~= workspace or state.origin ~= origin then buildFolk(origin) end
 	if approaching and not alarm and travel == 0 then takeCover() end
 	alarm = approaching
 end

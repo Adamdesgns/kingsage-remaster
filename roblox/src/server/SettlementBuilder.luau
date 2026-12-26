@@ -960,6 +960,7 @@ local function decorateBuilding(
 			WoodPlanks = Enum.Material.WoodPlanks,
 			Fabric = Enum.Material.Fabric,
 			SmoothPlastic = Enum.Material.SmoothPlastic,
+			Metal = Enum.Material.Metal,
 		}
 		local rowCount = 0
 		for _, rowSpec in MarketRowSpec.parts() do
@@ -973,6 +974,8 @@ local function decorateBuilding(
 				Color3.fromRGB(rowSpec.r, rowSpec.g, rowSpec.b),
 				rowMaterials[rowSpec.material] or Enum.Material.WoodPlanks
 			)
+			if rowSpec.shape == "Ball" then made.Shape = Enum.PartType.Ball end
+			if rowSpec.shape == "Cylinder" then made.Shape = Enum.PartType.Cylinder end
 			made:SetAttribute("MarketRow", true)
 			decorative(made)
 		end

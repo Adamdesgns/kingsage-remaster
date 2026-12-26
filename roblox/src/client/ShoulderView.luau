@@ -7,6 +7,10 @@ local Gui = game:GetService("GuiService")
 local VR = game:GetService("VRService")
 local Prompts = game:GetService("ProximityPromptService")
 local ZERO = Vector3.new(0, 0, 0)
+local State = Enum.HumanoidStateType
+local function smooth(t: number): number
+	return t*t*(3 - 2*t)
+end
 
 function View.start(player: Player, world: Workspace, run: RunService, location: TextLabel, allowed: () -> boolean)
 	if VR.VREnabled then return function() end end
@@ -33,6 +37,8 @@ function View.start(player: Player, world: Workspace, run: RunService, location:
 	local owner: Camera? = nil
 	local last, shift = ZERO, ZERO
 	local elapsed, rest, progress = 0, 0, 0
+	local previousSide, lead = ZERO, 0
+	local air, descent, landing, weight = 0, 0, 0, 0
 	local focused, stopped = true, false
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
@@ -45,6 +51,8 @@ function View.start(player: Player, world: Workspace, run: RunService, location:
 		-- A new controller may already have written its own offset.
 		if h and last ~= ZERO and h.CameraOffset == last then h.CameraOffset = ZERO end
 		last, shift = ZERO, ZERO
+		previousSide, lead = ZERO, 0
+		air, descent, landing, weight = 0, 0, 0, 0
 		if h then params.FilterDescendantsInstances = {} end
 	end
 	local function stop()
@@ -55,6 +63,47 @@ function View.start(player: Player, world: Workspace, run: RunService, location:
 		table.clear(showing)
 		pcall(reset)
 		button:Destroy()
+	end
+	-- Right shoulder already gives the rightward traveller extra room.
+	-- Give some of it back on the left, only while feet and input agree.
+	-- Never steer into a pan, or coast into the old direction on reversal.
+	local function framing(h: Humanoid, root: BasePart, axis: Vector3, halfHeight: number, dt: number): (number, number)
+		local state, velocity = h:GetState(), root.AssemblyLinearVelocity
+		local ground = state == State.Running or state == State.Landed
+		local sweep = (axis - previousSide).Magnitude / math.max(dt, 0.001)
+		previousSide = axis
+		local want = 0
+		if ground and sweep < 1.5 then
+			local intent = math.clamp(-h.MoveDirection:Dot(axis), 0, 1)
+			local pace = math.clamp((-velocity:Dot(axis) - 2)/12, 0, 1)
+			want = math.min(intent, pace) * math.clamp(1.5 - sweep, 0, 1)
+		end
+		local rate = if want < lead then 20 else 10
+		lead += (want - lead) * (1 - math.exp(-rate * math.min(dt, 0.05)))
+		if math.abs(want - lead) < 0.001 then lead = want end
+
+		-- Only a sustained airborne descent can compress the frame. One
+		-- short ease down and back, no step cycle, rebound or delayed hitch.
+		if dt > 0.16 then
+			air, descent, weight = 0, 0, 0
+		elseif state == State.Jumping or state == State.Freefall then
+			air, descent, weight = air + dt, math.max(descent, -velocity.Y), 0
+		elseif ground then
+			if air >= 0.15 then
+				landing, weight = 0, math.clamp((descent - 18)/24, 0, 1)
+			end
+			air, descent = 0, 0
+		else
+			air, descent, weight = 0, 0, 0
+		end
+		local dip = 0
+		if weight > 0 then
+			landing = math.min(0.26, landing + dt)
+			local t = if landing < 0.075 then landing/0.075 else (0.26 - landing)/0.185
+			dip = math.min(0.09, halfHeight * 0.014) * weight * smooth(t)
+			if landing == 0.26 then weight = 0 end
+		end
+		return 1 - 0.55 * lead, dip
 	end
 	local function update(dt: number, tap: boolean)
 		if stopped then return end
@@ -77,6 +126,7 @@ function View.start(player: Player, world: Workspace, run: RunService, location:
 			or not camera or camera.CameraType ~= Enum.CameraType.Custom
 			or camera.FieldOfViewMode ~= Enum.FieldOfViewMode.Vertical
 			or not character or not h or h.Health <= 0 or h.SeatPart or camera.CameraSubject ~= h
+			or character:FindFirstChildOfClass("Tool")
 			or not root or not root:IsA("BasePart") or not root:IsDescendantOf(world)
 			or (held and (owner ~= camera or held ~= h)) or h.CameraOffset ~= last then
 			reset()
@@ -102,8 +152,10 @@ function View.start(player: Player, world: Workspace, run: RunService, location:
 		-- Frame in screen space even as the avatar turns. Limit displacement
 		-- to 22% of the half-width on narrow screens. Probe the full endpoint
 		-- before easing in, so a gate post cannot be crossed in small steps.
-		local width = range * math.tan(math.rad(camera.FieldOfView/2)) * size.X / size.Y
-		local goal = side.Unit * math.min(1.35, width * 0.22)
+		local halfHeight = range * math.tan(math.rad(camera.FieldOfView/2))
+		local width = halfHeight * size.X / size.Y
+		local scale, dip = framing(h, root, side.Unit, halfHeight, dt)
+		local goal = side.Unit * (math.min(1.35, width * 0.22) * scale) - Vector3.new(0, dip, 0)
 		local move = goal - shift
 		local from = root.Position + Vector3.new(0, 1.35, 0)
 		local target = eye + move
@@ -119,7 +171,7 @@ function View.start(player: Player, world: Workspace, run: RunService, location:
 			return
 		end
 		progress = math.min(1, progress + dt / 0.26)
-		shift = goal * (progress * progress * (3 - 2 * progress))
+		shift = goal * smooth(progress)
 		local offset = root.CFrame:VectorToObjectSpace(shift)
 		if offset ~= last then h.CameraOffset = offset; last = h.CameraOffset end
 	end

@@ -1,0 +1,290 @@
+--!strict
+-- Run the real settlement, owner replication and table builders against Lune
+-- instances. Stub only the game services, player record and event dispatch.
+local fs = require("@lune/fs")
+local luau = require("@lune/luau")
+local r = require("@lune/roblox")
+local v = r.Vector3.new
+local modules: any = {
+	Buildings = require("../src/shared/Buildings"),
+	Config = require("../src/shared/Config"),
+	MarketRowSpec = require("../src/shared/MarketRowSpec"),
+	MarchPath = require("../src/shared/MarchPath"),
+}
+local function noop() end
+local stateChanged: any
+modules.WorldSession = { StateChanged = { Event = { Connect = function(_, callback) stateChanged = callback end } } }
+local container: any = { MerlinWayfarer = "MerlinWayfarer", CaptainElin = "CaptainElin" }
+function container:WaitForChild(name) return if name == "WorldShared" then self else name end
+local players = { PlayerAdded = { Connect = noop }, PlayerRemoving = { Connect = noop }, GetPlayers = function() return {} end }
+local services: any = { ReplicatedStorage = container, ServerStorage = r.Instance.new("Folder"), Players = players }
+local gui = r.Instance.new("PlayerGui")
+local player = { Parent = players, UserId = 100, Name = "Home", FindFirstChildOfClass = function(_, key)
+	return if key == "PlayerGui" then gui else nil
+end }
+local world = r.Instance.new("Folder")
+local env = {
+	CFrame = r.CFrame, Vector3 = r.Vector3, Vector2 = r.Vector2, UDim2 = r.UDim2, Color3 = r.Color3, Enum = r.Enum,
+	Instance = r.Instance, workspace = world, game = { GetService = function(_, key) return services[key] end },
+	script = { Parent = container }, require = function(key) return assert(modules[key], key) end,
+	print = noop, task = { spawn = noop, defer = function(callback, ...) callback(...) end },
+}
+for _, name in { "WorldStyle", "SaltmarshRoad", "SettlementBuilder", "MerlinWayfarer", "CaptainElin", "WarTable" } do
+	local file = "roblox/src/server/" .. name .. ".luau"
+	modules[name] = luau.load(fs.readFile(file), { debugName = file, environment = env })()
+end
+
+local home = { id = "home", name = "Keep", kingdomId = "ours", x = 19, y = 33, isCapital = true, buildings = {}, stateVersion = 1 }
+local other = { id = "away", name = "Coast", kingdomId = "theirs", x = 18, y = 44 }
+local snapshot = { world = { villages = { other, home } } }
+local function refresh()
+	modules.SettlementBuilder.onState(player, snapshot, "ours")
+	stateChanged(player)
+end
+
+local Bell = luau.load(fs.readFile("roblox/src/client/BakerBell.luau"),{environment=env})()
+local Memory = require("../src/client/BakerMemory")
+local E = r.Enum
+local localScene = r.Instance.new("Folder")
+local names = {"RackLoafOne", "RackLoafTwo", "RackLoafThree"}
+local marks = {{"","Cut1","Cut2"},{"","Cut1","Cut2"},{"","Band1","Band2"}}
+local minGap, maxReach, rows = math.huge, 0, 0
+
+-- Project each part's oriented bounds on world axes. Conservative for
+-- rounded goods and the sloped canopy. The market faces world +X.
+local function abs(a) return v(math.abs(a.X), math.abs(a.Y), math.abs(a.Z)) end
+local function box(part)
+	local cf,h = part.CFrame,part.Size/2
+	local extent = abs(cf.XVector)*h.X + abs(cf.YVector)*h.Y + abs(cf.ZVector)*h.Z
+	return {lo=cf.Position-extent, hi=cf.Position+extent, name=part.Name}
+end
+local function overlaps(a,b)
+	return a.lo.X < b.hi.X and a.hi.X > b.lo.X and a.lo.Y < b.hi.Y and a.hi.Y > b.lo.Y
+		and a.lo.Z < b.hi.Z and a.hi.Z > b.lo.Z
+end
+local function lineHits(a,b,part)
+	local lo,hi = 0,1
+	for _,axis in {"X","Y","Z"} do
+		local d = b[axis]-a[axis]
+		if math.abs(d)<0.0001 then
+			if a[axis]<part.lo[axis] or a[axis]>part.hi[axis] then return false end
+		else
+			local u,w = (part.lo[axis]-a[axis])/d,(part.hi[axis]-a[axis])/d
+			lo,hi = math.max(lo,math.min(u,w)),math.min(hi,math.max(u,w))
+			if lo>hi then return false end
+		end
+	end
+	return true
+end
+local function radius(part,p)
+	local q=part.CFrame:PointToObjectSpace(p)
+	return v(q.X/part.Size.X,q.Y/part.Size.Y,q.Z/part.Size.Z).Magnitude*2
+end
+local function contacts(market,ground)
+	-- The shortened fish counter still carries its two displays. Its
+	-- linen hangs from the table, clear of the upright behind it.
+	local counter=box(market.Stall3Table)
+	assert(overlaps(counter,box(market.Stall3TableSkirt)))
+	for _,thing in {market.Stall3ProduceHeap,market.Stall3ProduceBasket} do
+		local b=box(thing)
+		assert(overlaps(counter,b) and b.lo.X>=counter.lo.X and b.hi.X<=counter.hi.X
+			and b.lo.Z>=counter.lo.Z and b.hi.Z<=counter.hi.Z,"unsupported "..thing.Name)
+	end
+	local frame = box(market.BreadRackFrame)
+	assert(math.abs(frame.lo.Y-ground)<0.01)
+	local yoke = box(market.BellYoke)
+	for _,post in {market.BreadRackUpright1,market.BreadRackUpright2} do
+		local b=box(post)
+		assert(math.abs(b.lo.Y-ground)<0.01 and overlaps(frame,b) and overlaps(b,yoke), "unbraced rack")
+		for _,plank in {market.BreadRackShelfLow,market.BreadRackShelfHigh} do
+			assert(overlaps(b,box(plank)) and overlaps(frame,box(plank)), "unsupported plank")
+		end
+	end
+	local previous=yoke
+	for _,part in {market.BellHook,market.BellCrown,market.BellWaist,market.BellLip,market.BellClapper} do
+		local shape=box(part)
+		assert(part.Material==E.Material.Metal and overlaps(previous,shape), "broken bell at "..part.Name)
+		assert(math.abs(part.CFrame.X-market.BellLip.CFrame.X)<0.002 and math.abs(part.CFrame.Z-market.BellLip.CFrame.Z)<0.002)
+		if part==market.BellLip or part==market.BellWaist then
+			assert(part.Shape==E.PartType.Cylinder and part.CFrame.XVector.Y>0.999, "sideways bell")
+		end
+		previous=shape
+	end
+	assert(previous.lo.Y>box(market.BreadRackShelfHigh).hi.Y+0.2)
+	for i,name in names do
+		local loaf=market[name]
+		local plank=box(if i==3 then market.BreadRackShelfHigh else market.BreadRackShelfLow)
+		local b=box(loaf)
+		local contact=plank.hi.Y-b.lo.Y
+		assert(loaf.Shape==E.PartType.Ball and contact>0 and contact<0.06, "unsupported "..name)
+		assert(b.lo.X>plank.lo.X and b.hi.X<plank.hi.X and b.lo.Z>plank.lo.Z and b.hi.Z<plank.hi.Z)
+		for j=1,2 do
+			local cut=market[name..marks[i][j+1]]
+			local inside=radius(loaf,cut.CFrame.Position)
+			local tip=radius(loaf,cut.CFrame:PointToWorldSpace(v(0,cut.Size.Y/2,0)))
+			assert(inside<1 and tip>1 and cut.Color~=loaf.Color,"detached or buried scoring on "..name)
+		end
+	end
+	assert(market.RackLoafThree.Color~=market.RackLoafOne.Color,"wrapped reserve reads as a third serving")
+	assert(not overlaps(box(market.RackLoafOne),box(market.RackLoafTwo)))
+	assert(not overlaps(box(market.BellLip),box(market.RackLoafThree)))
+end
+
+local function street(detail,market,prompt)
+	local anchor=market.BellLip.CFrame.Position
+	local court,street=box(detail.GateCourt),detail.StreetMain
+	local root=v(anchor.X+4.4,court.hi.Y+3,market.BreadRackShelfLow.CFrame.Z+0.2)
+	local reach=(anchor-root).Magnitude
+	assert(reach<prompt.MaxActivationDistance-1 and (anchor-street.CFrame.Position).Magnitude>prompt.MaxActivationDistance)
+	maxReach=math.max(maxReach,reach)
+	-- Sweep a 2.2-wide, 6-high walker along the actual paving, checking
+	-- decorative rails as well as hard obstacles. Leave 0.05 for ruts.
+	local lane={lo=root-v(1.1,2.95,1.1),hi=v(street.CFrame.X+1.1,root.Y+3,root.Z+1.1)}
+	assert(detail.GateCourt.CanCollide and street.CanCollide and math.abs(box(street).hi.Y-court.hi.Y)<0.05)
+	assert(court.lo.X<lane.lo.X and court.hi.X>lane.hi.X and court.lo.Z<lane.lo.Z and court.hi.Z>lane.hi.Z)
+	local eye=root+v(0,1.7,0)
+	local views={market.BellLip,market.RackLoafOne,market.RackLoafTwo,market.RackLoafThree}
+	local rack,nearby,prompts={}, {}, 0
+	for _,item in detail:GetDescendants() do
+		if item:IsA("ProximityPrompt") then
+			if item.Name=="ReadBell" then
+				prompts+=1
+			else
+				local holder=item.Parent
+				local part=if holder:IsA("Model") then holder.PrimaryPart else holder
+				local gap=(anchor-part.CFrame.Position).Magnitude-item.MaxActivationDistance-prompt.MaxActivationDistance
+				-- The pose test keeps the moving lip inside half this clearance.
+				assert(gap>0.30,"no swing clearance from "..item.Name)
+				minGap=math.min(minGap,gap)
+			end
+		elseif item:IsA("BasePart") then
+			local b=box(item)
+			assert(not overlaps(b,lane),"blocked approach at "..item.Name)
+			if b.hi.X<anchor.X-3 or b.lo.X>eye.X or b.lo.Z>anchor.Z+5 or b.hi.Z<anchor.Z-3 or b.hi.Y<0.65 then continue end
+			local name=item.Name
+			if item.Parent==market and (name:match("^BreadRack") or name:match("^RackLoaf") or name:match("^Bell")) then
+				table.insert(rack,b)
+			else
+				table.insert(nearby,b)
+			end
+			for _,target in views do
+				local front=target.CFrame.Position+v(target.Size.Z*0.48,0,0)
+				assert(item==target or not lineHits(eye,front,b),name.." obscures "..target.Name)
+			end
+		end
+	end
+	assert(prompts==1 and #rack==20)
+	for _,b in nearby do
+		for _,piece in rack do
+			assert(not overlaps(b,piece),b.name.." crosses "..piece.name)
+		end
+	end
+end
+
+-- Use the real memory's clock. Opening stores after a late delivery
+-- cannot feed the watch retroactively. Only ringBell changes the rack.
+local function rewind(market,prompt)
+	local tale=Memory.begin()
+	local function check(stock)
+		for i,name in names do
+			for _,suffix in marks[i] do
+				local part=market[name..suffix]
+				local hidden=i==2 and stock==1
+				assert(part.LocalTransparencyModifier==(if hidden then 1 else 0),part.Name)
+			end
+		end
+	end
+	-- Lune does not supply Roblox's local transparency default.
+	for i,name in names do
+		for _,suffix in marks[i] do market[name..suffix].LocalTransparencyModifier=0 end
+	end
+	assert(prompt.ActionText=="See a memory")
+	Bell.show(prompt,0)
+	check(2)
+	assert(tale.choose("farSight"))
+	for i,route in {"sendNow","waitBridge"} do
+		assert(tale.choose(route))
+		local trip=tale.page()
+		assert(trip.stage=="bridge" and (trip.due>trip.bell)==(i==1))
+		check(3-i)
+		assert(tale.choose("ringBell"))
+		local at=tale.page()
+		assert(at.stage=="bell" and at.stock==i)
+		Bell.show(prompt,at.stock)
+		assert(prompt.ActionText=="Rewind the bell")
+		assert(prompt.ObjectText==(if i==1 then "One loaf at the bell" else "Two loaves at the bell"))
+		check(i)
+		assert(tale.choose("openStores") and tale.page().stock==2)
+		Bell.show(prompt,3)
+		check(i)
+		assert(tale.choose("rewindBell"))
+	end
+end
+
+local function check(level)
+	local source=assert(gui:FindFirstChild("SettlementDetail_home",true))
+	assert(source:GetAttribute("OwnerUserId")==player.UserId and source:GetAttribute("PrivatePlayerGuiSource"))
+	assert(not gui:FindFirstChild("SettlementDetail_away",true))
+	assert(not world:FindFirstChild("BellLip",true) and not world:FindFirstChild("ReadBell",true))
+	assert(not services.ServerStorage:FindFirstChild("ReadBell",true))
+	Bell.install(source)
+	assert(not gui:FindFirstChild("ReadBell",true))
+	local detail=source:Clone()
+	detail:SetAttribute("PrivatePlayerGuiSource",nil)
+	detail.GateSpawn:Destroy()
+	local market=detail.B_market
+	assert(market:GetAttribute("Level")==level)
+	-- The row is outside the architectural allowance. Tagging scenery as
+	-- architecture or hiding collisions on another copy must not pass.
+	local count,architecture=0,0
+	for _,part in market:GetDescendants() do
+		if not part:IsA("BasePart") then continue end
+		if part:GetAttribute("MarketRow") then
+			count+=1
+			assert(part.Anchored and not part.CanCollide and not part.CanQuery and not part.CanTouch and not part.CastShadow)
+		else
+			architecture+=1
+		end
+	end
+	assert(architecture==market:GetAttribute("ArchitecturePartCount") and architecture<=170)
+	if level==0 then
+		Bell.install(detail)
+		assert(count==0 and not market:FindFirstChild("BellLip") and not detail:FindFirstChild("ReadBell",true))
+		detail:Destroy()
+		return
+	end
+	assert(count==market:GetAttribute("MarketRowPartCount") and count==#modules.MarketRowSpec.parts())
+	assert(count<=market:GetAttribute("MarketRowPartBudget") and market:GetAttribute("MarketRowPartBudget")<=120)
+	rows=count
+	detail:SetAttribute("Foreign",true)
+	Bell.install(detail)
+	detail:SetAttribute("Foreign",false)
+	market:SetAttribute("VillageId",other.id)
+	Bell.install(detail)
+	assert(not detail:FindFirstChild("ReadBell",true))
+	market:SetAttribute("VillageId",home.id)
+	local before=#detail:GetDescendants()
+	Bell.install(detail)
+	Bell.install(detail)
+	detail.Parent=localScene
+	local prompt=assert(market.BellLip:FindFirstChild("ReadBell"))
+	assert(before+1==#detail:GetDescendants() and Bell.here(detail,prompt) and not Bell.here(source,prompt))
+	assert(not prompt.Enabled and prompt.ClickablePrompt and prompt.HoldDuration==0 and not prompt.RequiresLineOfSight)
+	assert(prompt.KeyboardKeyCode==E.KeyCode.E and prompt.GamepadKeyCode==E.KeyCode.ButtonX and prompt.MaxActivationDistance==6)
+	contacts(market,box(detail.Ground).hi.Y)
+	street(detail,market,prompt)
+	rewind(market,prompt)
+	assert(#source:GetDescendants()==source:GetAttribute("PublishedDescendants") and not gui:FindFirstChild("ReadBell",true))
+	detail:Destroy()
+end
+for level=0,20 do
+	for _,name in modules.Buildings.ORDER do home.buildings[name]=level end
+	home.stateVersion+=1
+	refresh()
+	check(level)
+end
+home.kingdomId=other.kingdomId
+refresh()
+assert(not gui:FindFirstChild("BellLip",true))
+print(string.format("PASS  levels 0..20, %d market pieces, %.3f studs to bell, %.3f minimum prompt gap",rows,maxReach,minGap))
+print("PASS  clear street, sightlines and supports, local-only bell, late and early shelves, owner loss")

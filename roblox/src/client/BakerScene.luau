@@ -22,9 +22,47 @@ local function sack(parent: Frame, x: number, y: number)
 	block(bag, "Tie", 0.5, 0, 3, 13, 3, straw)
 end
 
-function Scene.mount(parent: Frame, page: any)
+-- A second way to choose, directly on the object that will move.
+-- Keep the normal footer for small screens, gamepad and missing art.
+local function target(sky: Frame, name: string, x: number, y: number, text: string, choose: (string) -> (), id: string)
+	local hit = Instance.new("TextButton")
+	hit.Name, hit.Text, hit.BackgroundTransparency = name, "", 1
+	hit.BorderSizePixel = 0
+	-- Include the visible word in the target. A label above a button
+	-- can render correctly while a tap on its center misses entirely.
+	local rise = if y < 20 then 0 else 21
+	hit.AnchorPoint, hit.Position = Vector2.new(0.5, 0), UDim2.new(x, 0, 0, y - rise)
+	hit.Size, hit.ZIndex = UDim2.new(0.29, 0, 0, 44 + rise), 9
+	hit.Activated:Connect(function() choose(id) end)
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius, corner.Parent = UDim.new(0, 8), hit
+	local edge = Instance.new("UIStroke")
+	edge.ApplyStrokeMode, edge.Color, edge.Parent = Enum.ApplyStrokeMode.Border, gold, hit
+	-- The target must never cover the wagon or the flour being counted.
+	local caption = Instance.new("TextLabel")
+	caption.Name, caption.Text = "Action", text
+	caption.BackgroundColor3, caption.BackgroundTransparency = ink, 0.08
+	caption.TextColor3, caption.TextSize, caption.Font = cream, 14, Enum.Font.GothamBold
+	caption.BorderSizePixel, caption.ZIndex = 0, 10
+	caption.Size = UDim2.new(1, 0, 0, 20)
+	caption.Position = UDim2.fromOffset(0, if rise == 0 then 23 else 0)
+	caption.Parent = hit
+	hit.Parent = sky
+end
+
+function Scene.mount(parent: Frame, page: any, choose: (string) -> ())
 	local sky = block(parent, "Valley", 0.5, 0, 0, 0, 98, rgb(108, 155, 181))
 	sky.Size = UDim2.new(1, 0, 0, 98)
+	sky.ClipsDescendants = true
+	local dusk = Instance.new("UIGradient")
+	dusk.Color = ColorSequence.new(rgb(115, 150, 196), rgb(255, 235, 195))
+	dusk.Parent = sky
+	sky.BackgroundColor3 = cream
+	for i, x in { 0.05, 0.14, 0.27, 0.62, 0.94 } do
+		local hill = block(sky, "Hill", x, 0, 23 + i%3 * 5, 54, 39, rgb(90, 122, 117))
+		local round = Instance.new("UICorner")
+		round.CornerRadius, round.Parent = UDim.new(0.5, 0), hill
+	end
 	local grass = block(sky, "Meadow", 0.5, 0, 48, 0, 50, moss)
 	grass.Size = UDim2.new(1, 0, 0, 50)
 	local road = block(sky, "Road", 0.5, 0, 71, 0, 11, straw)
@@ -33,9 +71,18 @@ function Scene.mount(parent: Frame, page: any)
 	for _, y in { 8, 20, 52 } do block(stream, "Ripple", 0.5, 0, y, 21, 2, rgb(150, 207, 236)) end
 	if page.bridge then
 		for i = -3, 3 do block(sky, "Plank", 0.5, i * 7, 67, 6, 18, wood) end
+		block(sky, "Handrail", 0.5, 0, 60, 50, 3, wood)
+		for _, x in { -21, 21 } do block(sky, "Pier", 0.5, x, 57, 4, 30, wood) end
+	else
+		for i = -2, 2 do block(sky, "Ford", 0.5, i * 7, 74 + i%2 * 3, 5, 3, rgb(171, 196, 198)) end
 	end
 	local store = block(sky, "Mill", 0.83, 0, 34, 59, 51, rgb(189, 154, 107))
 	block(store, "Roof", 0.5, 0, -8, 67, 11, wood)
+	block(store, "BellArch", 0.5, 0, -29, 22, 22, ink)
+	local bell = block(store, "Bronze", 0.5, 0, -26, 10, 12, gold)
+	block(bell, "Lip", 0.5, 0, 9, 15, 3, cream)
+	block(bell, "Clapper", 0.5, 0, 12, 3, 3, gold)
+	if page.stage == "bell" then bell.Rotation = 28 end
 	block(store, "Door", 0.5, 0, 14, 44, 37, ink)
 	for i = 1, page.stock do sack(store, if i == 1 then -9 else 9, 30) end
 	if page.stock == 1 then
@@ -50,9 +97,23 @@ function Scene.mount(parent: Frame, page: any)
 			block(wheel, "Hub", 0.5, 0, 4, 4, 4, straw)
 		end
 	end
+	if page.canPick then
+		target(sky, "SendCart", 0.16, 38, "Cart", choose, "sendNow")
+		target(sky, "WaitPlanks", 0.5, 50, "Bridge", choose, "waitBridge")
+	elseif page.stage == "bridge" then
+		target(sky, "PullRope", 0.83, 2, "Ring", choose, "ringBell")
+	elseif page.stage == "bell" then
+		target(sky, "CheckMill", 0.83, 44, "Stores", choose, "openStores")
+	end
 	local line = block(parent, "Time", 0.5, 0, 113, 0, 6, rgb(59, 67, 81))
 	line.Size = UDim2.new(1, -24, 0, 6)
 	local span = page.span
+	if page.compare then
+		-- Show both journeys against the same fixed bell. The gold
+		-- diamond remains the ride the player just chose.
+		local previous = if page.due == page.roadDue then page.bridgeDue else page.roadDue
+		block(line, "OtherWagon", previous / span, 0, -3, 10, 12, cream)
+	end
 	if page.due then
 		local arrival = block(line, "Arrival", page.due / span, 0, -4, 11, 11, gold)
 		arrival.Rotation = 45

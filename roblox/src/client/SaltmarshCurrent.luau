@@ -11,7 +11,7 @@ local blue = Color3.fromRGB(99, 148, 155)
 
 type Run = {
 	base: CFrame, dx: number, dz: number, period: number, offset: number,
-	opacity: number, curl: boolean,
+	opacity: number, curl: boolean, wisp: number?,
 }
 
 -- The innermost pool lies above the others. Wait for that actual sheet,
@@ -59,6 +59,7 @@ local function build(group: Model, parts: { BasePart }, runs: { Run }, pool: Par
 	-- outside the gunwale and bend them back into the stream at the stern.
 	add("GunwaleRipple", hull * cf(-6,0,4.3), 12,0.18, 8.6,0.13, 3.3,0.26, pearl,0.57,false)
 	add("GunwaleRipple", hull * cf(-7,0,5.3), 15,0.25, 9.1,0.61, 2.1,0.34, glass,0.72,false)
+	runs[#runs].wisp = 7.6
 	local function glide(x: number, z: number, span: number, period: number, phase: number, length: number, tone: Color3)
 		add("Current", stream * cf(x,0,z), span,0.48, period,phase, length,0.19+length*0.045, tone,0.57,false)
 	end
@@ -71,7 +72,9 @@ local function build(group: Model, parts: { BasePart }, runs: { Run }, pool: Par
 	glide( 19,-3, 23,12.2,0.74,3.9,pearl)
 	glide( 16, 6, 24,14.3,0.29,4.1,glass)
 	glide( 24, 1, 24,12.9,0.23,3.2,glass)
+	runs[#runs].wisp = 10.4
 	glide( 39, 8, 24,12.1,0.59,5.1,pearl)
+	runs[#runs].wisp = 12.6
 	glide( 47,-12,17,14.4,0.84,4.3,glass)
 	glide( 48,-2, 20,13.4,0.35,4.8,blue)
 	local function eddy(base: CFrame, rx: number, rz: number, seconds: number, offset: number)
@@ -102,19 +105,96 @@ local function pose(run: Run, time: number): (CFrame, number)
 	return run.base * cf(x,0,z) * turn(0,yaw,0), 1 - light * run.opacity
 end
 
-function Current.start(run: RunService, world: Workspace, viewing: () -> boolean)
+-- A little cold air over the three runs beyond the punt. Three diffuse
+-- strokes share a bowed centreline. Their ends disappear before the water
+-- wraps upstream. Nothing is attached to the public landing or the camera.
+local levels = 24
+local fades: { [number]: NumberSequence } = {}
+local function wisp(crest: BasePart, span: number): (number) -> ()
+	local function anchor(x: number, y: number, pitch: number): Attachment
+		local a = Instance.new("Attachment")
+		a.Name = "MistEnd"
+		a.CFrame = cf(x, y, 0) * turn(0, 0, pitch)
+		a.Parent = crest
+		return a
+	end
+	local a = anchor(-span/2, 0.57, if span < 10 then 0.28 else 0.12)
+	local b = anchor(span/2, 0.80, if span > 12 then -0.035 else 0.125)
+	local layers = {}
+	for _, scale in { 1, 0.66, 0.34 } do
+		local plume = Instance.new("Beam")
+		plume.Name = "DawnMist"
+		plume.Enabled = false
+		plume.Attachment0, plume.Attachment1 = a, b
+		plume.FaceCamera, plume.Segments = true, 12
+		plume.Width0, plume.Width1 = 0.87 * scale, 1.23 * scale
+		plume.CurveSize0, plume.CurveSize1 = span * (0.22 + 0.20 * scale), span * (0.40 - 0.15 * scale)
+		plume.Color = ColorSequence.new(Color3.fromRGB(177, 201, 201), Color3.fromRGB(223, 215, 195))
+		plume.LightInfluence = 0.45
+		plume.Parent = crest
+		table.insert(layers, plume)
+	end
+	local last = 0
+	return function(strength)
+		local band = math.floor(strength * levels + 0.5)
+		if last == band then return end
+		last = band
+		if band > 0 and not fades[band] then
+			local k = NumberSequenceKeypoint.new
+			local alpha = 0.066 * band / levels
+			fades[band] = NumberSequence.new({
+				k(0, 1), k(0.16, 1-alpha*0.28), k(0.34, 1-alpha), k(0.52, 1-alpha*0.78),
+				k(0.72, 1-alpha*0.91), k(0.88, 1-alpha*0.22), k(1, 1),
+			})
+		end
+		for _, layer in layers do
+			if band > 0 then layer.Transparency = fades[band] end
+			layer.Enabled = band > 0
+		end
+	end
+end
+
+local function dawn(camera: Camera, boat: BasePart, allowed: () -> boolean): number
+	-- Follow EmberSky's actual local hour, including a late or missing sky.
+	local hour = game:GetService("Lighting").ClockTime
+	if hour <= 5.6 or hour >= 6.9 or camera.CameraType ~= Enum.CameraType.Custom
+		or math.min(camera.ViewportSize.X, camera.ViewportSize.Y) < 400 or game:GetService("VRService").VREnabled then return 0 end
+	local offset = camera.CFrame.Position - boat.CFrame.Position
+	if offset.Y < 2 or offset.Y > 20 or offset.Magnitude > 82 or not allowed() then return 0 end
+	return math.sin(math.pi * (hour - 5.6)/1.3)^2 * math.clamp((82 - offset.Magnitude)/24, 0, 1)
+end
+
+function Current.start(run: RunService, world: Workspace, viewing: () -> boolean, allowed: (() -> boolean)?)
 	local group: Model? = nil
 	local pool: BasePart?, crossing: BasePart?, hull: BasePart?, pier: BasePart?
 	local parts: { BasePart } = {}
 	local runs: { Run } = {}
 	local poses: { CFrame } = {}
 	local quiet = false
+	local trails: { [number]: (number) -> () } = {}
 	local function clear()
 		if group then group:Destroy() end
 		group, pool, crossing, hull, pier = nil, nil, nil, nil, nil
 		table.clear(parts)
 		table.clear(runs)
 		table.clear(poses)
+		table.clear(trails)
+	end
+	local function hideMist()
+		for _, show in trails do show(0) end
+	end
+	local function mist(camera: Camera, boat: BasePart, eligible: () -> boolean)
+		local strength = if quiet then 0 else dawn(camera, boat, eligible)
+		if strength <= 0 then hideMist(); return end
+		for i, channel in runs do
+			local span = channel.wisp
+			if not span then continue end
+			-- Pull each ribbon away from a close or over-the-shoulder camera.
+			local distance = (poses[i].Position - camera.CFrame.Position).Magnitude - span/2
+			local amount = strength * math.clamp((distance - 5) / 6, 0, 1) * (1 - parts[i].Transparency) / channel.opacity
+			if amount > 0.025 and not trails[i] then trails[i] = wisp(parts[i], span) end
+			if trails[i] then trails[i](amount) end
+		end
 	end
 	local function frame()
 		local camera = world.CurrentCamera
@@ -134,7 +214,7 @@ function Current.start(run: RunService, world: Workspace, viewing: () -> boolean
 			clear()
 		end
 		quiet = gui.ReducedMotionEnabled
-		if group and quiet then return end
+		if group and quiet then hideMist(); return end
 		local model = group
 		if not model then
 			local water = mainPool(road, bridge)
@@ -149,6 +229,15 @@ function Current.start(run: RunService, world: Workspace, viewing: () -> boolean
 			local frameAt, alpha = pose(channel, time)
 			poses[i] = frameAt
 			parts[i].Transparency = alpha
+		end
+		if allowed then
+			local ok, reason = pcall(mist, camera, boat, allowed)
+			if not ok then
+				-- A failed embellishment must leave every original crest intact.
+				allowed = nil
+				hideMist()
+				warn("[World] Saltmarsh mist unavailable: " .. tostring(reason))
+			end
 		end
 		if not model.Parent then
 			for i, part in parts do part.CFrame = poses[i] end

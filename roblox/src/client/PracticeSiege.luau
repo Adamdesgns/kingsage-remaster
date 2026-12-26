@@ -676,6 +676,7 @@ function Controller:_beginDrawing(input: InputObject)
 	end
 	self:_disconnectDrawing()
 	self.drawing, self.activeInput = true, input
+	local revealedAtPress = self.revealedEvents
 	local x0, y0 = input.Position.X, input.Position.Y
 	local moved = false
 	local function track(event: InputObject)
@@ -719,7 +720,12 @@ function Controller:_beginDrawing(input: InputObject)
 		track(ended)
 		if tap then
 			self:_disconnectDrawing()
-			if moved then return end
+			if moved then
+				-- The table defers redraws during a gesture. Catch up on a
+				-- replay that advanced, leaving ordinary scrolling alone.
+				if self.revealedEvents ~= revealedAtPress then self.refresh() end
+				return
+			end
 			if self.trial then
 				local id = Trial.landing(first)
 				if id then self:_aim(id) end
