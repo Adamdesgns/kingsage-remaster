@@ -18,7 +18,7 @@ type Run = {
 -- not the first cylinder replicated from either end of the river.
 local function mainPool(road: Instance, bridge: BasePart): Part?
 	for _, child in road:GetChildren() do
-		if child.Name == "Shallows" and child:IsA("Part") and child.Shape == Enum.PartType.Cylinder
+		if child.Name == "Shallows" and child:IsA("Part") and child.Shape == Enum.PartType.Block
 			and (child.CFrame.Position - bridge.CFrame.Position).Magnitude < 0.2
 			and child.CFrame.XVector.Y > 0.999 and child.Size.Y >= 181 and child.Size.Z >= 46 then
 			return child
@@ -28,8 +28,8 @@ local function mainPool(road: Instance, bridge: BasePart): Part?
 end
 
 local function build(group: Model, parts: { BasePart }, runs: { Run }, pool: Part, bridge: BasePart, boards: BasePart)
-	-- The slender ellipsoids dip just beneath the top of the water:
-	-- no floating shadow, coplanar face or second reflective water plane.
+	-- A thin wedge keeps its full run along local X. With the low edge
+	-- underwater, the sloped face meets the surface without a flat seam.
 	local level = pool.CFrame.Y + pool.Size.X/2 + 0.024
 	local function atWater(frame: CFrame): CFrame
 		return frame + v(0, level - frame.Y, 0)
@@ -43,7 +43,7 @@ local function build(group: Model, parts: { BasePart }, runs: { Run }, pool: Par
 		assert(#parts < budget, "Saltmarsh current exceeded its visual budget")
 		local crest = Instance.new("Part")
 		crest.Name = name
-		crest.Shape = Enum.PartType.Ball
+		crest.Shape = Enum.PartType.Wedge
 		crest.Size = v(length, 0.08, width)
 		crest.Color, crest.Material = color, Enum.Material.SmoothPlastic
 		crest.Anchored = true
@@ -57,8 +57,8 @@ local function build(group: Model, parts: { BasePart }, runs: { Run }, pool: Par
 	end
 	-- The near hull turns the current. Keep the two thin reflections just
 	-- outside the gunwale and bend them back into the stream at the stern.
-	add("GunwaleRipple", hull * cf(-6,0,4.3), 12,0.18, 8.6,0.13, 3.3,0.26, pearl,0.57,false)
-	add("GunwaleRipple", hull * cf(-7,0,5.3), 15,0.25, 9.1,0.61, 2.1,0.34, glass,0.72,false)
+	add("GunwaleRipple", hull * cf(-6,0,4.3), 12,0.18, 8.6,0.13, 3.3,0.42, pearl,0.57,false)
+	add("GunwaleRipple", hull * cf(-7,0,5.3), 15,0.25, 9.1,0.61, 2.1,0.48, glass,0.72,false)
 	runs[#runs].wisp = 7.6
 	local function glide(x: number, z: number, span: number, period: number, phase: number, length: number, tone: Color3)
 		add("Current", stream * cf(x,0,z), span,0.48, period,phase, length,0.19+length*0.045, tone,0.57,false)

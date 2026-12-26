@@ -30,21 +30,22 @@ local function lane(parent: Instance, origin: CFrame, start: number, finish: num
 end
 
 local function marsh(parent: Instance, crossing: CFrame)
-	-- Three overlapping shallows, each at a slightly different elevation.
-	-- A continuous solid floor remains under all the water and stonework.
+	-- A long cylinder does not guarantee an oval water surface. Use a
+	-- flat channel under the punt and round both ends with overlapping
+	-- pools. Slightly lower surfaces keep their rims from flickering.
 	local water = Color3.fromRGB(58, 100, 102)
-	local function pool(x: number, y: number, z: number, length: number, width: number, yaw: number)
+	local function pool(x: number, y: number, z: number, length: number, width: number, yaw: number, shape: Enum.PartType)
 		local cf = crossing * CFrame.new(x, y, z) * CFrame.Angles(0, yaw, math.pi / 2)
 		local part = add(parent, "Shallows", cf, Vector3.new(0.12, length, width), water, Enum.Material.SmoothPlastic)
-		part.Shape = Enum.PartType.Cylinder
+		part.Shape = shape
 		part.Reflectance = 0.12
 	end
-	pool(0, 0.04, 0, 182, 47, -0.09)
-	pool(-80, 0.01, 10, 125, 56, 0.24)
-	pool(89, -0.02, -11, 102, 63, -0.34)
+	pool(0, 0.04, 0, 182, 47, -0.09, Enum.PartType.Block)
+	pool(-90, 0.01, 0, 72, 72, 0, Enum.PartType.Cylinder)
+	pool(90, -0.02, 6, 61, 61, 0, Enum.PartType.Cylinder)
 	-- Trade two distant repetitions for detail near the chair. A short
 	-- clump frames the landing between the parapet and the boardwalk.
-	for _, offset in { {-102, 27, 12, 1}, {-40, 15, 12, 3}, {15, -21.5, 6, -0.12}, {82, 8, 12, 5} } do
+	for _, offset in { {-104, 33, 12, 1}, {-40, 20, 12, 3}, {15, -21.5, 6, -0.12}, {111, -15.7, 12, 5} } do
 		local bank = crossing * CFrame.new(offset[1], 0, offset[2]) * CFrame.Angles(0, offset[4], 0)
 		add(parent, "SedgeBank", bank, Vector3.new(offset[3], 1.1, 6), P.moss, M.grass)
 		for side = -1, 1, 2 do

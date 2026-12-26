@@ -124,17 +124,26 @@ assert(chairParts == chair:GetAttribute("VisualPartCount"))
 assert(chairParts <= chair:GetAttribute("VisualPartBudget") and chairParts <= 20)
 print(string.format("PASS  Ferryman's chair on dry verge, one readable oar, %d parts", chairParts))
 
--- The public punt and its fittings must stay inside the actual ellipse of
--- the water. A rectangular pool bound includes dry land near the corners.
+-- Retain the conservative ellipse for the punt. A box around a round
+-- pool can also include dry land, so require the rendered surface too.
 local landing = assert(folder:FindFirstChild("SaltmarshLanding", true), "Missing the ferry landing")
-local function surface(point: Vector3): number?
+local function covers(pool: Part, q: Vector3): boolean
+	if pool.Shape == r.Enum.PartType.Block then
+		return math.abs(q.Y) <= pool.Size.Y / 2 and math.abs(q.Z) <= pool.Size.Z / 2
+	end
+	assert(pool.Shape == r.Enum.PartType.Cylinder)
+	local radius = math.min(pool.Size.Y, pool.Size.Z) / 2
+	return q.Y^2 + q.Z^2 <= radius^2
+end
+local function surface(point: Vector3, inset: boolean?): number?
+	local top: number? = nil
 	for _, pool in pools do
 		local q = pool.CFrame:PointToObjectSpace(point)
-		if (2 * q.Y / pool.Size.Y)^2 + (2 * q.Z / pool.Size.Z)^2 <= 1 then
-			return pool.CFrame.Y + pool.Size.X / 2
+		if covers(pool, q) and (not inset or (2 * q.Y / pool.Size.Y)^2 + (2 * q.Z / pool.Size.Z)^2 <= 1) then
+			top = math.max(top or -math.huge, pool.CFrame.Y + pool.Size.X / 2)
 		end
 	end
-	return nil
+	return top
 end
 local ropes, rails = {}, {}
 local boards, punt = landing.LandingBoards, landing.PuntFloor
@@ -150,6 +159,7 @@ for _, item in landing:GetDescendants() do
 				assert(bank.X > 16 and bank.X < 40 and bank.Z > -36 and bank.Z < -3, "Ferry left its berth")
 				assert(preventsTree(p.X, p.Z), "Tree on ferry")
 				local level = surface(p)
+				assert(level == surface(p, true), "Ferry beyond the protected water footprint")
 				if item == boards then
 					assert((level ~= nil) == (sz > 0), "Boardwalk must reach both land and water")
 					if sy < 0 then assert(math.abs(bank.Y) < 0.01, "Floating boardwalk") end
@@ -189,3 +199,51 @@ for _, rail in rails do
 	assert(math.abs(contact.Y - (rail.Size.Y + sweep.Size.Y) / 2) < 0.01, "Sweep must rest on both rails")
 end
 print(string.format("PASS  Saltmarsh landing, punt draught, mooring line and steering sweep (%d parts)", count))
+
+-- The channel must actually connect both pools. Hide all four square
+-- corners inside lower round ends, including beyond the bridge camera.
+local channel, ends = nil, {}
+for _, pool in pools do
+	assert(pool.CFrame.XVector.Y > 0.999 and not pool.CanQuery)
+	if pool.Shape == r.Enum.PartType.Block then
+		assert(not channel)
+		channel = pool
+	else
+		assert(pool.Shape == r.Enum.PartType.Cylinder and pool.Size.Y == pool.Size.Z)
+		table.insert(ends, pool)
+	end
+end
+assert(channel and #ends == 2)
+for _, side in {-1,1} do
+	local capped = false
+	for _, pool in ends do
+		local function wet(z)
+			local corner = channel.CFrame:PointToWorldSpace(r.Vector3.new(0, side * channel.Size.Y/2, z))
+			return covers(pool, pool.CFrame:PointToObjectSpace(corner))
+		end
+		if wet(-channel.Size.Z/2) and wet(channel.Size.Z/2) then
+			assert(pool.CFrame.Y + pool.Size.X/2 < channel.CFrame.Y + channel.Size.X/2 - 0.01)
+			capped = true
+		end
+	end
+	assert(capped, "exposed square cut at end of marsh")
+end
+for i = -116,116 do
+	assert(surface(channel.CFrame:PointToWorldSpace(r.Vector3.new(0,i,0))), "gap across water")
+end
+local tufts = 0
+for _, item in folder:GetDescendants() do
+	if item.Name ~= "SedgeBank" then continue end
+	local wet, dry = false, false
+	for _, x in {-1,1} do
+		for _, z in {-1,1} do
+			local corner = item.CFrame:PointToWorldSpace(item.Size * r.Vector3.new(x,0,z) / 2)
+			assert(preventsTree(corner.X, corner.Z))
+			if surface(corner) then wet = true else dry = true end
+		end
+	end
+	assert(wet and dry, "sedge missed the shoreline at " .. tostring(crossing.CFrame:PointToObjectSpace(item.CFrame.Position)))
+	tufts += 1
+end
+assert(tufts == 4)
+print("PASS  two round ends, 233 wet channel samples and four tufts astride the shoreline")

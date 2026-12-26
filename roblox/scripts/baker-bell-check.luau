@@ -164,6 +164,18 @@ local function stalls(market,ground,street)
 	end
 end
 local function contacts(market,ground)
+	-- A Ball renders at the smallest dimension. An egg-shaped box can
+	-- hide scores inside the crust or make the bands disappear in Studio.
+	for _,part in market:GetChildren() do
+		if part:IsA("BasePart") and part:GetAttribute("MarketRow") then
+			local size=part.Size
+			if part.Shape==E.PartType.Ball then
+				assert(size.X==size.Y and size.Y==size.Z,"nonuniform market sphere "..part.Name)
+			elseif part.Shape==E.PartType.Cylinder then
+				assert(size.Y==size.Z,"noncircular market cylinder "..part.Name)
+			end
+		end
+	end
 	local frame = box(market.BreadRackFrame)
 	assert(math.abs(frame.lo.Y-ground)<0.01)
 	local yoke = box(market.BellYoke)
@@ -194,9 +206,12 @@ local function contacts(market,ground)
 		assert(b.lo.X>plank.lo.X and b.hi.X<plank.hi.X and b.lo.Z>plank.lo.Z and b.hi.Z<plank.hi.Z)
 		for j=1,2 do
 			local cut=market[name..marks[i][j+1]]
+			assert(cut.Shape==E.PartType.Cylinder and cut.Size.X>=0.09 and cut.Size.X<=0.18)
 			local inside=radius(loaf,cut.CFrame.Position)
 			local tip=radius(loaf,cut.CFrame:PointToWorldSpace(v(0,cut.Size.Y/2,0)))
 			assert(inside<1 and tip>1 and cut.Color~=loaf.Color,"detached or buried scoring on "..name)
+			local front=radius(loaf,cut.CFrame:PointToWorldSpace(v(0,cut.Size.Y*0.30,cut.Size.Z*0.40)))
+			assert(front>1.02 and front<1.18,"invisible scoring from the street on "..name)
 		end
 	end
 	assert(market.RackLoafThree.Color~=market.RackLoafOne.Color,"wrapped reserve reads as a third serving")

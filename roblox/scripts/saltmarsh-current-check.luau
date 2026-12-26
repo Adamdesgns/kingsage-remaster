@@ -97,6 +97,45 @@ local function footprint(part, i)
 			"crest "..i.." reached "..block.name.." at "..tostring(pose.Position))
 	end
 end
+-- A bright point inside the frame is not necessarily a ripple. Measure
+-- both axes of the exposed shape on a 568 x 320, 70-degree phone view.
+local focal = 160 / math.tan(math.rad(35))
+local parapet = bridge.CFrame * r.CFrame.lookAt(v(-7,5.3,-8), v(-17,0,-8))
+local function readable(part: Part, view: CFrame): boolean
+	if part.Transparency >= 0.7 then return false end
+	local relative = view:ToObjectSpace(part.CFrame)
+	local function pixel(x: number, y: number, z: number)
+		local p = relative:PointToWorldSpace(v(x,y,z))
+		if p.Z >= -1 then return nil end
+		local projected = r.Vector2.new(p.X,p.Y) * (-focal / p.Z)
+		if math.abs(projected.X) < 284 and math.abs(projected.Y) < 160 then return projected end
+		return nil
+	end
+	local size = part.Size
+	if part.Shape == r.Enum.PartType.Ball then
+		-- Even the bounding cube of an uneven Ball uses the shortest
+		-- diameter. It cannot paint a long streak along the water.
+		local d = math.min(size.X, size.Y, size.Z)
+		size = v(d,d,d)
+	else
+		assert(part.Shape == r.Enum.PartType.Wedge)
+	end
+	local a, b, c = size.X/2, size.Y/2, size.Z/2
+	local water = pool.CFrame.Y + pool.Size.X/2 - part.CFrame.Y
+	assert(-b < water and water < b)
+	local first, last = pixel(-a,b,c), pixel(a,b,c)
+	-- The steep face ends at +Z. Project where the tilted crest cuts
+	-- the water as well as the top and bottom of the steep face.
+	local edge = if part.Shape == r.Enum.PartType.Ball then -c else water * c / b
+	local toe, rim, base = pixel(0,water,edge), pixel(0,b,c), pixel(0,water,c)
+	if not first or not last or not toe or not rim or not base then return false end
+	local line = last - first
+	if line.Magnitude < 9 then return false end
+	local across = r.Vector2.new(-line.Y,line.X).Unit
+	local slope, face = (toe-rim):Dot(across), (base-rim):Dot(across)
+	return math.max(0,slope,face) - math.min(0,slope,face) >= 1.25
+end
+local atFerry, atRail, inStream = 0, 0, 0
 local wraps, foreground = 0, 0
 for step = 1, 240 do
 	for _ = 1, 4 do
@@ -106,6 +145,9 @@ for step = 1, 240 do
 	assert(calls == step and created == 21)
 	for i, part in parts do
 		footprint(part, i)
+		if part.Name == "GunwaleRipple" and readable(part, eye) then atFerry += 1 end
+		if part.Name == "Eddy" and readable(part, parapet) then atRail += 1 end
+		if part.Name == "Current" and readable(part, parapet) then inStream += 1 end
 		local p = part.CFrame.Position
 		local delta = p - last[i]
 		if delta.Magnitude > 0.2 then
@@ -121,6 +163,11 @@ for step = 1, 240 do
 	end
 end
 assert(wraps >= 14 and foreground > 90)
+print(("Foam  %d ferry, %d eddy and %d stream samples at least 9 by 1.25 px"):format(atFerry, atRail, inStream))
+assert(atFerry > 175 and atRail > 230 and inStream > 270, "current collapsed into points on a narrow view")
+for _, part in parts do
+	assert(part.Shape == r.Enum.PartType.Wedge and part.Size.X > 3 * part.Size.Z, "lost crest silhouette")
+end
 print("PASS  20 inert crests, 240 batched steps, river footprint, hull and landing clearance, low camera framing and invisible wraps")
 settings.ReducedMotionEnabled = true
 tick(0.1)

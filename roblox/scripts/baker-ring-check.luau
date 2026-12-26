@@ -207,6 +207,31 @@ still()
 Council.close()
 print("PASS  prompt ordering, interruption, stale frame, replay, reduced motion, replacement, revoked owner, missing hook and hitch")
 
+-- The reader has to choose before a wagon sets out. Both travel times
+-- must be available in the text even if the illustration cannot mount.
+for _,rack in {true,false} do
+	for _,trip in {"sendNow","waitBridge"} do
+		local story=memory.begin(rack)
+		assert(story.choose("farSight"))
+		local choice=story.page()
+		assert(choice.prompt:find("4:40") and choice.line:find("5:11")
+			and choice.line:find("2:00") and choice.line:find("2:11"), "no way to compare both routes before setting out")
+		assert(choice.actions[1].text == "Take ford" and choice.actions[2].text == "Wait 2:00", "missing time on bridge action")
+		assert(not choice.due and not choice.line:find("4:11"),"don't solve the crossing for the reader")
+		assert(story.choose(trip) and story.choose("ringBell"))
+		local verdict=story.page()
+		assert(verdict.note:find(if trip=="sendNow" then "0:31 late" else "0:29 early"))
+		assert(story.choose("openStores"))
+		local endPage=story.page()
+		assert((endPage.line:find("lower shelf")~=nil)==rack and (endPage.line:find("Rhys’s oar")~=nil)==rack)
+		assert(story.choose("rewindBell"))
+		local retry=story.page()
+		assert(retry.note:find(if trip=="sendNow" then "1 loaf" else "2 loaves"))
+		if rack then assert(memory.begin(true,verdict.stock).page().note==retry.note) end
+	end
+end
+print("PASS  two travel times before departure, signed margins at the bell, last serving and rack-only directions")
+
 -- Actual illustration layout in the narrow phone and full panel.
 -- Clip hills at the sky boundary, never the calls to action.
 local items={}
@@ -226,23 +251,45 @@ local function compose(width,keys)
 	local sky,targets=items[1],0
 	assert(sky.Name=="Valley" and sky.ClipsDescendants and sky.Size.Y.Offset==98)
 	local rightEdge=0
+	local function bounds(item)
+		local x=item.Position.X.Scale*width+item.Position.X.Offset
+		local w=item.Size.X.Scale*width+item.Size.X.Offset
+		local left=x-item.AnchorPoint.X*w
+		return left,left+w
+	end
+	local wagonLeft,wagonRight,pierRight,millLeft
 	local spills=false
 	for _,item in items do
 		if item.Name=="Hill" then
 			local x=item.Position.X.Scale*width
 			if x<item.Size.X.Offset/2 or x+item.Size.X.Offset/2>width then spills=true end
+		elseif item.Name=="Wagon" then
+			wagonLeft,wagonRight=bounds(item)
+		elseif item.Name=="Pier" then
+			local _,right=bounds(item)
+			pierRight=math.max(pierRight or 0,right)
+		elseif item.Name=="Mill" then
+			millLeft=bounds(item)
 		elseif item.kind=="TextButton" then
 			targets+=1
-			local x=item.Position.X.Scale*width+item.Position.X.Offset
-			local w=item.Size.X.Scale*width+item.Size.X.Offset
-			local left=x-item.AnchorPoint.X*w
+			local left,right=bounds(item)
+			local w=right-left
 			local top=item.Position.Y.Offset
+			assert(w>=44,"touch target too narrow")
+			if item.Name=="CheckMill" and wagonLeft then
+				assert(wagonRight+1<=left,("mill hit area covers %.2f pixels of wagon at %d"):format(wagonRight-left,width))
+				assert(wagonLeft>=pierRight+1 and wagonRight+1<=millLeft,"cart crossed the pier or mill")
+			end
 			assert(item.Parent==sky and left>=rightEdge and left+w<=width)
 			assert(top>=0 and top+item.Size.Y.Offset<=sky.Size.Y.Offset and item.Size.Y.Offset>=44)
 			rightEdge=left+w
 			item.Activated.fn()
 			assert(chosen==keys[item.Name])
 		elseif item.Name=="Action" then
+			if tale.page().canPick then
+				local index=if item.Parent.Name=="SendCart" then 1 else 2
+				assert(item.Text==tale.page().actions[index].text and #item.Text<=9, "visible choice and fallback disagree")
+			end
 			assert(item.Position.Y.Offset>=0 and item.Position.Y.Offset+item.Size.Y.Offset<=item.Parent.Size.Y.Offset)
 		end
 	end
@@ -252,5 +299,6 @@ for _,width in {268,432} do compose(width,{SendCart="sendNow",WaitPlanks="waitBr
 assert(tale.choose("sendNow"))
 for _,width in {268,432} do compose(width,{PullRope="ringBell"}) end
 assert(tale.choose("ringBell"))
-for _,width in {268,432} do compose(width,{CheckMill="openStores"}) end
+for width=268,432,4 do compose(width,{CheckMill="openStores"}) end
 print("PASS  clipped horizon, uncut labels and four distinct taps at 268 and 432 pixels")
+print("PASS  late wagon clear of bridge pier, mill and store tap area at 42 panel widths")

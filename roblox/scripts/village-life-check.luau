@@ -608,6 +608,76 @@ local function turnBack()
 end
 turnBack()
 
+-- Interrupt a stride, either foot of a turn and each of the three
+-- offers. Even a short warning may reverse before the first step lands.
+local function firstWarning()
+	local watch = { targetVillageId = home.id, status = "approaching" }
+	local rise, first, last, resumed, cargo, started = 0, 0, 0, 0, 0, 0
+	local samples = { 0.489, 3.912, 8.802, 9.291, 12.225, 13.55, 14.670, 17.604,
+		21.027, 22.005, 28.851, 31.785, 35.697 }
+	for _, hz in { 30, 60, 120 } do
+		for _, at in samples do
+			villagers.update(snapshot, 1)
+			local step = assert(next(callbacks))
+			step(at)
+			local folk = carriers()
+			local function sample(dt)
+				local before = {}
+				for i, part in streetParts do before[i] = part.CFrame end
+				step(dt)
+				local boot, load, all = 0, 0, 0
+				for i, part in streetParts do
+					local d = (part.CFrame.Position - before[i].Position).Magnitude
+					all = math.max(all, d)
+					if part.Name == "LeftShoe" or part.Name == "RightShoe" then
+						boot = math.max(boot, d)
+					elseif part.Name == "BreadBoard" or part.Name == "Basket" or part.Name == "FishCrate"
+						or part.Name == "TimberBundle" then
+						load = math.max(load, d)
+					end
+				end
+				for _, person in folk do
+					fitted(person)
+					local l, r = person.LeftShoe, person.RightShoe
+					local low = math.min(l.CFrame.Y - l.Size.Y/2, r.CFrame.Y - r.Size.Y/2)
+					assert(math.abs(low - 0.6) < 0.002, "lost the paving during a warning")
+				end
+				parcel(folk[1], false)
+				parcel(folk[4], true)
+				return boot, load, all
+			end
+
+			snapshot.watchReports = { watch }
+			villagers.update(snapshot, 1 + at)
+			local _, _, instant = sample(0)
+			rise = math.max(rise, instant)
+			local root = folk[2].Kirtle.CFrame.Position
+			local foot = sample(1/hz)
+			first = math.max(first, foot * hz)
+			if (root - folk[2].Kirtle.CFrame.Position).Magnitude > 8/hz then started += 1 end
+			sample(0.18)
+			snapshot.watchReports = nil
+			villagers.update(snapshot, 1 + at + 1/hz + 0.18)
+			-- Straddle the last ten microseconds of the return. Rewinding
+			-- the interrupted turn here used to pop one boot off the paving.
+			sample((1/hz + 0.18) * 9/7 - 0.00001)
+			local _, _, change = sample(0.00002)
+			last = math.max(last, change)
+			local shoe, load = sample(1/hz)
+			resumed = math.max(resumed, shoe * hz)
+			cargo = math.max(cargo, load * hz)
+			villagers.update(nil, 60)
+			assert(not next(callbacks))
+		end
+	end
+	print(("First warning  %d starts, %.6f arrival, %.6f return, %.3f first step, %.3f resume, %.3f cargo")
+		:format(started, rise, last, first, resumed, cargo))
+	assert(rise < 0.002 and last < 0.002, "a warning reset an interrupted pose")
+	assert(started == #samples * 3 and first < 20, "a warning delayed or snapped the first step")
+	assert(resumed < 24 and cargo < 17, "snapped back to the route after a brief warning")
+end
+firstWarning()
+
 -- A whole return journey can finish outside the camera radius. A fresh
 -- alarm there must start at each errand, even while the last pose is stale.
 local function repeatAlarm()

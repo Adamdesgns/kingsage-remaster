@@ -141,18 +141,24 @@ function MarketRowSpec.parts(): { PartSpec }
 	-- to the next. A scored crust and an empty board must read muted.
 	for i, name in { "RackLoafOne", "RackLoafTwo", "RackLoafThree" } do
 		local x = if i == 2 then 22 else 20
-		local y = if i == 3 then 4.75 else 2.75
 		local wrapped = i == 3
-		table.insert(row, part(name, 1.54, 0.76, 1.5, x, y, 27.53,
+		local diameter = if wrapped then 1.22 else 1.28
+		local shelf = if wrapped then 4.4 else 2.4
+		local y = shelf + diameter / 2 - 0.03
+		-- Use a true sphere. Two slim cylinders around the crust leave
+		-- visible scores at the front and crown from the street.
+		table.insert(row, part(name, diameter, diameter, diameter, x, y, 27.53,
 			if wrapped then LINEN else BREAD, { material = "Fabric", shape = "Ball" }))
 		for cut = 1, 2 do
-			local at = x + (cut - 1.5) * 0.44
+			local spread = (cut - 1.5) * 0.42
 			if wrapped then
-				table.insert(row, part(name .. "Band" .. cut, 0.16, 0.79, 1.52, at, y, 27.53, AWNING_WOAD,
-					{ material = "Fabric", shape = "Ball" }))
+				table.insert(row, part(name .. "Band" .. cut, 0.15, 1.2, 1.2, x + spread, y, 27.53, AWNING_WOAD,
+					{ material = "Fabric", shape = "Cylinder" }))
 			else
-				table.insert(row, part(name .. "Cut" .. cut, 0.14, 0.14, 0.8, at, y + 0.30, 27.65, FLOUR,
-					{ material = "Fabric", shape = "Ball", ry = -0.35, rx = 0.14 }))
+				local tilt = 0.20
+				table.insert(row, part(name .. "Cut" .. cut, 0.10, 1, 1,
+					x + spread * math.cos(tilt), y + 0.14, 27.64 + spread * math.sin(tilt), FLOUR,
+					{ material = "Fabric", shape = "Cylinder", ry = -tilt }))
 			end
 		end
 	end
@@ -160,12 +166,12 @@ function MarketRowSpec.parts(): { PartSpec }
 	-- along X before rotation. The lip is the private interaction point.
 	table.insert(row, part("BellYoke", 5.1, 0.32, 2.1, 21, 6.17, 27.27, TIMBER))
 	table.insert(row, part("BellHook", 0.14, 0.37, 0.14, 22, 5.91, 27.68, BRONZE, { material = "Metal" }))
-	table.insert(row, part("BellCrown", 0.93, 0.62, 0.93, 22, 5.53, 27.68, BRASS, { shape = "Ball", material = "Metal" }))
+	table.insert(row, part("BellCrown", 0.62, 0.62, 0.62, 22, 5.53, 27.68, BRASS, { shape = "Ball", material = "Metal" }))
 	table.insert(row, part("BellWaist", 0.42, 0.92, 0.92, 22, 5.29, 27.68, BRONZE,
 		{ shape = "Cylinder", rz = math.pi / 2, material = "Metal" }))
 	table.insert(row, part("BellLip", 0.18, 1.22, 1.22, 22, 5.08, 27.68, BRASS,
 		{ shape = "Cylinder", rz = math.pi / 2, material = "Metal" }))
-	table.insert(row, part("BellClapper", 0.28, 0.38, 0.28, 22, 4.86, 27.68, BRONZE, { shape = "Ball", material = "Metal" }))
+	table.insert(row, part("BellClapper", 0.28, 0.28, 0.28, 22, 4.86, 27.68, BRONZE, { shape = "Ball", material = "Metal" }))
 	return row
 end
 

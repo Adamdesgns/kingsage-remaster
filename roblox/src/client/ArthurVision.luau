@@ -5,6 +5,11 @@ local Vision = {}
 local Run, Gui = game:GetService("RunService"), game:GetService("GuiService")
 local v, cf, turn, rgb = Vector3.new, CFrame.new, CFrame.Angles, Color3.fromRGB
 local ball, cylinder = Enum.PartType.Ball, Enum.PartType.Cylinder
+-- A sphere takes its shortest dimension as its diameter. Cut the
+-- elongated relief from circular stock on local X. Turn only the
+-- primitive, keeping the hand, elbow and face pivots where they were.
+local upright = turn(0,0,math.pi/2)
+local depthAxis = turn(0,math.pi/2,0)
 local ink, shadow, slate = rgb(26,28,45), rgb(43,53,72), rgb(74,93,119)
 local steel, silver, dew = rgb(111,135,154), rgb(172,194,201), rgb(211,231,221)
 local bronze, gold, sun = rgb(144,77,34), rgb(221,151,54), rgb(255,215,118)
@@ -58,7 +63,7 @@ function Vision.mount(parent: Frame, page: any, width: number, onPage: (() -> bo
 	piece("Wall",cf(0,3,-6),v(36,16,0.6),shadow)
 	piece("Rain",cf(1.36,3,-5.63),v(7.8,16,0.21),rgb(103,143,164))
 	piece("Bay",cf(1.36,0.92,-5.49),v(7.8,4.32,0.09),silver)
-	piece("Headland",cf(2.87,2.62,-5.38)*turn(0,0,0.14),v(6.65,1.43,0.11),slate,ball)
+	piece("Headland",cf(2.87,2.62,-5.38)*turn(0,0,0.14),v(6.65,1.43,0.11),slate)
 	piece("Mullion",cf(3.14,3,-5.22),v(0.25,15,0.4),shadow)
 	piece("Sill",cf(1.36,1.65,-5.09),v(8.36,0.35,1.27),ink)
 	for _,x in {-3.12,5.84} do
@@ -101,45 +106,46 @@ function Vision.mount(parent: Frame, page: any, width: number, onPage: (() -> bo
 	-- The blue mantle is wet and heavy. Its round clasp catches the
 	-- same warm light as the rubbed high spots of the old pull ring.
 	local torso=cf(-1.08,0,-0.545)
-	piece("Cape",torso*cf(-0.31,1.28,-0.41)*turn(0,0,-0.124),v(3.32,3.05,1.61),indigo,ball)
+	piece("Cape",torso*cf(-0.24,1.23,-0.47)*turn(0,0,-0.124),v(3.08,2.65,0.97),indigo)
 	piece("Tunic",torso*cf(0,0.036,-0.059),v(2.022,1.98,1.144),indigo)
-	piece("Cuirass",torso*cf(0,1.275,0),v(2.58,2.929,1.59),steel,ball)
-	piece("Surcoat",torso*cf(0,1.121,0.74),v(1.21,2.28,0.26),blue)
-	piece("Neck",torso*cf(0,2.708,0.013),v(0.837,1.104,0.86),flush,ball)
-	piece("Gorget",torso*cf(0,2.42,0.097),v(1.73,0.535,1.4),slate,ball)
-	piece("Mantle",torso*cf(-0.702,2.242,0.469)*turn(0,0,-0.397),v(2.089,0.941,1.185),blue,ball)
-	piece("Fold",torso*cf(-0.78,2.254,0.831)*turn(0,0,-0.421),v(1.55,0.35,0.606),silk,ball)
-	piece("Brooch",torso*cf(0.069,2.053,0.903)*turn(0,math.pi/2,0),v(0.195,0.632,0.632),gold,cylinder)
-	piece("Clasp",torso*cf(0.07,2.036,0.981)*turn(0,0,0.089),v(0.127,0.774,0.069),bronze)
-	piece("Seal",torso*cf(0.069,2.053,1.016)*turn(0,0,math.pi/4),v(0.28,0.28,0.085),sun)
+	piece("Cuirass",torso*cf(0,1.275,-0.31)*upright,v(2.51,2.48,2.48),steel,cylinder)
+	piece("Surcoat",torso*cf(0,1.121,0.88),v(1.21,2.28,0.26),blue)
+	piece("Neck",torso*cf(0,2.781,0.013)*upright,v(1.19,0.82,0.82),flush,cylinder)
+	piece("Gorget",torso*cf(0,2.53,0.097)*upright,v(0.42,1.56,1.56),slate,cylinder)
+	piece("Mantle",torso*cf(-0.702,2.242,0.469)*turn(0,0,-0.397),v(1.93,0.91,0.91),blue,cylinder)
+	piece("Fold",torso*cf(-0.78,2.254,0.831)*turn(0,0,-0.421),v(1.55,0.33,0.33),silk,cylinder)
+	piece("Brooch",torso*cf(0.069,2.053,1.045)*turn(0,math.pi/2,0),v(0.195,0.632,0.632),gold,cylinder)
+	piece("Clasp",torso*cf(0.07,2.036,1.139)*turn(0,0,0.089),v(0.127,0.774,0.069),bronze)
+	piece("Seal",torso*cf(0.069,2.053,1.191)*turn(0,0,math.pi/4),v(0.28,0.28,0.085),sun)
 	local left,right=v(-2.285,2.286,-0.374),v(0.125,2.286,-0.374)
 	for _,center in {left,right} do
-		piece("Pauldron",cf(center),v(1.18,0.87,1.36),silver,ball)
-		piece("Scale",cf(center-v(0,0.368,0)),v(1.054,0.697,1.179),steel,ball)
-		piece("Edging",cf(center-v(0,0.179,0)),v(1.166,0.733,1.386),gold,ball)
+		piece("Pauldron",cf(center),v(1.12,1.12,1.12),silver,ball)
+		piece("Scale",cf(center-v(0,0.33,0))*upright,v(0.36,1.04,1.04),steel,cylinder)
+		piece("Edging",cf(center-v(0,0.179,0))*upright,v(0.118,1.15,1.15),gold,cylinder)
 	end
 
 	local face: {Bit}={}
+	local eyes: {Bit}={}
 	local function head(name: string,at: CFrame,size: Vector3,tint: Color3,shape: Enum.PartType?)
 		join(face,name,at,size,tint,shape)
 	end
-	head("Hair",cf(0,0.128,-0.131),v(1.89,2.094,1.77),hair,ball)
-	head("Face",cf(0,0.017,0.153),v(1.646,1.993,1.574),skin,ball)
-	head("Jaw",cf(0,-0.481,0.251),v(1.143,1.079,1.117),skin,ball)
+	head("Hair",cf(0,0.128,-0.131),v(1.907,1.907,1.907),hair,ball)
+	head("Face",cf(0,0.017,0.153),v(1.665,1.665,1.665),skin,ball)
+	head("Jaw",cf(0,-0.452,0.251),v(1.135,1.135,1.135),skin,ball)
 	for _,s in {-1,1} do
-		head("Ear",cf(s*0.799,-0.111,0.082),v(0.301,0.578,0.329),flush,ball)
-		head("Lock",cf(s*0.806,0.005,0.324)*turn(-0.23,0,0.077*s),v(0.324,1.507,0.579),hair,ball)
-		head("Eye",cf(s*0.329,0.025,0.88)*turn(0,s*0.361,0),v(0.252,0.148,0.091),dew,ball)
-		head("Iris",cf(s*0.319,0.021,0.923),v(0.136,0.161,0.085),ink,ball)
-		head("Brow",cf(s*0.338,0.213,0.844)*turn(0,s*0.415,s*0.182),v(0.445,0.103,0.124),hair,ball)
+		head("Ear",cf(s*0.799,-0.111,0.082),v(0.354,0.354,0.354),flush,ball)
+		head("Lock",cf(s*0.806,0.005,0.324)*turn(-0.23,0,0.077*s)*upright,v(1.16,0.332,0.332),hair,cylinder)
+		head("Eye",cf(s*0.311,0.025,0.913)*turn(0,s*0.384,0)*depthAxis,v(0.103,0.22,0.22),dew,cylinder)
+		join(eyes,"Iris",cf(s*0.323,0.022,0.963),v(0.143,0.143,0.143),ink,ball)
+		head("Brow",cf(s*0.329,0.216,0.884)*turn(0,s*0.415,s*0.105),v(0.404,0.110,0.110),hair,cylinder)
 	end
-	head("Nose",cf(0,-0.14,0.934)*turn(-0.284,0,0),v(0.213,0.454,0.239),skin,ball)
-	head("Mouth",cf(0,-0.46,0.824)*turn(0,0,-0.037),v(0.407,0.069,0.085),lip,ball)
-	head("Fringe",cf(-0.357,0.502,0.682)*turn(0,0,-0.866),v(0.322,0.912,0.297),locks,ball)
-	head("Strand",cf(0.451,0.461,0.705)*turn(0,0,0.509),v(0.147,0.82,0.145),hair,ball)
-	head("Temple",cf(0.583,0.245,0.555)*turn(-0.245,0,0.311),v(0.132,0.782,0.256),locks,ball)
-	head("RainBead",cf(-0.66,0.045,0.636),v(0.092,0.209,0.091),dew,ball)
-	head("Streak",cf(0.658,-0.349,0.55),v(0.052,0.142,0.063),dew,ball)
+	head("Nose",cf(0,-0.135,0.962)*turn(-0.284,0,0)*upright,v(0.339,0.175,0.175),skin,cylinder)
+	head("Mouth",cf(0,-0.455,0.837)*turn(0,0,-0.037),v(0.354,0.070,0.070),lip,cylinder)
+	head("Fringe",cf(-0.357,0.502,0.682)*turn(0,0,-0.866)*upright,v(0.76,0.265,0.265),locks,cylinder)
+	head("Strand",cf(0.468,0.464,0.638)*turn(0,0,0.509)*upright,v(0.68,0.155,0.155),hair,cylinder)
+	head("Temple",cf(0.583,0.245,0.555)*turn(-0.245,0,0.311)*upright,v(0.72,0.152,0.152),locks,cylinder)
+	head("RainBead",cf(-0.66,0.045,0.636)*upright,v(0.16,0.075,0.075),dew,cylinder)
+	head("Streak",cf(0.658,-0.349,0.55)*upright,v(0.135,0.059,0.059),dew,cylinder)
 	head("Circlet",cf(0,0.846,0.079)*turn(0,0,math.pi/2),v(0.328,1.952,1.952),gold,cylinder)
 	head("CrownRim",cf(0,0.727,0.079)*turn(0,0,math.pi/2),v(0.071,1.998,1.998),sun,cylinder)
 	for k=-2,2 do
@@ -157,7 +163,7 @@ function Vision.mount(parent: Frame, page: any, width: number, onPage: (() -> bo
 	end
 	local function arm(root: Vector3,side: number)
 		local upper,lower=bone("Sleeve",indigo),bone("Bracer",steel)
-		local elbow=piece("Elbow",cf(),v(0.692,0.717,0.69),slate,ball)
+		local elbow=piece("Elbow",cf(),v(0.69,0.69,0.69),slate,ball)
 		local cuff=bone("Cuff",gold)
 		return function(wrist: Vector3)
 			local delta=wrist-root
@@ -172,19 +178,19 @@ function Vision.mount(parent: Frame, page: any, width: number, onPage: (() -> bo
 	end
 	local rest,reach=arm(left,-1),arm(right,1)
 	rest(v(-2.899,0.381,1.45))
-	piece("Rest",cf(-2.869,0.237,1.65),v(0.831,0.474,0.841),skin,ball)
-	piece("Knuckle",cf(-2.567,0.206,1.744)*turn(0,0.374,0),v(0.331,0.292,0.692),skin,ball)
+	piece("Rest",cf(-2.869,0.237,1.65)*depthAxis,v(0.831,0.474,0.474),skin,cylinder)
+	piece("Knuckle",cf(-2.567,0.206,1.744)*turn(0,0.374,0)*depthAxis,v(0.665,0.29,0.29),skin,cylinder)
 	for j=-1,1 do
-		piece("Finger",cf(-2.83+j*0.22,0.126,2.004-0.069*j),v(0.23,0.252,0.728),skin,ball)
+		piece("Finger",cf(-2.83+j*0.22,0.126,2.004-0.069*j)*depthAxis,v(0.728,0.252,0.252),skin,cylinder)
 	end
 	local hand: {Bit}={}
 	local function hold(name: string,at: CFrame,size: Vector3,tint: Color3,shape: Enum.PartType?)
 		join(hand,name,at,size,tint,shape)
 	end
-	hold("Palm",cf(0,-0.241,-0.103),v(1.011,0.415,0.885),skin,ball)
-	hold("Thumb",cf(-0.361,0.055,-0.138)*turn(-0.511,0,-0.3),v(0.238,0.598,0.232),skin,ball)
+	hold("Palm",cf(0,-0.241,-0.103)*upright,v(0.415,0.972,0.972),skin,cylinder)
+	hold("Thumb",cf(-0.324,0.023,-0.163)*turn(-0.428,0,0.28)*upright,v(0.598,0.237,0.237),skin,cylinder)
 	for j=-1,1 do
-		hold("Grip",cf(0.085+j*0.223,-0.124,0.218)*turn(-0.337,0,0),v(0.227,0.482-j*0.047,0.242),skin,ball)
+		hold("Grip",cf(0.085+j*0.223,-0.124,0.218)*turn(-0.337,0,0)*upright,v(0.482-j*0.047,0.234,0.234),skin,cylinder)
 	end
 	hold("Bolt",cf(0.171,0,0),v(2.397,0.333,0.333),shadow,cylinder)
 	hold("Wear",cf(0.863,0.119,0.083),v(0.542,0.064,0.082),steel)
@@ -225,7 +231,12 @@ function Vision.mount(parent: Frame, page: any, width: number, onPage: (() -> bo
 		local nod=ease((t-0.124)/0.289)-ease((t-0.61)/0.34)
 		local gaze=if proof then 0.33*send elseif gift then 0.33*(1-send)-0.202*send else 0
 		local pitch=if gift then 0.119*(1-send)-0.325*send elseif proof then 0.119*send else 0
-		pose(face,torso*cf(0,2.824,0.14)*turn(0,0.266+gaze,0)*turn(0.155+pitch+0.094*nod,0,-0.049)*cf(0,0.856,0))
+		local headAt=torso*cf(0,2.824,0.14)*turn(0,0.266+gaze,0)*turn(0.155+pitch+0.094*nod,0,-0.049)*cf(0,0.856,0)
+		pose(face,headAt)
+		-- Arthur looks to the keeper before the iron arrives, then
+		-- back to the reader as he eases it free. Match the page seams.
+		local glance=if proof then ease(t/0.17) elseif gift then 1-ease(t/0.17) else 0
+		pose(eyes,headAt*cf(0.041*glance,-0.019*glance,0))
 	end
 	local progress=clock or {age=0}
 	if Gui.ReducedMotionEnabled then progress.age=duration/15 end

@@ -32,7 +32,10 @@ local function target(sky: Frame, name: string, x: number, y: number, text: stri
 	-- can render correctly while a tap on its center misses entirely.
 	local rise = if y < 20 then 0 else 21
 	hit.AnchorPoint, hit.Position = Vector2.new(0.5, 0), UDim2.new(x, 0, 0, y - rise)
-	hit.Size, hit.ZIndex = UDim2.new(0.29, 0, 0, 44 + rise), 9
+	-- Stay over the mill when the delayed cart passes on the left.
+	-- On 268 px the door is 44 px wide and this target spans 59 px.
+	local width = if name == "CheckMill" then 0.22 else 0.29
+	hit.Size, hit.ZIndex = UDim2.new(width, 0, 0, 44 + rise), 9
 	hit.Activated:Connect(function() choose(id) end)
 	local corner = Instance.new("UICorner")
 	corner.CornerRadius, corner.Parent = UDim.new(0, 8), hit
@@ -86,7 +89,9 @@ function Scene.mount(parent: Frame, page: any, choose: (string) -> ())
 	block(store, "Door", 0.5, 0, 14, 44, 37, ink)
 	for i = 1, page.stock do sack(store, if i == 1 then -9 else 9, 30) end
 	if page.stock == 1 then
-		local x = if page.stage == "bell" then 0.64
+		-- At the bell, leave two pixels on either side of the 32 px
+		-- cart between the last bridge pier and the mill at phone width.
+		local x = if page.stage == "bell" then 0.653
 			elseif page.stage == "bridge" and page.due > page.bell then 0.32 else 0.15
 		local wagon = block(sky, "Wagon", x, 0, 56, 32, 12, wood)
 		sack(wagon, 0, -17)
@@ -98,8 +103,8 @@ function Scene.mount(parent: Frame, page: any, choose: (string) -> ())
 		end
 	end
 	if page.canPick then
-		target(sky, "SendCart", 0.16, 38, "Cart", choose, "sendNow")
-		target(sky, "WaitPlanks", 0.5, 50, "Bridge", choose, "waitBridge")
+		target(sky, "SendCart", 0.16, 38, page.actions[1].text, choose, page.actions[1].id)
+		target(sky, "WaitPlanks", 0.5, 50, page.actions[2].text, choose, page.actions[2].id)
 	elseif page.stage == "bridge" then
 		target(sky, "PullRope", 0.83, 2, "Ring", choose, "ringBell")
 	elseif page.stage == "bell" then

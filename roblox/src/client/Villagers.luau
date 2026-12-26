@@ -36,6 +36,7 @@ type Route = { Point }
 -- One distance along all four evacuation paths. Reversing it on the all
 -- clear lets everyone return to their exact errand, even after a recall
 -- halfway to shelter or a second warning halfway back.
+local SHELTER_SPEED = 9
 local alarm, travel, longest = false, 0, 0
 local parts: { BasePart } = {}
 local poses: { CFrame } = {}
@@ -58,6 +59,9 @@ type Villager = {
 	errandPosition: Vector3,
 	facing: number,
 	arrivedHeading: number?,
+	entryLeft: CFrame?,
+	entryRight: CFrame?,
+	entryTravel: number?,
 }
 
 local state: {
@@ -306,10 +310,18 @@ local function animate(v: Villager, dt: number)
 		local delta = math.atan2(math.sin(turn), math.cos(turn)) * (1 - math.exp(-14 * dt))
 		-- Start the retreat immediately, but give the shoulders and load
 		-- half a second to come around on a complete reversal.
-		v.facing += if onErrand then delta else math.clamp(delta,-5.5*dt,5.5*dt)
+		v.facing += math.clamp(delta, -5.5 * dt, 5.5 * dt)
 	end
 
 	local root = villagerWorldCFrame(position, v.facing)
+	-- Remember the feet in the turn, relative to the two hips. The
+	-- next alarm may arrive between the lead and trailing steps.
+	if onErrand and (turnLeft or not v.entryTravel) then
+		v.entryTravel = nil
+		v.entryLeft = if turnLeft then root:ToObjectSpace(turnLeft) else nil
+		v.entryRight = if turnRight then root:ToObjectSpace(turnRight) else nil
+	end
+	local entryLeft, entryRight
 	-- Keep the same stride phase measured from the errand, even when
 	-- shelter() swaps the segment ends. Shorten steps while turning
 	-- across the path, then walk back on the same stones.
@@ -318,6 +330,37 @@ local function animate(v: Villager, dt: number)
 	if not onErrand then
 		local along = math.cos(heading-v.facing) * (if returning then -1 else 1)
 		left, right = left*along, right*along
+	end
+	if not turnLeft and (v.entryLeft or (not onErrand and travel < v.step and v.progress > 0)) then
+		local weight = 1
+		local oldLeft, oldLy, oldRight, oldRy = 0, 0, 0, 0
+		if v.entryLeft and v.entryRight then
+			-- Let a cancelled turn settle once. Tying this to distance
+			-- from the errand would replay it backwards on an all-clear.
+			local distance = (v.entryTravel or 0) + dt * SHELTER_SPEED
+			if distance >= v.step then
+				v.entryLeft, v.entryRight, v.entryTravel = nil, nil, nil
+			else
+				v.entryTravel = distance
+				weight = smooth(distance / v.step)
+				oldLy, oldRy = v.entryLeft.Y, v.entryRight.Y
+				entryLeft = (v.entryLeft - Vector3.new(0, oldLy, 0)):Lerp(CFrame.identity, weight)
+				entryRight = (v.entryRight - Vector3.new(0, oldRy, 0)):Lerp(CFrame.identity, weight)
+			end
+		else
+			-- Walking is reversible. Recover the very same paused stride
+			-- as the villager approaches the point of interruption.
+			weight = smooth(travel / v.step)
+			local leg = length(v.route[v.leg], v.route[v.leg % #v.route + 1])
+			oldLeft, oldLy, oldRight, oldRy = stepPose(v.progress, leg, v.step)
+		end
+		if weight < 1 then
+			left = oldLeft + (left - oldLeft) * weight
+			right = oldRight + (right - oldRight) * weight
+			-- Signed height keeps one sole grounded as support swaps.
+			local lift = (oldLy - oldRy) * (1 - weight) + (ly - ry) * weight
+			ly, ry = math.max(lift, 0), math.max(-lift, 0)
+		end
 	end
 	local swing = (left - right) * 0.5
 	local upper, arms, tray, head
@@ -352,6 +395,8 @@ local function animate(v: Villager, dt: number)
 			local angle = (if name == "LeftSleeve" then 0.38 else -0.38) * swing
 			pose = upper * CFrame.new(0, 4.1, 0) * CFrame.Angles(angle, 0, 0) * CFrame.new(0, -4.1, 0)
 		end
+		if entryLeft and (name == "LeftLeg" or name == "LeftShoe") then pose *= entryLeft end
+		if entryRight and (name == "RightLeg" or name == "RightShoe") then pose *= entryRight end
 		poses[#poses + 1] = pose * v.offsets[i]
 	end
 end
@@ -418,7 +463,7 @@ local function tick(dt: number)
 	if not state.folder or #parts == 0 then return end
 	if state.folder.Parent ~= workspace then clearFolk(); return end
 	local returning = travel > 0
-	travel = math.clamp(travel + (if alarm then 9 else -7) * dt, 0, longest)
+	travel = math.clamp(travel + (if alarm then SHELTER_SPEED else -7) * dt, 0, longest)
 	local camera = workspace.CurrentCamera
 	local eye = if camera then camera.CFrame.Position else nil
 	if eye and (eye - state.origin.Position).Magnitude > VillagerSpec.SLEEP_DISTANCE + 140 then

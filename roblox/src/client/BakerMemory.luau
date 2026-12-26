@@ -18,6 +18,7 @@ function Baker.begin(atRack: boolean?, previousStock: number?)
 	local sawBridge = atRack == true and previousStock == ink.late.atBell
 	local step = if sawRoad or sawBridge then "choice" else "opening"
 	local trip: typeof(ink.early)? = nil
+	local lastBell = if sawRoad or sawBridge then previousStock else nil
 
 	local function choose(id: string): boolean
 		if step == "opening" and id == "farSight" then
@@ -29,6 +30,7 @@ function Baker.begin(atRack: boolean?, previousStock: number?)
 			step = "bell"
 		elseif step == "bell" and id == "openStores" then
 			if trip == ink.early then sawRoad = true else sawBridge = true end
+			if trip then lastBell = trip.atBell end
 			step = "stores"
 		elseif step == "stores" and id == "rewindBell" then
 			trip, step = nil, "choice"
@@ -48,12 +50,21 @@ function Baker.begin(atRack: boolean?, previousStock: number?)
 		local note = "Bell at " .. time(ink.bellMs)
 		local stock, moment = ink.stock, 0
 		if step == "opening" then
+			if atRack then
+				line = "“Elin needs two loaves on the lower shelf,” says the boy. “We only have flour for one. The wrapped loaf is for the next watch.”"
+			end
 			action("farSight", "Far Sight")
 		elseif not trip then
-			line = "The ford is flooded. Rhys will finish the bridge at " .. time(ink.repairMs) .. ". A wagon already on the road can’t change its crossing."
-			prompt = "Send flour now or wait for the bridge?"
-			action("sendNow", "Send now")
-			action("waitBridge", "Wait for bridge")
+			-- Give the reader both travel durations, but let them decide
+			-- whether the repair is worth the wait before revealing arrival.
+			local ford = time(ink.early.arrivesMs - ink.early.departedMs)
+			local bridge = time(ink.late.arrivesMs - ink.late.departedMs)
+			line = "The flooded ford takes " .. ford .. ". Wait " .. time(ink.repairMs)
+				.. " for Rhys to mend the bridge, then ride " .. bridge .. ". Your cart can’t switch roads."
+			prompt = "Which road beats the " .. time(ink.bellMs) .. " bell?"
+			if lastBell then note = if lastBell == 1 then "Last bell  ·  1 loaf" else "Last bell  ·  2 loaves" end
+			action("sendNow", "Take ford")
+			action("waitBridge", "Wait " .. time(ink.repairMs))
 		else
 			local load = trip
 			local onTime = load.atBell == load.delivered
@@ -79,10 +90,16 @@ function Baker.begin(atRack: boolean?, previousStock: number?)
 				prompt = string.format("At the bell %d   ·   In the store %d", load.atBell, stock)
 				action("rewindBell", "Rewind")
 			end
-			note = "At " .. time(moment) .. "   /   Bell " .. time(ink.bellMs)
+			if step == "bell" then
+				local delta = load.arrivesMs - ink.bellMs
+				local margin = if delta == 0 then "On the bell" else time(math.abs(delta)) .. (if delta < 0 then " early" else " late")
+				note ..= "  ·  " .. margin
+			else
+				note = "At " .. time(moment) .. "   /   Bell " .. time(ink.bellMs)
+			end
 		end
 		if atRack and step == "stores" then
-			line ..= " Read the oar at the ferry. Rhys was there."
+			line ..= " Check the lower shelf. Find Rhys’s oar by the empty chair at the Saltmarsh crossing."
 		end
 		action("book", if atRack then "Leave" else "Book")
 		return {

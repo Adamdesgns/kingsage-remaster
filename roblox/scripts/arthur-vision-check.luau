@@ -65,6 +65,66 @@ local function gap(box,point)
 	local h=box.Size/2
 	return v(math.max(0,math.abs(q.X)-h.X),math.max(0,math.abs(q.Y)-h.Y),math.max(0,math.abs(q.Z)-h.Z)).Magnitude
 end
+-- Verify the rendered primitives, including the portions of the king
+-- that used to disappear inside nonuniform ball bounds.
+local function relief(view, byName)
+	local function contains(part, point)
+		local p = part.CFrame:PointToObjectSpace(point)
+		local h = part.Size/2
+		if part.Shape == r.Enum.PartType.Ball then
+			return p.Magnitude <= math.min(h.X, h.Y, h.Z)
+		elseif part.Shape == r.Enum.PartType.Cylinder then
+			return math.abs(p.X) <= h.X and p.Y^2+p.Z^2 <= math.min(h.Y,h.Z)^2
+		end
+		return math.abs(p.X)<=h.X and math.abs(p.Y)<=h.Y and math.abs(p.Z)<=h.Z
+	end
+	local function joined(a,b)
+		for i=0,24 do
+			local q = a.CFrame.Position:Lerp(b.CFrame.Position, i/24)
+			if contains(a,q) and contains(b,q) then return end
+		end
+		error(a.Name.." separated from "..b.Name)
+	end
+	for _,shoulder in byName.Pauldron do joined(view.Cuirass,shoulder) end
+	joined(view.Cuirass,view.Gorget)
+	joined(view.Neck,view.Gorget)
+	joined(view.Neck,view.Jaw)
+	joined(view.Face,view.Hair)
+	joined(view.Face,view.Jaw)
+	joined(view.Face,view.Nose)
+	joined(view.Hair,view.Circlet)
+	joined(view.Face,view.Fringe)
+	joined(view.Hair,view.Strand)
+	joined(view.Hair,view.Temple)
+	joined(view.Hair,view.Lock)
+	joined(view.Surcoat,view.Cuirass)
+	joined(view.Face,view.Mouth)
+	for side, eye in byName.Eye do
+		joined(eye, view.Face)
+		joined(eye, byName.Iris[side])
+		joined(view.Face, byName.Brow[side])
+	end
+	for _,finger in byName.Finger do joined(finger,view.Rest) end
+	-- Use the iron directly under each finger, not the midpoint of
+	-- the shaft. Keep the contacts inside its circular section.
+	local function wraps(finger)
+		local iron = view.Bolt
+		local q = iron.CFrame:PointToObjectSpace(finger.CFrame.Position)
+		local p = iron.CFrame * v(q.X, 0, 0)
+		for i=0,16 do
+			local point = p:Lerp(finger.CFrame.Position, i/16)
+			if contains(finger,point) and contains(iron,point) then return end
+		end
+		error(finger.Name.." does not reach the iron")
+	end
+	for _,grip in byName.Grip do
+		joined(grip,view.Palm)
+		wraps(grip)
+	end
+	wraps(view.Thumb)
+	joined(view.Thumb,view.Palm)
+end
+
 local final={}
 local poses,peak=0,0
 local function run(leaf,width)
@@ -76,6 +136,11 @@ local function run(leaf,width)
 		count+=1
 		assert(p:IsA("Part") and p.Anchored and not p.CastShadow and not p.CanCollide and not p.CanTouch
 			and not p.CanQuery and p.Transparency==0 and #p:GetChildren()==0)
+		if p.Shape == r.Enum.PartType.Ball then
+			assert(p.Size.X == p.Size.Y and p.Size.Y == p.Size.Z, p.Name.." would shrink to a sphere")
+		elseif p.Shape == r.Enum.PartType.Cylinder then
+			assert(p.Size.Y == p.Size.Z, p.Name.." unequal cylinder radii")
+		end
 		byName[p.Name]=byName[p.Name] or {}
 		table.insert(byName[p.Name],p)
 	end
@@ -100,10 +165,30 @@ local function run(leaf,width)
 		local previous = if leaf=="gift" then final.proof else final.offer
 		assert(start==previous.bolt and head==previous.nose, "the bolt jumped between memories")
 	end
+	local function glance()
+		local head = view.Face.CFrame
+		local pair = {}
+		for i, iris in byName.Iris do
+			pair[i] = head:PointToObjectSpace(iris.CFrame.Position)
+		end
+		return pair
+	end
+	local eyes = glance()
+	if leaf ~= "offer" then
+		local last = if leaf == "proof" then final.offer else final.proof
+		for i,p in eyes do near(p,last.eyes[i]) end
+	end
 	local prev=start
 	for beat=0,33 do
 		if beat>0 then assert(tick)(1/15) end
 		poses+=1
+		if width == 212 then relief(view,byName) end
+		if beat == 6 and leaf ~= "offer" then
+			for i,p in glance() do
+				local shift = (p.X - eyes[i].X) * (if leaf == "proof" then 1 else -1)
+				assert(shift > 0.029 and shift < 0.06, "eyes did not lead the hand")
+			end
+		end
 		local bolt=view.Bolt.CFrame
 		assert((prev.Position-bolt.Position).Magnitude<0.153,"hand teleported")
 		if leaf=="proof" then assert(bolt.X>=prev.X) else assert(bolt.Z>=prev.Z) end
@@ -162,7 +247,7 @@ local function run(leaf,width)
 	if leaf=="proof" then assert(tip.X>2.28 and tip.X<2.37 and view.Bolt.CFrame.Z<2.18)
 	elseif leaf=="gift" then assert(view.Bolt.CFrame.Z>3.2 and tip.X<1.5)
 	else assert(view.Bolt.CFrame.Z>2 and tip.X<1.5) end
-	final[leaf]={bolt=view.Bolt.CFrame,nose=view.Nose.CFrame}
+	final[leaf]={bolt=view.Bolt.CFrame,nose=view.Nose.CFrame,eyes=glance()}
 	parent:Destroy()
 end
 for _,width in {212,268,338,432} do

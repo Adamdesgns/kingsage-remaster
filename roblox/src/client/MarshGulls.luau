@@ -9,22 +9,25 @@ local white = Color3.fromRGB(236, 231, 216)
 local pearl = Color3.fromRGB(188, 198, 203)
 local tips = Color3.fromRGB(45, 53, 68)
 local ochre = Color3.fromRGB(226, 152, 52)
+local breastAxis = turn(0, math.pi / 2, 0)
 
 local function create(parts: { BasePart }): Model
 	local flock = Instance.new("Model")
 	flock.Name = "SaltmarshGulls"
-	local function add(name: string, size: Vector3, color: Color3, round: boolean?)
+	local function add(name: string, size: Vector3, color: Color3, shape: Enum.PartType?)
 		local p = Instance.new("Part")
 		p.Name, p.Size, p.Color = name, size, color
-		if round then p.Shape = Enum.PartType.Ball end
+		if shape then p.Shape = shape end
 		p.Material = Enum.Material.SmoothPlastic
 		p.Anchored, p.CanCollide, p.CanTouch, p.CanQuery, p.CastShadow = true, false, false, false, false
 		p.Parent = flock
 		table.insert(parts, p)
 	end
 	for _ = 1, 3 do
-		add("Breast", v(0.61, 0.58, 1.55), white, true)
-		add("Head", v(0.47, 0.48, 0.57), white, true)
+		-- A ball would shrink to the shortest side. Run a circular body
+		-- from inside the head to the tail root, leaving the bill clear.
+		add("Breast", v(1.08, 0.58, 0.58), white, Enum.PartType.Cylinder)
+		add("Head", v(0.47, 0.47, 0.47), white, Enum.PartType.Ball)
 		add("Bill", v(0.16, 0.12, 0.37), ochre)
 		add("Tail", v(0.69, 0.09, 0.75), pearl)
 		for _ = 1, 2 do
@@ -46,7 +49,7 @@ local function pose(frames: { CFrame }, origin: CFrame, t: number, bird: number)
 	local roll = 0.29 + 0.075 * u
 	local root = origin * CFrame.lookAt(at, at + tangent) * turn(0, 0, -roll)
 	local i = bird * 8
-	frames[i + 1] = root
+	frames[i + 1] = root * breastAxis
 	frames[i + 2] = root * cf(0, 0.145, -0.62)
 	frames[i + 3] = root * cf(0, 0.13, -1.01)
 	frames[i + 4] = root * cf(0, 0.035, 0.85) * turn(0.11, 0, 0)
