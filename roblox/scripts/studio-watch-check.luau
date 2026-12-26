@@ -36,6 +36,16 @@ local function test(mode: string)
 	local private = "HiddenPlace987  ·  from NE  ·  "
 	local line = "Watch! " .. private .. "5–11s  ·  Recall 884"
 	banner.Text = if mode=="late" then line else "This is not a warning."
+	local function art()
+		banner.Text, banner.TextTransparency = line, 1
+		local ribbon=node(banner,"Frame","WatchRibbon")
+		local target=node(ribbon,"TextLabel","Target")
+		local timing=node(ribbon,"TextLabel","Timing")
+		local verb=node(ribbon,"TextLabel","Verb")
+		target.Text,timing.Text,verb.Text="HiddenPlace987","From NE  ·  5–11s","Recall 884"
+		return ribbon,target,timing,verb
+	end
+	if mode=="lateArt" then art() end
 	local run = {
 		IsStudio=function() return mode~="live" end, IsClient=function() return mode~="server" end,
 		IsRunning=function() return mode~="edit" end, PreRender={Connect=function(_,fn)
@@ -62,7 +72,7 @@ local function test(mode: string)
 	}
 	local function paste() luau.load(source,{environment=env})() end
 	local function idle() return not listener and not timer and not next(store) end
-	if table.find({"live","server","edit","published","universe","real","zero","unknown","fractional","offline","late"},mode) then
+	if table.find({"live","server","edit","published","universe","real","zero","unknown","fractional","offline","late","lateArt"},mode) then
 		assert(not pcall(paste) and idle() and #output==0 and #warnings==0,mode)
 		return
 	end
@@ -89,6 +99,51 @@ local function test(mode: string)
 		banner.AbsolutePosition.Y=600; listener(); banner.AbsolutePosition.Y=99
 		listener()
 		expected="banner | displayed 5-11s | TextFits yes | box inside"
+	elseif table.find({"art","confirm","news","artCover","artContact","fallback","holding","outdated"},mode) then
+		local ribbon,target,timing,verb=art()
+		banner.Visible=false; listener(); banner.Visible=true
+		banner.AbsoluteSize.X=0; listener(); banner.AbsoluteSize.X=300
+		ribbon.Visible=false; listener(); ribbon.Visible=true
+		ribbon.AbsoluteSize.Y=0; listener(); ribbon.AbsoluteSize.Y=40
+		for _,part in {target,timing,verb} do
+			part.Visible=false; listener(); part.Visible=true
+			part.TextTransparency=1; listener(); part.TextTransparency=0
+			part.TextBounds.Y=0; listener(); part.TextBounds.Y=20
+			part.AbsoluteSize.Y=0; listener(); part.AbsoluteSize.Y=40
+			part.AbsolutePosition.Y=600; listener(); part.AbsolutePosition.Y=99
+			local saved=part.Text
+			part.Text=""; listener(); part.Text=saved
+		end
+		verb.Name="Missing"; listener(); verb.Name="Verb"
+		timing.Text="Battle at the walls"; listener()
+		timing.Text="From NE  ·  12–3s"; listener()
+		timing.Text="From NE  ·  5–11s  ·  Recall 884"; listener()
+		timing.Text="From NE  ·  5–11s"
+		if mode=="art" then
+			banner.TextFits=false
+			expected="banner | displayed 5-11s | TextFits yes | box inside"
+		elseif mode=="confirm" then
+			verb.Text, timing.Text="Confirm 884","From W  ·  any moment"
+			target.TextFits=false
+			verb.AbsolutePosition.X=30
+			expected="banner | displayed imminent | TextFits no | box partial"
+		elseif mode=="news" then
+			timing.Text,verb.TextFits="SE  ·  awaiting news",false
+			expected="banner | displayed pending | TextFits no | box inside"
+		elseif mode=="artContact" then
+			timing.Text,timing.TextFits="S  ·  at the walls",false
+			target.AbsolutePosition.Y=94
+			expected="banner | displayed contact | TextFits no | box partial"
+		elseif mode=="fallback" then
+			ribbon.Visible=false
+			banner.TextTransparency=0
+			expected="banner | displayed 5-11s | TextFits yes | box inside"
+		elseif mode=="artCover" then
+			cover.Visible=true
+		else
+			node(hud,"Frame",if mode=="holding" then "Holding" else "Outdated")
+		end
+		listener()
 	elseif mode=="notice" then
 		node(stack,"TextButton","Receipt").Text=line
 		node(stack,"TextButton","Attention").Text="Private notice."
@@ -136,13 +191,13 @@ local function test(mode: string)
 	assert(idle() and before==#output+#warnings)
 	for _, lines in {output,warnings} do
 		for _, message in lines do
-			for _, secret in {"HiddenPlace","from NE","884","987654","Private notice"} do
+			for _, secret in {"HiddenPlace","From NE","From W","From SE","from NE","884","987654","Private notice"} do
 				assert(not message:find(secret,1,true),"unsanitized output")
 			end
 		end
 	end
 end
-local cases = {"live","server","edit","published","universe","real","zero","unknown","fractional","offline","late",
-	"banner","notice","table","pending","unclocked","timeout","lateFrame","resize","replace","seat","detach","reconnect","error","restart","slot"}
+local cases = {"live","server","edit","published","universe","real","zero","unknown","fractional","offline","late","lateArt",
+	"art","confirm","news","artCover","artContact","fallback","holding","outdated","banner","notice","table","pending","unclocked","timeout","lateFrame","resize","replace","seat","detach","reconnect","error","restart","slot"}
 for _,mode in cases do test(mode) end
 print("PASS  " .. #cases .. " synthetic watch sampler cases, visible windows, redaction and bounded cleanup")

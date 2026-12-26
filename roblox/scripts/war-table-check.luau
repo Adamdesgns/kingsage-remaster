@@ -22,7 +22,7 @@ local scriptText = table.concat({
 	section("local seenReports:", "local function economyForVillage("),
 	section("local function tick(rows:", "task.spawn(function()"),
 	"enterBattle = function(battle) inBattleView = true; recordEntry(battle.id); return true end",
-	"return buildTablePanel, refreshBattleCall, function(view) inTableView, inBattleView = view, false end, exitBattle, announceNewReports, tick",
+	"return buildTablePanel, refreshBattleCall, function(view) inTableView, inBattleView = view, false end, exitBattle, announceNewReports, tick, function(face) watchCall.face = face end",
 }, "\n")
 
 local home: any = { id = "home", name = "Keep", x = 4, y = 4, kingdomId = "ours", isCapital = true,
@@ -613,6 +613,19 @@ snapshot.scoutReports[1].id = "fresh-at-gate"
 paintWatch()
 banner.click(finger)
 assert(#requests == overlapCount, "holding a press across a scout report change opened battle")
+do
+	local before = #requests
+	local restored = banner.Text
+	banner.down(finger)
+	snapshot.battleSessions = { { id = "at-home", status = "open", defenderVillageId = "home" } }
+	paintWatch()
+	assert(banner.Visible and banner.Text ~= restored and banner.Text:find("Take the field"))
+	snapshot.battleSessions = {}
+	paintWatch()
+	assert(banner.Visible and banner.Text == restored)
+	banner.click(finger)
+	assert(#requests == before, "held touch opened a march after a different field took and released priority")
+end
 banner.down(finger)
 paintWatch()
 banner.click(finger)
@@ -665,6 +678,20 @@ paintWatch()
 assert(banner.Text:find("Keep") and banner.Text:find("Recall 9"), "a blocked gate hid a timely recall at the keep")
 banner.click()
 assert(banner.Text:find("Confirm") and banner.Text:find("Keep"))
+do
+	local before = #requests
+	banner.down(finger)
+	setTable(true)
+	paintWatch()
+	assert(not banner.Visible)
+	setTable(false)
+	paintWatch()
+	assert(banner.Visible and not banner.Text:find("Confirm"))
+	banner.click(finger)
+	assert(#requests == before, "held confirmation recalled a real army after the War Table hid it")
+	banner.click()
+	assert(banner.Text:find("Confirm"))
+end
 home.kingdomId = "theirs"
 banner.click()
 assert(#requests == overlapCount + 1 and banner.Text:find("Harbor"), "a lost holding kept its relief offer")
@@ -923,4 +950,113 @@ do
 	rebuild()
 	assert(not hasText("returning from Harbor") and not hasText("12 Berserkers"), "foreign column appeared on the road")
 	print("PASS  rejoining a recalled force shows who is travelling and the current road, never a false arrival")
+end
+
+-- Exercise the actual optional face and real call callbacks. A label
+-- replacement cannot authorize an order or retain the other village’s roll.
+do
+	local _, paint, view, _, _, _, install = luau.load(scriptText,
+		{ environment = environment, debugName = "WatchOnFoot" })()
+	view(false)
+	local before = #requests
+	local flags = luau.load(fs.readFile("roblox/src/client/WatchSigil.luau"),{environment={
+		Instance=rb.Instance, UDim2=rb.UDim2, Color3=rb.Color3, Vector2=rb.Vector2,
+	}})()
+	local skin = fs.readFile("roblox/src/client/WatchRibbon.luau")
+	local button = rb.Instance.new("TextButton")
+	button.Size = rb.UDim2.fromOffset(308,52)
+	local function bind(symbols)
+		local module = luau.load(skin,{environment={
+			Enum=rb.Enum, ColorSequence=rb.ColorSequence, UDim2=rb.UDim2, UDim=rb.UDim, Instance=rb.Instance, Color3=rb.Color3,
+			script={Parent={FindFirstChild=function(_,name) assert(name=="WatchSigil"); return symbols end}},
+			require=function(value) return value end,
+		}})()
+		local face = module.new(button)
+		install(face)
+		return face
+	end
+	local api = bind(flags)
+	local frame = button.WatchRibbon
+	local watch = { targetVillageId="unknown", direction="SW", earliestArrival="125", latestArrival="131",status="approaching" }
+	snapshot.watchReports, snapshot.marches = {watch}, {}
+	home.army, harbor.army, harbor.kingdomId = {ram=88}, {axe=24, scout=1}, "ours"
+	now=120
+	local function tap()
+		banner.down(finger)
+		banner.click(finger)
+	end
+	paint()
+	assert(banner.Visible and frame.Visible and frame.Target.Text=="Watch! Harbor" and frame.Verb.Text=="See troops")
+	assert(frame.Timing.Text=="From SW  ·  5–11s" and frame.Insignia.Visible)
+	assert(frame.Insignia.WatchSigil:GetAttribute("Mode")=="watch" and button.TextTransparency==1)
+	local crest = frame.Insignia.WatchSigil
+	banner.down(finger)
+	now=121
+	paint()
+	banner.click(finger)
+	assert(frame.Roster.Visible and button:GetAttribute("RollOpen"))
+	assert(frame.Roster.Text=="At home    24 Berserkers, 1 Spy" and frame.Timing.Text:find("4–10s"))
+	harbor.army.axe = 1
+	paint()
+	assert(frame.Roster.Text:find("1 Berserker, 1 Spy",1,true) and not banner.Text:find("88"))
+	local count = #button:GetDescendants()
+	for _=1,40 do paint() end
+	assert(#button:GetDescendants()==count and crest==frame.Insignia.WatchSigil)
+	for _, child in button:GetDescendants() do
+		if child:IsA("GuiObject") then assert(not child.Active and not child.Selectable and not child.Interactable) end
+	end
+	tap()
+	assert(not button:GetAttribute("RollOpen") and frame.Roster.Text=="")
+	tap()
+	harbor.kingdomId="theirs"
+	paint()
+	assert(not banner.Visible and banner.Text=="" and not button:GetAttribute("RollOpen") and frame.Roster.Text=="")
+	harbor.kingdomId="ours"
+	harbor.army=nil
+	paint()
+	tap()
+	assert(frame.Roster.Text:find("Roster unavailable") and not frame.Roster.Text:find("88"))
+	harbor.army={}
+	paint()
+	assert(frame.Roster.Text:find("no troops at home"))
+	for _,id in environment.Buildings.TROOP_ORDER do harbor.army[id]=42 end
+	paint()
+	assert(frame.Roster.Text:find("9 other troop types"))
+	watch.status="at_walls"
+	paint()
+	assert(not frame.Roster.Visible and frame.Timing.Text=="SW  ·  at the walls")
+	assert(frame.Insignia.WatchSigil:GetAttribute("Mode")=="walls")
+	tap()
+	environment.latest.sessionError="Session ended"
+	paint()
+	assert(not banner.Visible and not frame.Visible and not button:GetAttribute("RollOpen"))
+	environment.latest.sessionError=nil
+	watch.status="approaching"
+	snapshot.marches={{id="guard",kingdomId="ours",fromVillageId="unknown",targetVillageId="salt",
+		kind="attack",status="outbound",departedAt="120",arrivesAt="150",army={axe=12}}}
+	paint()
+	assert(frame.Verb.Text=="Recall 12" and not frame.Roster.Visible)
+	tap()
+	assert(frame.Verb.Text=="Confirm 12" and frame.Action.Hint.Text=="~1s home")
+	assert(frame.Timing.Text=="From SW  ·  4–10s" and frame.Insignia.WatchSigil:GetAttribute("Mode")=="recall")
+	now=122.5
+	paint()
+	assert(frame.Verb.Text=="See troops" and not frame.Action.Hint.Visible)
+	snapshot.marches[1].status="awaiting_battle"
+	paint()
+	assert(frame.Verb.Text=="Start battle" and frame.Insignia.WatchSigil:GetAttribute("Mode")=="battle")
+	snapshot.battleSessions={{id="field",status="open",defenderVillageId="unknown"}}
+	paint()
+	assert(frame.Verb.Text=="Enter field" and frame.Target.Text=="Harbor")
+	api.close()
+	snapshot.marches,snapshot.battleSessions={},{}
+	api=bind(nil)
+	paint()
+	assert(button.WatchRibbon.Visible and not button.WatchRibbon.Insignia.Visible)
+	assert(button.WatchRibbon.Target.Position.X.Offset<20)
+	install({show=function() error("art unavailable") end,close=api.close})
+	paint()
+	assert(not button:FindFirstChild("WatchRibbon") and banner.TextTransparency==0 and banner.Text:find("Watch! Harbor"))
+	assert(#requests==before)
+	print("PASS  roster stays with the threatened holding, watch clock, field and recall, lost ownership, missing art and expiry")
 end

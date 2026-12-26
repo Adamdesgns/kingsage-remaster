@@ -801,7 +801,7 @@ toastList.Parent = toastFrame
 local function toast(message: string, good: boolean?)
 	-- A scout and a job can finish in the same poll as a warning. A pair
 	-- of routine updates must never push the warning off a small screen.
-	local oldest: TextButton?, routine: TextButton? = nil, nil
+	local oldest: TextButton?, routine: TextButton?, ordinary: TextButton? = nil, nil, nil
 	local count = 0
 	for _, child in toastFrame:GetChildren() do
 		if not child:IsA("TextButton") then continue end
@@ -809,9 +809,10 @@ local function toast(message: string, good: boolean?)
 		count += 1
 		oldest = oldest or child
 		if child.Name == "Receipt" then routine = routine or child end
+		if not child.Text:match("^Watch! ") then ordinary = ordinary or child end
 	end
 	if count >= 2 then
-		local replace = routine or (not good and oldest)
+		local replace = routine or (not good and (ordinary or (message:match("^Watch! ") and oldest)))
 		if not replace then return end
 		replace:Destroy()
 	end
@@ -944,8 +945,10 @@ end
 
 local function refreshHudModeVisibility()
 	local narrow = camera.ViewportSize.X < 700
-	resourceBar.Visible = not inBattleView and (not inTableView or not narrow)
-	queuePanel.Visible = not inTableView and not inBattleView
+	local call = gui:FindFirstChild("BattleCall")
+	local urgent = call and call:IsA("GuiObject") and call.Visible
+	resourceBar.Visible = not urgent and not inBattleView and (not inTableView or not narrow)
+	queuePanel.Visible = not urgent and not inTableView and not inBattleView
 	refreshLocationVisibility()
 	applyHudLayout()
 end
@@ -1017,25 +1020,33 @@ applyHudLayout = function()
 	local alertTop = safeTop + rowHeight + gap
 	banner.Size = UDim2.fromOffset(availableWidth, 30)
 	banner.Position = UDim2.fromOffset(safeLeft, alertTop)
+	-- One slot replaces the stores during a call. Keep the ledger and
+	-- the table tabs out of the entire button, including its lower line.
 	local battleCallNode = gui:FindFirstChild("BattleCall")
+	local nextTop = alertTop + (if banner.Visible then 40 else 6)
 	if battleCallNode and battleCallNode:IsA("GuiObject") then
-		local battleCallWidth = math.min(360, availableWidth)
-		battleCallNode.Size = UDim2.fromOffset(battleCallWidth, 34)
-		battleCallNode.Position = UDim2.fromOffset(
-			safeLeft + math.floor((availableWidth - battleCallWidth) / 2),
-			alertTop
-		)
+		local width = math.min(400, availableWidth)
+		local height = if battleCallNode:GetAttribute("RollOpen") then 92 else 52
+		battleCallNode.Size = UDim2.fromOffset(width, height)
+		battleCallNode.Position = UDim2.fromOffset(safeLeft + math.floor((availableWidth - width) / 2), safeTop)
+		if battleCallNode.Visible then nextTop = safeTop + height + 6 end
 	end
-
-	local hasAlert = banner.Visible or (battleCallNode and battleCallNode:IsA("GuiObject") and battleCallNode.Visible)
-	herald.layout(safeLeft + availableWidth, alertTop + (if hasAlert then 40 else 6), availableWidth,
+	herald.layout(safeLeft + availableWidth, nextTop, availableWidth,
 		math.floor(viewport.Y) - safeBottom)
 	local toastWidth = math.min(420, availableWidth)
+	local noticeX = safeLeft + math.floor((availableWidth - toastWidth) / 2)
+	-- In landscape the short body can be entirely covered by two
+	-- notices. The table starts two pixels farther in than this HUD.
+	local space = availableWidth - 348
+	local beside = inTableView and not practiceOpen and space >= 144
+	if beside then
+		toastWidth = math.min(space, toastWidth)
+		noticeX = safeLeft + 348
+	end
+	local onStreet = battleCallNode and battleCallNode.Visible and not inTableView
+	local bottom = math.floor(viewport.Y) - safeBottom - (if beside then 4 elseif onStreet then 24 else 64)
 	toastFrame.Size = UDim2.fromOffset(toastWidth, 200)
-	toastFrame.Position = UDim2.fromOffset(
-		safeLeft + math.floor((availableWidth - toastWidth) / 2),
-		math.max(0, math.floor(viewport.Y) - safeBottom - 264)
-	)
+	toastFrame.Position = UDim2.fromOffset(noticeX, math.max(0, bottom - 200))
 end
 
 local function refreshViewport()
@@ -1085,6 +1096,7 @@ end
 -- card can offer to replay itself.
 local enterBattle: (battle: any) -> boolean
 
+local restoreFieldCall: (() -> ())? = nil
 local function exitTableView()
 	if not inTableView then
 		return
@@ -1103,6 +1115,7 @@ local function exitTableView()
 		tablePanel = nil
 	end
 	table.clear(panelRows)
+	if restoreFieldCall then restoreFieldCall() end
 	refreshHudModeVisibility()
 end
 
@@ -1482,7 +1495,7 @@ local function armySummary(army: any, emptyText: string?): string
 	for _, troop in Buildings.TROOP_ORDER do
 		local count = math.floor(tonumber(army[troop]) or 0)
 		if count > 0 then
-			table.insert(parts, string.format("%d %s", count, Buildings.troopName(troop)))
+			table.insert(parts, string.format("%d %s", count, Buildings.troopName(troop, count)))
 		end
 	end
 	if #parts == 0 then
@@ -2501,9 +2514,12 @@ function buildTablePanel()
 	local panelTop = if resourceBar.Visible
 		then resourceBar.Position.Y.Offset + resourceBar.Size.Y.Offset + 8
 		else math.max(math.floor(topLeftInset.Y) + 8, 8)
+	if latest.status == "online" and not latest.outdated and not latest.sessionError and (openBattle() or waitingMarch()) then
+		panelTop = math.max(panelTop, math.max(math.floor(topLeftInset.Y) + 6, 6) + 58)
+	end
 	local usableWidth = math.max(1, math.floor(viewport.X) - safeLeft - safeRight)
 	local panelWidth = math.min(340, usableWidth)
-	local panelHeight = math.max(180, math.floor(viewport.Y) - panelTop - safeBottom)
+	local panelHeight = math.max(128, math.floor(viewport.Y) - panelTop - safeBottom)
 	-- If a square would be taller than the scroll window, put it beside
 	-- the controls. Reserve 268px for controls when possible. A 224px
 	-- minimum board keeps the flags inside and the tower labels apart.
@@ -2662,6 +2678,7 @@ local function openTableView(info: { centerX: number, centerZ: number, boundsHal
 	end
 	MerlinCouncil.close()
 	inTableView = true
+	if restoreFieldCall then restoreFieldCall() end
 	refreshLocalPromptAvailability()
 	refreshHudModeVisibility()
 	tableInfo = info
@@ -2714,7 +2731,6 @@ end
 -- count once IT accepts them, and the bodies on the field are drawn from the
 -- battle row, never the other way round.
 
-local restoreFieldCall: (() -> ())? = nil
 local battleViewId: string? = nil
 local battlePanel: Frame? = nil
 local shownFieldOrders: number? = nil
@@ -2863,6 +2879,8 @@ function enterBattle(battle: any): boolean
 		return false
 	end
 	inBattleView = true
+	-- Table entry bypasses the ribbon's own activation handler.
+	if restoreFieldCall then restoreFieldCall() end
 	refreshLocalPromptAvailability()
 	refreshHudModeVisibility()
 	battleViewId = tostring(battle.id)
@@ -3030,7 +3048,8 @@ end
 -- phone a battle you have to go looking for is a battle you miss.
 local battleCall = Instance.new("TextButton")
 battleCall.Name = "BattleCall"
-battleCall.Size = UDim2.new(0, 360, 0, 34)
+battleCall.Size = UDim2.new(0, 400, 0, 52)
+battleCall.ZIndex = 4
 battleCall.Position = UDim2.new(0.5, -180, 0, 46)
 battleCall.BackgroundColor3 = Color3.fromRGB(105, 45, 35)
 battleCall.BackgroundTransparency = 0.1
@@ -3040,7 +3059,8 @@ battleCall.TextScaled = true
 battleCall.Text = ""
 battleCall.Visible = false
 battleCall.Parent = gui
-battleCall:GetPropertyChangedSignal("Visible"):Connect(applyHudLayout)
+battleCall:GetPropertyChangedSignal("Visible"):Connect(refreshHudModeVisibility)
+battleCall:GetAttributeChangedSignal("RollOpen"):Connect(applyHudLayout)
 applyHudLayout()
 
 battleCall:GetPropertyChangedSignal("Visible"):Connect(function()
@@ -3048,8 +3068,7 @@ battleCall:GetPropertyChangedSignal("Visible"):Connect(function()
 end)
 player.CharacterRemoving:Connect(herald.close)
 local watchRecallId: string? = nil
-local watchRecallContext: string? = nil
-local watchRecallConfirming = false
+local watchCall = { context = nil :: string?, confirming = false, roll = nil :: string?, face = nil :: any }
 local shownAction: string? = nil
 -- One permanent button can offer a different order between down and up.
 -- One strong slot per control keeps a held touch alive until release. A
@@ -3080,64 +3099,94 @@ UserInputService.InputBegan:Connect(function(input)
 end)
 
 local function refreshBattleCall()
-	watchRecallId, watchRecallContext, watchRecallConfirming = nil, nil, false
-	shownAction = nil
-	if inBattleView or latest.status ~= "online" or latest.outdated then
-		if latest.status ~= "online" or latest.outdated then connectionRevision += 1 end
+	local previous, wasRecall = shownAction, watchCall.context
+	watchRecallId, watchCall.context, watchCall.confirming = nil, nil, false
+
+	local function show(action: string?, text: string?, copy: any?)
+		-- A held input cannot survive even a temporary replacement.
+		-- Only the seconds can change without retiring that press.
+		if action ~= previous then
+			table.clear(presses)
+			watchCall.roll = nil
+		end
+		shownAction = action
+		if not text then battleCall.Visible = false end
+		if battleCall.Text ~= (text or "") then battleCall.Text = text or "" end
+		local face = watchCall.face
+		if face and not pcall(face.show, copy) then
+			watchCall.face = nil
+			pcall(face.close)
+			battleCall.TextTransparency = 0
+		end
+		if text then battleCall.Visible = true end
+	end
+	if inBattleView or latest.status ~= "online" or latest.outdated or latest.sessionError then
+		if latest.status ~= "online" or latest.outdated or latest.sessionError then connectionRevision += 1 end
 		disarmAttack()
 		armedRecallId, armedRecallContext = nil, nil
-		battleCall.Visible = false
+		show(nil, nil, nil)
 		return
 	end
-	local battle = openBattle()
-	local march = waitingMarch()
-	if not inTableView and (battle or march) then armedRecallId, armedRecallContext = nil, nil end
+	local battle, march = openBattle(), waitingMarch()
+	if (inTableView and wasRecall and wasRecall == armedRecallContext) or (not inTableView and (battle or march)) then
+		armedRecallId, armedRecallContext = nil, nil
+	end
 	if battle then
-		shownAction = "field:" .. tostring(battle.id)
-		battleCall.Text = "⚔  Take the field at " .. villageLabel(tostring(battle.defenderVillageId))
-		battleCall.Visible = true
+		local name = villageLabel(tostring(battle.defenderVillageId))
+		show("field:" .. tostring(battle.id), "⚔  Take the field at " .. name,
+			{ mode = "battle", target = name, detail = "Fighting now", verb = "Enter field" })
 		return
 	end
 	if march then
-		shownAction = "open:" .. tostring(march.id) .. "/" .. gateReport(march)
-		battleCall.Text = "⚔  Your army waits at " .. villageLabel(tostring(march.targetVillageId))
-		battleCall.Visible = true
+		local name = villageLabel(tostring(march.targetVillageId))
+		show("open:" .. tostring(march.id) .. "/" .. gateReport(march), "⚔  Your army waits at " .. name,
+			{ mode = "battle", target = name, detail = "Your army waits", verb = "Start battle" })
 		return
 	end
-	if inTableView then
-		battleCall.Visible = false
-		return
-	end
+	if inTableView then show(nil, nil, nil); return end
 	local now = nowServerSeconds()
 	local report, force = watchOffer(now)
 	if not force then armedRecallId, armedRecallContext = nil, nil end
-	if report then
-		shownAction = "watch"
-		local text = "Watch! " .. watchText(report, now)
-		if force then
-			local context = recallContext(report, force.key)
-			watchRecallId, watchRecallContext = force.id, context
-			watchRecallConfirming = recallArmed(force.id, context)
-			shownAction = context .. "|" .. force.id .. "|" .. tostring(watchRecallConfirming)
-			if watchRecallConfirming then
-				text = string.format("Recall %d to %s? ~%ds home · Confirm",
-					force.count, villageLabel(report.targetVillageId), force.seconds)
-			else
-				armedRecallId, armedRecallContext = nil, nil
-				text ..= "  ·  Recall " .. force.count
-			end
-		end
-		if text ~= battleCall.Text then battleCall.Text = text end
-		battleCall.Visible = true
-		return
+	if not report or type(report.targetVillageId) ~= "string" or type(report.status) ~= "string" then
+		show(nil, nil, nil); return
 	end
-	battleCall.Visible = false
+	local name = villageLabel(report.targetVillageId)
+	local action = recallContext(report, report.status)
+	local text = "Watch! " .. watchText(report, now)
+	local copy: any = {
+		mode = if report.status == "at_walls" then "walls" else "watch",
+		target = name, direction = report.direction, window = MarchBriefing.window(report, now, TimeUtil.isoToEpoch),
+		verb = "See troops",
+	}
+	if force then
+		local context = recallContext(report, force.key)
+		watchRecallId, watchCall.context = force.id, context
+		watchCall.confirming = recallArmed(force.id, context)
+		action = context .. "|" .. force.id .. "|" .. tostring(watchCall.confirming)
+		copy.mode = "recall"
+		if watchCall.confirming then
+			text = string.format("Recall %d to %s? ~%ds home · Confirm", force.count, name, force.seconds)
+			copy.verb, copy.hint = "Confirm " .. force.count, "~" .. force.seconds .. "s home"
+		else
+			armedRecallId, armedRecallContext = nil, nil
+			copy.verb = "Recall " .. force.count
+			text ..= "  ·  " .. copy.verb
+		end
+	elseif watchCall.roll == action and previous == action then
+		local village = latest.snapshot.world and myKingdomId() and myVillage(report.targetVillageId)
+		local summary = if village and type(village.army) == "table" then armySummary(village.army) else "Roster unavailable"
+		copy.verb, copy.roster = "Close list", summary
+		text ..= "\nAt home   " .. summary
+	end
+	show(action, text, copy)
 end
 
 -- The quarter-second ticker runs only during a watch. With a lone battle
 -- there might otherwise be no way back in until the next full heartbeat.
 restoreFieldCall = function()
 	table.clear(presses)
+	watchCall.roll = nil
+	armedRecallId, armedRecallContext = nil, nil
 	refreshBattleCall()
 	refreshLocalPromptAvailability()
 end
@@ -3247,7 +3296,7 @@ end
 game:GetService("ProximityPromptService").PromptTriggered:Connect(answerInvitation)
 
 battleCall.Activated:Connect(function(input)
-	if not battleCall.Visible or inBattleView or latest.status ~= "online" or latest.outdated then return end
+	if not battleCall.Visible or inBattleView or latest.status ~= "online" or latest.outdated or latest.sessionError then return end
 	local key = pointer(input)
 	local press = key and presses[key]
 	if press and press.touch and press.touch ~= input then return end
@@ -3274,14 +3323,17 @@ battleCall.Activated:Connect(function(input)
 	local report, force = watchOffer(nowServerSeconds())
 	if not report or inTableView then return end
 	local context = if force then recallContext(report, force.key) else nil
-	if force and context and force.id == watchRecallId and context == watchRecallContext and latest.status == "online" then
-		recall(force.id, context, watchRecallConfirming, force.key)
-		refreshBattleCall()
+	if force and context and force.id == watchRecallId and context == watchCall.context then
+		recall(force.id, context, watchCall.confirming, force.key)
+	elseif not force and type(report.targetVillageId) == "string" and type(report.status) == "string"
+		and shownAction == recallContext(report, report.status) then
+		-- Reading this village's roster is local. Never interpret a
+		-- changed offer as permission to move the selected column.
+		watchCall.roll = if watchCall.roll == shownAction then nil else shownAction
 	else
 		armedRecallId, armedRecallContext = nil, nil
-		refreshBattleCall()
-		toast("Your garrison will defend. Check the War tab for marches.", true)
 	end
+	refreshBattleCall()
 end)
 
 -- QA/demo hook, twin of DemoTab and used only by the self-driving tour: one
@@ -3622,6 +3674,15 @@ do
 			if not ok then warn("[World] skipped " .. name .. ": " .. tostring(err)) end
 		end)
 	end
+	attach("WatchRibbon", function(module)
+		local face = module.new(battleCall)
+		watchCall.face = face
+		refreshBattleCall()
+		return function()
+			watchCall.face = nil
+			face.close()
+		end
+	end)
 	attach("EmberSky", function(sky)
 		return sky.start(game:GetService("Lighting"), RunService, workspace, localDetails, player.UserId, ownsHere)
 	end)

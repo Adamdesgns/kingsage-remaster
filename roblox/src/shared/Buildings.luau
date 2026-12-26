@@ -226,8 +226,14 @@ function Buildings.displayName(building: string): string
 	return Buildings.NAMES[building] or building
 end
 
-function Buildings.troopName(troop: string): string
-	return Buildings.TROOP_NAMES[troop] or troop
+function Buildings.troopName(troop: string, count: number?): string
+	local plural = Buildings.TROOP_NAMES[troop]
+	if not plural then return troop end
+	if count == 1 then
+		if troop == "scout" then return "Spy" end
+		return (plural:gsub("s$", ""))
+	end
+	return plural
 end
 
 return Buildings

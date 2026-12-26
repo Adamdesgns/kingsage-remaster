@@ -12,9 +12,10 @@ local controller = table.concat({
 	section('local function refreshViewport()', 'banner:GetPropertyChangedSignal("Visible")'),
 	section("local function makeLabel(", "-- The world stays visually quiet"),
 	section("local connectionRevision =", "-- ---- war-table row"),
+	"local callVisible = true; local restoreFieldCall = function() callVisible = not inBattleView end",
 	section("local battleViewId:", "-- The one banner"),
 	section("-- Reconnect the overhead view", "-- Check live orders on receipt"),
-	"return enterBattle, exitBattle, buildBattlePanel, function() connectionRevision += 1 end",
+	"return enterBattle, exitBattle, buildBattlePanel, function() connectionRevision += 1 end, function() return callVisible end",
 }, "\n")
 local function signal()
 	local signal = {}
@@ -96,7 +97,7 @@ local env = {
 }
 local path = "roblox/src/client/FieldTap.luau"
 if fs.isFile(path) then env.FieldTap = luau.load(fs.readFile(path), {environment = env})() end
-local enter, leave, rebuild, interrupt = luau.load(controller, {environment=env})()
+local enter, leave, rebuild, interrupt, callVisible = luau.load(controller, {environment=env})()
 local function begin(kind, processed)
 	local finger = { UserInputType = kind or rb.Enum.UserInputType.Touch, Position = v(110,220,0) }
 	input.InputBegan.fire(finger, processed == true)
@@ -114,7 +115,12 @@ local function refuse(reason, change, restore)
 	if restore then restore() end
 	assert(#calls == n, reason .. " spent a field order")
 end
+-- Enter from the War tab without activating the on-foot ribbon.
 assert(enter(battle))
+assert(not callVisible(), "table entry left the field call over the active camera")
+leave()
+assert(callVisible(), "leaving the field lost the call")
+assert(enter(battle) and not callVisible())
 local finger = begin()
 assert(#calls == 0 and #moves == 0, "Touch-down spent an order before the player could pan")
 finger.Position = v(138,220,0)

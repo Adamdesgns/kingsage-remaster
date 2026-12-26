@@ -175,6 +175,9 @@ do
 	show("New horse", true)
 	assert(findText(tray, alarm) == alert and #tray.children == 3)
 	assert(findText(tray, "guard").Parent == tray)
+	show("A second order was refused.", false)
+	assert(alert.Parent == tray, "two ordinary errors evicted the only watch")
+	assert(findText(tray, "second order").Parent == tray)
 	alert.Activated.callback()
 	assert(alert.Parent == nil)
 	for _, f in timers do f() end

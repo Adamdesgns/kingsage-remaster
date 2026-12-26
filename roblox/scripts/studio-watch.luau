@@ -35,10 +35,11 @@ local hud = screen and screen:FindFirstChild("WorldHud")
 assert(hud and hud:IsA("ScreenGui"), "Wait for the game HUD.")
 
 -- Never emit the source label, a village, a direction or a troop count.
-local function window(text: string): string?
-	local tail = text:match("  ·  from [NESW]+  ·  (.+)$")
+local function window(text: string, ribbon: boolean): string?
+	local line = if ribbon then text:gsub("^From ", "") else text
+	local tail = line:match(if ribbon then "^[NESW]+  ·  (.+)$" else "  ·  from [NESW]+  ·  (.+)$")
 	if not tail then return nil end
-	tail = tail:gsub("  ·  Recall %d+$", "")
+	if not ribbon then tail = tail:gsub("  ·  Recall %d+$", "") end
 	local a, b = tail:match("^(%d+)–(%d+)s$")
 	local low, high = tonumber(a), tonumber(b)
 	if low and high and low <= high and high <= 9999 then return string.format("%d-%ds", low, high) end
@@ -49,9 +50,9 @@ local function window(text: string): string?
 	return nil
 end
 
-local function read(node: Instance?, surface: string, clip: GuiObject?): string?
-	if not node or not (node:IsA("TextButton") or node:IsA("TextLabel")) then return nil end
-	if not node.Visible or node.TextTransparency >= 1 or node.TextBounds.X <= 0 or node.TextBounds.Y <= 0 then return nil end
+-- nil means there is no visible area. false means partly in view.
+local function bounds(node: GuiObject, clip: GuiObject?): boolean?
+	if not node.Visible then return nil end
 	local p, s = node.AbsolutePosition, node.AbsoluteSize
 	local left, top, right, bottom = 0, 0, size.X, size.Y
 	if clip then
@@ -61,16 +62,52 @@ local function read(node: Instance?, surface: string, clip: GuiObject?): string?
 	end
 	if left >= right or top >= bottom or s.X <= 0 or s.Y <= 0
 		or p.X >= right or p.Y >= bottom or p.X + s.X <= left or p.Y + s.Y <= top then return nil end
-	if not clip and not node.Text:match("^Watch! ") then return nil end
-	local remaining = window(node.Text)
-	if not remaining then return nil end
-	local whole = p.X >= left and p.Y >= top and p.X + s.X <= right and p.Y + s.Y <= bottom
+	return p.X >= left and p.Y >= top and p.X + s.X <= right and p.Y + s.Y <= bottom
+end
+
+local function hasText(node: TextLabel | TextButton): boolean
+	return node.TextTransparency < 1 and node.TextBounds.X > 0 and node.TextBounds.Y > 0 and node.Text:find("%S") ~= nil
+end
+
+local function result(surface: string, remaining: string, fits: boolean, whole: boolean): string
 	return string.format("%s | displayed %s | TextFits %s | box %s", surface, remaining,
-		if node.TextFits then "yes" else "no", if whole then "inside" else "partial")
+		if fits then "yes" else "no", if whole then "inside" else "partial")
+end
+
+local function read(node: Instance?, surface: string, clip: GuiObject?): string?
+	if not node or not (node:IsA("TextButton") or node:IsA("TextLabel")) or not hasText(node) then return nil end
+	if not clip and not node.Text:match("^Watch! ") then return nil end
+	local remaining = window(node.Text, false)
+	local whole = bounds(node, clip)
+	if not remaining or whole == nil then return nil end
+	return result(surface, remaining, node.TextFits, whole)
+end
+
+-- In the illustrated call the parent's text is hidden. Read the visible
+-- clock only, and require all three labels before timing the first frame.
+local function ribbon(node: Instance?): string?
+	if not node or not node:IsA("TextButton") or node.TextTransparency < 1 then return nil end
+	local face = node:FindFirstChild("WatchRibbon")
+	if not face or not face:IsA("Frame") then return nil end
+	local outer, inner = bounds(node, nil), bounds(face, node)
+	if outer == nil or inner == nil then return nil end
+	local fits, whole, remaining = true, outer and inner, nil
+	for _, name in { "Target", "Timing", "Verb" } do
+		local label = face:FindFirstChild(name)
+		if not label or not label:IsA("TextLabel") or not hasText(label) then return nil end
+		local inside = bounds(label, face)
+		if inside == nil then return nil end
+		whole = whole and inside
+		fits = fits and label.TextFits
+		if name == "Timing" then remaining = window(label.Text, true) end
+	end
+	if not remaining then return nil end
+	return result("banner", remaining, fits, whole)
 end
 
 local function sample(): string?
-	local banner = read(hud:FindFirstChild("BattleCall"), "banner", nil)
+	local call = hud:FindFirstChild("BattleCall")
+	local banner = ribbon(call) or read(call, "banner", nil)
 	if banner then return banner end
 	local stack = hud:FindFirstChild("Toasts")
 	if stack and stack:IsA("Frame") and stack.Visible and stack:FindFirstChild("Attention") then
