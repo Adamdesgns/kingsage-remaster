@@ -99,6 +99,23 @@ local function inspect(town,owner)
 		end
 		assert(count==town:GetAttribute("VisualPartCount") and count<=120)
 	end
+	-- At the town lip the paving steps up. Each scrape must pick up a
+	-- causeway groove, climb that edge and meet the oval turn by Elin.
+	local trails,turns={},{}
+	for _,part in town:GetChildren() do
+		if part.Name=="CourtTrack" then
+			inert(part)
+			assert(part:GetAttribute("StreetscapeDetail") and part.Material==modules.WorldStyle.MATERIAL.road)
+			table.insert(trails,part)
+		elseif part.Name=="WheelRut1" then
+			table.insert(turns,part)
+		end
+	end
+	if owner then
+		assert(#trails==2 and #turns==2,"tracks end at the town lip before the turn into the market")
+	else
+		assert(#trails==0 and #turns==0,"private court visible from a foreign shell")
+	end
 	local arch,grooves={},{}
 	local towerCount=0
 	for _,p in town:GetChildren() do
@@ -152,6 +169,36 @@ local function inspect(town,owner)
 		end
 	end
 	assert(#arch==7 and towerCount==2 and grooves[-1] and grooves[1])
+	local picked={}
+	for _,track in trails do
+		local street=town.StreetMain
+		local height=street.CFrame.Y+street.Size.Y/2
+		local top=track.CFrame.Y+track.Size.Y/2
+		assert(top>height+0.01 and top<height+0.025,"track buried or floating")
+		local half=v(0,0,track.Size.Z/2)
+		local a=track.CFrame:PointToWorldSpace(half)
+		local b=track.CFrame:PointToWorldSpace(-half)
+		local side=math.sign(a.X-center.X)
+		assert(not picked[side] and math.sign(b.X-center.X)==side)
+		picked[side]=true
+		local groove=grooves[side]
+		close(a.X,groove.CFrame.X)
+		assert(a.Z>begin+0.1 and a.Z<begin+0.25)
+		assert(covers(track,v(a.X,0.055,a.Z-0.01)) and covers(groove,v(a.X,0.055,a.Z)))
+		for sample=1,20 do
+			local q=a:Lerp(b,sample/20)
+			assert(covers(street,q) and side*(q.X-center.X)>1.5,"broken approach or crossed wheels")
+		end
+		local matched=false
+		for _,turn in turns do
+			local localEnd=turn.CFrame:PointToObjectSpace(v(b.X,turn.CFrame.Y,b.Z))
+			if (localEnd/(turn.Size/2)).Magnitude<0.95 and localEnd.Z>0.4*turn.Size.Z then
+				assert(top>turn.CFrame.Y+turn.Size.X/2+0.005,"coplanar tracks")
+				matched=true
+			end
+		end
+		assert(matched,"track stops before the market turn")
+	end
 	table.sort(arch,function(a,b) return a.CFrame.X<b.CFrame.X end)
 	for i=2,#arch do
 		assert(math.abs(arch[i-1].Size.Z-arch[i].Size.Z)>0.12,"coplanar arch faces")
@@ -191,4 +238,4 @@ for _,level in {1,20} do
 	inspect(detail,true)
 	for _,town in {home,other} do inspect(world.Settlements["Settlement_"..town.id],false) end
 end
-print("PASS  both causeway gates, 22-stud solid opening, fitted arch, banner clearance, private lamps and worn cart tracks at levels 1 and 20")
+print("PASS  both causeway gates, 22-stud solid opening, fitted arch, banner clearance, private lamps and continuous cart tracks at levels 1 and 20")

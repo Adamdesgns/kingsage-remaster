@@ -285,6 +285,54 @@ do
 		press()
 		centered()
 	end
+	-- A shallow lip can briefly report Freefall while the player keeps
+	-- striding. Measure the sideways frame excursion at phone width.
+	for _, hz in {30,60,120} do
+		base()
+		local start = h.CameraOffset.X
+		hstate.state = falling
+		steer(left,16,-3)
+		assert(advance(1/hz).X == start, "Air input started a walking lead")
+		hstate.state = running
+		steer(left,16)
+		for _ = 1,hz do advance(1/hz) end
+		local stride = h.CameraOffset.X
+		assert(ahead(stride)-ahead(start)>18)
+		local peak = 0
+		for _ = 1,3 do
+			hstate.state = falling
+			-- A 67 ms drop, with velocity increasing to 13 studs/sec.
+			for i = 1,hz/15 do
+				steer(left,16,-13*i/(hz/15))
+				local offset = advance(1/hz)
+				peak = math.max(peak, math.abs(ahead(offset.X)-ahead(stride)))
+				assert(offset.Y == 0 and offset.Z == 0)
+			end
+			hstate.state = e.HumanoidStateType.Landed
+			steer(left,16)
+			for _ = 1,hz/5 do
+				local offset = advance(1/hz)
+				assert(offset.Y == 0)
+				peak = math.max(peak, math.abs(ahead(offset.X)-ahead(stride)))
+				hstate.state = running
+			end
+		end
+		print(string.format("%d Hz, phone strafe across three low steps, peak lateral shift %.2fpx", hz, peak))
+		assert(peak < 0.5, "A low step pulled the shot sideways")
+		for _, event in {"turn","wall","jump","drop","hitch","long"} do
+			hstate.state = running
+			steer(left,16)
+			for _ = 1,hz do advance(1/hz) end
+			hstate.state = if event=="jump" then e.HumanoidStateType.Jumping else falling
+			steer(left, if event=="wall" then 0 else 16, if event=="jump" then 40 elseif event=="drop" then -34 else -5)
+			if event=="turn" then hstate.MoveDirection = right end
+			if event=="long" then for _ = 1,hz/5 do advance(1/hz) end end
+			assert(advance(if event=="hitch" then 0.25 else 1/hz).X > stride, "Step carried across "..event)
+		end
+		press()
+		centered()
+	end
+	print("PASS  low steps preserve stride, immediate yield on turn, wall, jump, fast descent and hitch")
 	local function drop(speed, ticks)
 		hstate.state = e.HumanoidStateType.Jumping
 		steer(zero,0,38)

@@ -11,15 +11,17 @@ Walk.direct = {Walk.stops[1],Walk.stops[2],p(3,74)}
 -- Project onto the closest span so a detour or walking back never leaves
 -- the compass pointing at a checkpoint behind the player. Look ahead a
 -- little on the long street, but avoid cutting through the last bends.
-function Walk.aim(path: {Vector3}, here: Vector3): (Vector3,number)
+function Walk.aim(path: {Vector3}, here: Vector3): (Vector3,number,number,number)
 	local flat = Vector3.new(here.X,.64,here.Z)
 	local gap, index, along = math.huge, 1, 0
+	local walked, start = 0, 0
 	for i=1,#path-1 do
 		local a, b = path[i],path[i+1]
 		local line = b-a
 		local distance = math.clamp((flat-a):Dot(line.Unit),0,line.Magnitude)
 		local error = (a+line.Unit*distance-flat).Magnitude
-		if error <= gap then gap,index,along = error,i,distance end
+		if error <= gap then gap,index,along,walked = error,i,distance,start+distance end
+		start += line.Magnitude
 	end
 	local left = gap-along
 	local aim = path[#path]
@@ -33,7 +35,7 @@ function Walk.aim(path: {Vector3}, here: Vector3): (Vector3,number)
 		end
 		look -= length
 	end
-	return aim, math.ceil(left)
+	return aim, math.ceil(left), walked, gap
 end
 
 -- Compass uses camera heading, so backing up or turning the character in
@@ -42,6 +44,28 @@ function Walk.bearing(camera: CFrame, here: Vector3, target: Vector3): number
 	local axis = camera.RightVector
 	local d = target-here
 	return math.deg(math.atan2(d.X*axis.X+d.Z*axis.Z, d.X*axis.Z-d.Z*axis.X))
+end
+
+-- A rotating arrow alone is hard to follow when the camera is
+-- behind the turn. Always describe the turn in camera space.
+function Walk.direction(angle: number, gap: number): string
+	if math.abs(angle) >= 145 then return "Turn around" end
+	if math.abs(angle) <= 28 then return if gap>7 then "Rejoin the trail" else "Follow the gold" end
+	if gap > 7 then return if angle < 0 then "Trail on left" else "Trail on right" end
+	return if angle < 0 then "Turn left" else "Turn right"
+end
+
+-- At the destination the object may be behind the lens even though
+-- the player's feet have arrived. Never turn the camera for them.
+function Walk.look(camera: Camera, point: Vector3): string?
+	local eye = camera.CFrame:PointToObjectSpace(point)
+	local size = camera.ViewportSize
+	if size.X<=0 or size.Y<=0 or eye.Magnitude<.01 then return nil end
+	if eye.Z>0 and eye.Z>=math.abs(eye.X) then return "Turn around" end
+	local reach = math.max(0,-eye.Z)*math.tan(math.rad((camera.FieldOfView or 70)/2))
+	if math.abs(eye.X)>reach*size.X/size.Y then return if eye.X<0 then "Look left" else "Look right" end
+	if math.abs(eye.Y)>reach then return if eye.Y>0 then "Look up" else "Look down" end
+	return nil
 end
 
 -- Only display prices and receipts from the chosen holding. Even the

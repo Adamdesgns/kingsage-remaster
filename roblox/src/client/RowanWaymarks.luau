@@ -17,22 +17,30 @@ local function tile(model: Model, name: string, at: CFrame, size: Vector3, tint:
 	return part
 end
 
-function Marks.trail(parent: Model, center: Vector3, path: {Vector3}): Model
+function Marks.trail(parent: Model, center: Vector3, path: {Vector3}): (Model,(number) -> ())
 	local model = Instance.new("Model")
 	model.Name = "SunTrail"
+	local pairsByStep: {{Part}} = {}
+	local distances: {number} = {}
+	local length, active = 0, 0
 	for i=1,#path-1 do
 		local a,b = center+path[i],center+path[i+1]
 		local distance = (b-a).Magnitude
 		local road = CFrame.lookAt(a,b)
 		local count = math.ceil(distance/7)
 		for j=1,count do
-			local mark = road*cf(0,0,-distance*(j-.5)/count)
+			local along = distance*(j-.5)/count
+			local mark = road*cf(0,0,-along)
+			local pair = {}
+			table.insert(pairsByStep,pair)
+			table.insert(distances,length+along)
 			for _,side in {-1,1} do
 				local stroke = mark*cf(.36*side,0,0)*turn(0,.86*side,0)
 				tile(model,"Inlay",stroke,v(.29,.056,1.22),bronze,false)
-				tile(model,"Guide",stroke*cf(0,.033,0),v(.155,.03,1.08),fire,true)
+				table.insert(pair,tile(model,"Guide",stroke*cf(0,.033,0),v(.155,.03,1.08),fire,true))
 			end
 		end
+		length += distance
 	end
 	local last = cf(center+path[#path])
 	for k=0,7 do
@@ -41,7 +49,21 @@ function Marks.trail(parent: Model, center: Vector3, path: {Vector3}): Model
 	end
 	tile(model,"Sun",last*turn(0,math.pi/4,0),v(.63,.055,.63),paper,true)
 	model.Parent = parent
-	return model
+	-- Let the steps behind the player cool to brass. Only repaint
+	-- steps that change role, including on a walk back to a missed turn.
+	local function follow(walked: number)
+		local nextStep = 1
+		while nextStep<=#distances and distances[nextStep]<walked+1.5 do nextStep+=1 end
+		if active==nextStep then return end
+		for i=math.max(1,math.min(active,nextStep)),math.min(#distances,math.max(active,nextStep)) do
+			for _,part in pairsByStep[i] do
+				part.Material = if i<nextStep then Enum.Material.Metal else Enum.Material.Neon
+				part.Color = if i<nextStep then brass elseif i==nextStep then paper else fire
+			end
+		end
+		active=nextStep
+	end
+	return model,follow
 end
 
 -- A plane cut in front of the blade. The original saw never changes

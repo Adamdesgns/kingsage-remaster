@@ -305,6 +305,7 @@ end
 -- against one explicit phone budget. It gives even a level-one village the
 -- visual cadence of a working place without inventing villagers or gameplay.
 local STREET_DETAIL_BUDGET = 80
+local GATE_TRACK_OFFSET = 3.6
 local function renderStreetscape(model: Model, origin: CFrame): number
 	local madeCount = 0
 	local function addDetail(
@@ -341,15 +342,25 @@ local function renderStreetscape(model: Model, origin: CFrame): number
 		local wear = if index == 1 then PALETTE.cobbleDark:Lerp(PALETTE.pathEdge, 0.55)
 			else PALETTE.cobbleLight:Lerp(PALETTE.cobbleDark, 0.4)
 		for _, side in { -1, 1 } do
+			local wheel = root * CFrame.new(side * 2.45, 0, 0)
 			local mark = addDetail("WheelRut" .. index, Vector3.new(0.062, 0.66, rut[3]),
-				root * CFrame.new(side * 2.45, 0, 0) * CFrame.Angles(0, 0, math.rad(90)),
-				wear, MATERIAL.road)
+				wheel * CFrame.Angles(0, 0, math.rad(90)), wear, MATERIAL.road)
 			mark.Shape = Enum.PartType.Cylinder
+			if index == 1 then
+				-- Gather the broad causeway wear into the narrower market
+				-- turn. Carry the stain down the step at the town lip.
+				local bend = wheel:PointToWorldSpace(Vector3.new(0, 0, rut[3] * 0.45))
+				local lip = Vector3.new(side * GATE_TRACK_OFFSET, bend.Y, streetLength / 2 + 0.08)
+				local run, mid = lip - bend, (lip + bend) / 2
+				addDetail("CourtTrack", Vector3.new(0.78, 0.6, run.Magnitude),
+					CFrame.new(mid.X, 0.316, mid.Z) * CFrame.Angles(0, math.atan2(run.X, run.Z), 0),
+					wear, MATERIAL.road)
+			end
 		end
 	end
 
-	-- Cap two fence posts with box lanterns. Fewer rails in the market
-	-- bays buy the fittings within the same 80-piece streetscape budget.
+	-- Cap two fence posts with box lanterns. One rail per bay leaves
+	-- room for both court tracks within the same 80-piece budget.
 	for _, side in { -1, 1 } do
 		for _, centreZ in { 112, 82, 52 } do
 			local x = side * 27
@@ -369,11 +380,8 @@ local function renderStreetscape(model: Model, origin: CFrame): number
 						PALETTE.timberDark, MATERIAL.iron)
 				end
 			end
-			for _, railY in { 1.7, 3.2 } do
-				if railY == 1.7 and centreZ ~= 112 then continue end
-				addDetail("FenceRail", Vector3.new(1, 0.8, 16),
-					CFrame.new(x, railY, centreZ), PALETTE.timber, MATERIAL.timber)
-			end
+			addDetail("FenceRail", Vector3.new(1, 0.8, 16),
+				CFrame.new(x, 3.2, centreZ), PALETTE.timber, MATERIAL.timber)
 		end
 	end
 
@@ -580,7 +588,7 @@ local function renderShellWalls(model: Model, origin: CFrame, detailed: boolean)
 		sill * CFrame.new(0, -0.54, 0), model, PALETTE.road, MATERIAL.road))
 	for _, side in { -1, 1 } do
 		decorative(WorldStyle.part("CartGroove", Vector3.new(1.1, 0.07, outer - inner - 0.12),
-			sill * CFrame.new(3.6 * side, 0.04, 0), model, PALETTE.pathEdge, MATERIAL.road))
+			sill * CFrame.new(side * GATE_TRACK_OFFSET, 0.04, 0), model, PALETTE.pathEdge, MATERIAL.road))
 	end
 
 	-- Owned-settlement arrival detail. Foreign shells keep the same honest wall

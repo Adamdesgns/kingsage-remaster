@@ -8,6 +8,7 @@ local VR = game:GetService("VRService")
 local Prompts = game:GetService("ProximityPromptService")
 local ZERO = Vector3.new(0, 0, 0)
 local State = Enum.HumanoidStateType
+local SOFT_FALL_SPEED = 18
 local function smooth(t: number): number
 	return t*t*(3 - 2*t)
 end
@@ -75,10 +76,16 @@ function View.start(player: Player, world: Workspace, run: RunService, location:
 		local sweep = (axis - previousSide).Magnitude / math.max(dt, 0.001)
 		previousSide = axis
 		local want = 0
-		if ground and sweep < 1.5 then
+		-- Carry an existing stride across a low lip. A short Freefall
+		-- between steps must not whip the view right and back. Still
+		-- yield to a turn or stop, and never add lead in the air.
+		local stepping = state == State.Freefall and air + dt <= 0.1
+			and velocity.Y <= 0 and velocity.Y > -SOFT_FALL_SPEED and descent < SOFT_FALL_SPEED
+		if (ground or stepping) and sweep < 1.5 then
 			local intent = math.clamp(-h.MoveDirection:Dot(axis), 0, 1)
 			local pace = math.clamp((-velocity:Dot(axis) - 2)/12, 0, 1)
 			want = math.min(intent, pace) * math.clamp(1.5 - sweep, 0, 1)
+			if stepping then want = math.min(lead, want) end
 		end
 		local rate = if want < lead then 20 else 10
 		lead += (want - lead) * (1 - math.exp(-rate * math.min(dt, 0.05)))
@@ -92,7 +99,7 @@ function View.start(player: Player, world: Workspace, run: RunService, location:
 			air, descent, weight = air + dt, math.max(descent, -velocity.Y), 0
 		elseif ground then
 			if air >= 0.15 then
-				landing, weight = 0, math.clamp((descent - 18)/24, 0, 1)
+				landing, weight = 0, math.clamp((descent - SOFT_FALL_SPEED)/24, 0, 1)
 			end
 			air, descent = 0, 0
 		else

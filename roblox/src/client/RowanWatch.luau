@@ -55,7 +55,7 @@ function Watch.start(run: RunService, world: Workspace, details: {[string]: Mode
 	end
 	local function clearArt(s: any)
 		if s.art then s.art:Destroy() end
-		s.art,s.light,s.path = nil,nil,nil
+		s.art,s.light,s.path,s.follow = nil,nil,nil,nil
 	end
 	local function close()
 		local s = state
@@ -125,14 +125,27 @@ function Watch.start(run: RunService, world: Workspace, details: {[string]: Mode
 		if s.light and s.elapsed<=1.12 then s.light(s.elapsed,guiService.ReducedMotionEnabled) end
 		if s.path then
 			local here = c.here-s.center
-			local aim,distance = walk.aim(s.path,here)
+			local aim,distance,walked,gap = walk.aim(s.path,here)
+			s.follow(walked)
+			local heading = walk.bearing(c.view.CFrame,here,aim)
 			local label = if s.page=="out" then "Carpenter" else "Merlin"
-			s.card.layout(c.view,label.."  ·  "..distance.." studs","",walk.bearing(c.view.CFrame,here,aim))
+			local goal = if s.waiting>0 then "Timber Camp" else label.." · "..distance.." studs"
+			local cue = if s.waiting>0 then "Wait by the bench" else walk.direction(heading,gap)
+			s.card.layout(c.view,goal,cue,heading)
 		else
 			if s.page=="timber" or s.page=="warehouse" then
 				s.title,s.line=walk.read(c.snap,c.village,buildings,s.page)
 			end
-			s.card.layout(c.view,s.title,s.line)
+			local target
+			if s.page=="ask" or s.page=="hint" then
+				target = s.blade.Parent:FindFirstChild("Runner")
+			elseif s.page=="spell" or s.page=="found" then
+				target = s.blade
+			elseif s.page=="wizard" then
+				target = c.merlin.Parent
+			end
+			local cue = if target and target:IsA("BasePart") then walk.look(c.view,target.CFrame.Position) else nil
+			s.card.layout(c.view,cue or s.title,s.line)
 		end
 	end
 	local function speak(s: any,page: string,c: any)
@@ -142,24 +155,24 @@ function Watch.start(run: RunService, world: Workspace, details: {[string]: Mode
 		local serial = s.serial
 		local heading,line,a,b,first,second
 		if page=="desk" then
-			heading,line = "Steward Rowan","Arthur needs his saw to mend a roof. Merlin says it walked away. Check the carpenter’s hands."
+			heading,line = "Steward Rowan","“Arthur’s roof leaks. His saw’s gone. Merlin swears it walked off.” Find the carpenter in the green cap."
 			a,b,first,second = "Find the saw","Read ledger","out","timber"
 		elseif page=="timber" or page=="warehouse" then
 			a,b = if page=="timber" then "Warehouse" else "Timber Camp","Find Merlin"
 			first,second = if page=="timber" then "warehouse" else "timber","short"
 		elseif page=="out" or page=="back" or page=="short" then
 			s.path = if page=="out" then walk.stops elseif page=="back" then walk.home else walk.direct
-			s.art = marks.trail(s.home,s.center,s.path)
+			s.art,s.follow = marks.trail(s.home,s.center,s.path)
 		elseif page=="ask" or page=="hint" then
 			heading = "The king’s saw"
 			line = if page=="ask" then "Which tool is the carpenter in the green cap holding?"
 				else "Arthur’s saw has a frame. This tool shaves thin curls."
 			a,b,first,second = "A saw","A plane","hint","spell"
 		elseif page=="spell" then
-			heading,line = "The plane","Try Merlin’s spell on the rack behind the bench."
+			heading,line = "The plane","“You’re right. That’s a plane.” Cast True Sight on the rack."
 			a,first = "Cast True Sight","found"
 		elseif page=="found" then
-			heading,line = "The king’s saw","There it is! The gold sun is Merlin’s mark. Let’s ask him."
+			heading,line = "The king’s saw","“That gold sun is Merlin’s mark. Why hide a saw?”"
 			a,first = "Find Merlin","back"
 			s.art,s.light = marks.reveal(s.blade.Parent,s.blade)
 		elseif page=="missing" then
@@ -243,6 +256,8 @@ function Watch.start(run: RunService, world: Workspace, details: {[string]: Mode
 			s.blade = bladeAt(c.home)
 			if s.blade then speak(s,"ask",c)
 			elseif s.waiting>2 then speak(s,"missing",c) end
+		elseif s.page=="out" then
+			s.waiting = 0
 		elseif (s.page=="back" or s.page=="short") and atMerlin(c) then
 			speak(s,"wizard",c)
 		end

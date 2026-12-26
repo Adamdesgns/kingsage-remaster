@@ -45,6 +45,9 @@ function Card.new(parent: ScreenGui, close: ()->())
 	rule.Color,rule.Transparency,rule.Parent = gold,.45,card
 	local caption = text(card,"Speaker",14,gold)
 	caption.Position,caption.Size = UDim2.fromOffset(12,0),UDim2.new(1,-77,0,44)
+	local direction = text(card,"Direction",14,page)
+	direction.Position,direction.Size = UDim2.fromOffset(44,25),UDim2.new(1,-106,0,21)
+	direction.Font = Enum.Font.GothamBold
 	local body = text(card,"Line",14,page)
 	body.Position = UDim2.fromOffset(12,42)
 	local cancel = text(card,"Leave",13,page,true)
@@ -75,7 +78,7 @@ function Card.new(parent: ScreenGui, close: ()->())
 		if first then first:Destroy(); first=nil end
 		if second then second:Destroy(); second=nil end
 		if look then look:Destroy(); look=nil end
-		travel,dial.Visible,folded = walking,walking,false
+		travel,dial.Visible,direction.Visible,folded = walking,walking,walking,false
 		body.Visible,answers.Visible = not walking,a~=nil
 		if a then first = add(answers,"Choose",a,pine,function() act(1) end) end
 		if b then second = add(answers,"Other",b,Color3.fromRGB(64,63,63),function() act(2) end) end
@@ -93,7 +96,7 @@ function Card.new(parent: ScreenGui, close: ()->())
 		local room = camera.ViewportSize-a-b
 		local split = look~=nil and room.Y >= 400 and room.Y > room.X
 		local narrow = room.Y < 412 and room.X >= (if look then 448 else 520)
-		local limit = if travel then 266 elseif narrow then math.floor(room.X*(if look then .42 else .46)) else 352
+		local limit = if travel then 292 elseif narrow then math.floor(room.X*(if look then .42 else .46)) else 352
 		local width = math.max(1, math.min(math.floor(room.X)-16, limit))
 		local high = if travel then 50 elseif folded then 44 elseif split then 86 elseif look then 166 elseif width<302 then 188 else 174
 		local left = if narrow and not travel then 8 else math.floor((room.X-width)/2)
@@ -107,9 +110,10 @@ function Card.new(parent: ScreenGui, close: ()->())
 		if look then look.Text = if folded then "Back" else "Look" end
 		caption.TextSize = if look and width<228 then 12 else 14
 		if caption.Text ~= title then caption.Text = title end
-		if body.Text ~= line then body.Text = line end
+		local message = if travel then direction else body
+		if message.Text ~= line then message.Text = line end
 		caption.Position = UDim2.fromOffset(if travel then 44 else 12,if travel then 3 else 0)
-		caption.Size = UDim2.new(1,if travel then -106 elseif look then -136 else -77,0,44)
+		caption.Size = UDim2.new(1,if travel then -106 elseif look then -136 else -77,0,if travel then 21 else 44)
 		if heading then dial.Rotation = heading end
 		body.Size = UDim2.new(1,-24,0,if separate then high-48 else math.max(0,high-102))
 		if first then

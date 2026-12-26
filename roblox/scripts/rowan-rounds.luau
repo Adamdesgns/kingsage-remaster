@@ -22,6 +22,17 @@ return function(t: any)
 	assert(path.bearing(cf(),v(),v(5,0,0))==90)
 	assert(path.bearing(cf(),v(),v(-5,0,0))==-90)
 	assert(math.abs(path.bearing(r.CFrame.lookAt(v(),v(-2,0,0)),v(),north)-90)<.01)
+	-- Correct the view only with words. A target just outside a portrait
+	-- frame can be visible without a turn when the phone rotates.
+	local sight = {CFrame=cf(), FieldOfView=70, ViewportSize=r.Vector2.new(320,568)}
+	assert(path.look(sight,v(5,0,-10))=="Look right")
+	assert(path.look(sight,v(-5,0,-10))=="Look left")
+	assert(path.look(sight,v(0,8,-10))=="Look up" and path.look(sight,v(0,-8,-10))=="Look down")
+	assert(path.look(sight,v(0,0,10))=="Turn around")
+	sight.ViewportSize=r.Vector2.new(568,320)
+	assert(path.look(sight,v(5,0,-10))==nil)
+	assert(path.direction(0,8)=="Rejoin the trail" and path.direction(90,8)=="Trail on right")
+	assert(path.direction(90,0)=="Turn right" and path.direction(-165,0)=="Turn around")
 	local origin = v(805,0,604)
 	local stock = {wood=90,stone=60,iron=3}
 	local village = {id="home",kingdomId="ours",buildings={timber=1,warehouse=1},resources=stock}
@@ -123,6 +134,78 @@ return function(t: any)
 	for _,door in doors do assert(door.Enabled); door.Triggered:fire() end
 	for _,fn in queued do fn() end
 	assert(t.charged()==0 and #queued==3,"A pending door charge survived the walk")
+	-- Approach along the route, step across it and double back. A
+	-- choice of camera or path cannot change or complete the lesson.
+	do
+		local camera = world.CurrentCamera
+		local start = camera.CFrame
+		walkToDesk()
+		press("Choose")
+		local trail = check("SunTrail")
+		local function tally()
+			local bright, quiet, count = 0,0,0
+			for _,part in trail:GetDescendants() do
+				if part.Name=="Guide" then
+					assert(part.Anchored and not part.CanCollide and not part.CanQuery and not part.CanTouch)
+					if part.Material==r.Enum.Material.Metal then quiet+=1
+					elseif part.Color==r.Color3.fromRGB(255,242,189) then bright+=1 end
+					count+=1
+				end
+			end
+			assert(count>24 and bright==2,"one bright fork should mark the next step")
+			return quiet
+		end
+		assert(tally()==0)
+		assert(card("Direction").Text=="Turn left")
+		assert(card("Speaker").Size.Y.Offset>=19 and card("Direction").Size.Y.Offset>=19)
+		assert(card("Direction").TextSize>=14 and card("Leave").Size.Y.Offset>=44)
+		local function face(pos,direction)
+			local view=r.CFrame.lookAt(pos,pos+direction)
+			camera.CFrame=view
+			tick()
+			assert(camera.CFrame==view)
+		end
+		local point=origin+v(0,4,115)
+		tick(0,115)
+		face(point,north)
+		assert(tally()>=6 and card("Direction").Text=="Follow the gold")
+		face(point,-north)
+		assert(card("Direction").Text=="Turn around")
+		tick(12,111)
+		face(point,north)
+		assert(card("Direction").Text=="Trail on left")
+		tick(15.6,133.4)
+		assert(tally()==0 and trail==find("SunTrail"))
+		local bench = origin+v(-41,4,62.8)
+		tick(-41,62.8)
+		face(bench,v(7,0,0))
+		assert(card("Speaker").Text=="Turn around" and card("Other").Text=="A plane")
+		assert(not card("Direction").Visible and not card("Bearing").Visible)
+		face(bench,north)
+		assert(card("Speaker").Text=="Look left")
+		face(bench,-north)
+		assert(card("Speaker").Text=="Look right")
+		face(bench,check("Runner").CFrame.Position-bench)
+		assert(card("Speaker").Text=="The king’s saw")
+		press("Other")
+		face(bench,v(7,0,0))
+		assert(card("Speaker").Text=="Turn around")
+		press("Choose")
+		face(bench,blade.CFrame.Position-bench)
+		assert(card("Speaker").Text=="The king’s saw")
+		press("Choose")
+		tick(4,74)
+		local at = origin+v(4,4,74)
+		face(at,at-merlin.Parent.Position)
+		assert(card("Speaker").Text=="Turn around" and card("Choose").Text=="Learn magic")
+		face(at,merlin.Parent.Position-at)
+		assert(card("Speaker").Text=="Merlin")
+		press("Leave")
+		closed()
+		assert(t.charged()==0)
+		camera.CFrame=start
+		print("PASS  reversible paving, detour, rear approach, hand, rack and Merlin cues, no camera or order writes")
+	end
 	-- Third-person camera at the endpoint, angled down at the avatar.
 	-- Project the real plane, workman's eyes and blade against live GUI
 	-- rectangles. A collision-free street alone does not prove visibility.
@@ -322,7 +405,12 @@ return function(t: any)
 	press("Choose")
 	tick(-41,62.8)
 	assert(card("Bearing").Visible)
-	for _=1,28 do tick() end
+	for _=1,19 do tick() end
+	tick(-24.4,69.5)
+	tick(-41,62.8)
+	for _=1,10 do tick() end
+	assert(card("Bearing").Visible and card("Direction").Text=="Wait by the bench","A previous visit used up the wait")
+	for _=1,18 do tick() end
 	assert(card("Speaker").Text=="The empty bench")
 	press("Choose")
 	tick(4,74)
