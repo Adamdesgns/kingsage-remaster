@@ -206,6 +206,51 @@ local replacement = world.PaddockHerd
 home.horses = 85
 herd.update(snapshot)
 assert(world.PaddockHerd == replacement and replacement ~= owner)
+
+-- An arrival or departure can cross the twelve-horse display threshold.
+-- Compare every surviving joint at the same instant, both while grazing
+-- and halfway through the next walk. Check the new folder before a frame
+-- can hide a bad initial pose, including when reduced motion freezes it.
+local function resize(total, displayed, frozen)
+	local prior, beforeResize = table.clone(frames), calls
+	prefs.ReducedMotionEnabled = frozen
+	home.horses = total
+	herd.update(snapshot)
+	assert(#world.PaddockHerd:GetChildren() == displayed * 10 and calls == beforeResize)
+	heartbeat(0)
+	assert(calls == beforeResize + (if frozen then 0 else 1))
+	prefs.ReducedMotionEnabled = false
+	if frozen then heartbeat(0) end
+	local drift, tilt = 0, 0
+	assert(#parts == displayed * 10)
+	-- This BulkMoveTo stub records poses without overwriting the initial CFrames.
+	for i = 1, math.min(#prior, #parts) do
+		for _, pose in {parts[i].CFrame, frames[i]} do
+			drift = math.max(drift, (pose.Position - prior[i].Position).Magnitude)
+			tilt = math.max(tilt, 1 - pose.UpVector:Dot(prior[i].UpVector), 1 - pose.LookVector:Dot(prior[i].LookVector))
+		end
+	end
+	for i = #prior + 1, #parts do assert(frames[i] == initial[i], "vacated stall retained its clock") end
+	print(("Herd resize  %d to %d, worst jump %.5f studs"):format(#prior/10, displayed, drift))
+	assert(drift < 0.001 and tilt < 0.00001, "count change restarted a surviving horse")
+end
+resize(84, 7, false)
+heartbeat(2.95)
+local stepping = false
+for i, pose in frames do
+	if legs[i] and box(pose, sizes[i]).Y > 0.08 then stepping = true end
+end
+assert(stepping, "test must interrupt an airborne hoof")
+resize(85, 8, false)
+resize(12, 1, true)
+
+-- Even a matching capital ID and location in another world start fresh.
+snapshot.world.id = "new-valley"
+home.horses = 96
+herd.update(snapshot)
+heartbeat(0)
+for i, pose in initial do assert(frames[i] == pose, "another world inherited grazing clocks") end
+print("PASS  surviving horses keep their pose through growth, departure and reduced motion, fresh world resets")
 home.horses = 12
 herd.update(snapshot)
 heartbeat(0.1)

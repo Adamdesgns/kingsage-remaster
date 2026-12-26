@@ -8,6 +8,12 @@ Guest.ink = {
 	anonymous = true, hidden = true, vacated = true,
 }
 
+local notes: { [string]: string } = {
+	bridge = "Lost crossing", choose = "Two marks", elin = "Seat taken", merlin = "A witness",
+	rhys = "An invitation", private = "Blank card", named = "Signed card", hidden = "Folded card",
+	done = "Rhys’s oar",
+}
+
 function Guest.begin()
 	local step = "bridge"
 	local function choose(id: string): boolean
@@ -43,7 +49,7 @@ function Guest.begin()
 		if step == "bridge" then
 			action("trace", "Cast Trace")
 		elseif step == "choose" then
-			line = "Two stones bear the marks of Elin and Rhys. Elin rides with the twelve. Merlin watched from the bank."
+			line = "Elin carved a gate. Rhys carved an oar. Elin rides with the twelve. Merlin watched from the bank."
 			prompt = "Who helped build the bridge and has no seat among the twelve?"
 			action("elin", "Elin")
 			action("merlin", "Merlin")
@@ -51,10 +57,10 @@ function Guest.begin()
 		elseif step == "elin" or step == "merlin" then
 			line = if step == "elin" then "Elin laid a stone, but her sword already has a place at the table."
 				else "“I remember every stone,” says Merlin. “I carried none of them.”"
-			prompt = "Read the two marks again."
+			prompt = "Which maker has no seat among the twelve?"
 			action("reconsider", "Try again")
 		elseif step == "rhys" then
-			line = "Rhys set the first stone. His oar rests beside the door. Arthur pulls the chair out for him."
+			line = "Rhys set the first stone. Arthur pulls out the chair with the crossed oars."
 			prompt = "“Will you sit with us, ferryman?”"
 			action("welcome", "Take the seat")
 		elseif step == "private" then
@@ -72,12 +78,12 @@ function Guest.begin()
 			action("closeHall", "End supper")
 		else
 			line = "The chair stands empty. Tomorrow the first cart will cross the river on Rhys’s stone."
-			prompt = "The place was his for one evening. The bridge belongs to everyone."
+			prompt = "At Saltmarsh, find the notched oar by the empty chair. Choose “Read the carving”."
 			action("again", "Start over")
 		end
 		action("book", "Back to book")
 		return {
-			heading = "The Guest at the Bridge", line = line, prompt = prompt, actions = actions,
+			heading = "The Guest at the Bridge", line = line, prompt = prompt, note = notes[step], actions = actions,
 			stage = step, canPick = step == "choose" or step == "private",
 		}
 	end

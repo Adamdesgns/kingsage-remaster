@@ -4,6 +4,7 @@
 local fs, r = require("@lune/fs"), require("@lune/roblox")
 local scene, handlers = require("./book-instance")("SupperScene")
 local memory = require("../src/client/SupperMemory")
+local guest = require("../src/client/GuestMemory")
 
 local function pageFrame(width: number)
 	local frame = r.Instance.new("Frame")
@@ -27,7 +28,8 @@ local function project(root, width)
 		assert(cx - dx >= -0.01 and cy - dy >= -0.01 and cx + dx <= width + 0.01 and cy + dy <= 142.01,
 			string.format("%s clipped at %d", node.Name, width))
 		groups[node.Name] = groups[node.Name] or {}
-		table.insert(groups[node.Name], { l = cx - dx, r = cx + dx, t = cy - dy, b = cy + dy, x = cx, y = cy })
+		table.insert(groups[node.Name], { l = cx - dx, r = cx + dx, t = cy - dy, b = cy + dy, x = cx, y = cy,
+			angle = angle, height = nh, text = if node:IsA("TextLabel") then node.Text else nil })
 		count += 1
 		for _, child in node:GetChildren() do
 			if child:IsA("GuiObject") then visit(child, left, top, nw, nh) end
@@ -36,6 +38,49 @@ local function project(root, width)
 	visit(root, 0, 0, width, 142)
 	assert(count < 200, "picture exceeds its frame budget")
 	return groups
+end
+
+-- Council writes the note directly to a TextLabel. Exercise each
+-- branch, including the unsigned supper and the withdrawn signature.
+local guestBook = guest.begin()
+local function guestPage()
+	local page = guestBook.page()
+	assert(type(page.note) == "string" and #page.note > 0, "missing guest note on " .. page.stage)
+	return page
+end
+assert(guestPage().stage == "bridge" and guestBook.choose("trace"))
+local invitations = guestPage()
+local actions = invitations.actions
+assert(invitations.line:find("gate") and invitations.line:find("oar"))
+
+local function bridgeAt(frame, width)
+	for _, stage in { "bridge", "choose", "elin", "merlin" } do
+		scene.mount(frame, "guest", stage, nil)
+		local g = project(frame.SupperScene, width)
+		assert(#g.Stone == 8 and #g.Pier == 2 and g.River)
+		if stage == "bridge" then
+			assert(not g.Mark and not g.Maker)
+		else
+			assert(#g.Mark == 2 and #g.Maker == 2 and g.Oar and g.Gate)
+			for i = 1, 2 do
+				assert(g.Maker[i].t > g.Mark[i].b and g.Maker[i].x == g.Mark[i].x)
+			end
+			for _, mark in g.Mark do
+				local bearing = 0
+				for _, stone in g.Stone do
+					if stone.l <= mark.l and stone.r >= mark.r and stone.t <= mark.t and stone.b >= mark.b then
+						bearing += 1
+					end
+				end
+				assert(bearing == 1, "a maker’s mark sits on a mortar joint")
+			end
+			assert(g.Maker[1].x < g.Maker[2].x and g.Maker[1].text == actions[1].text
+				and g.Maker[2].text == actions[3].text, "the names run opposite to the invitations")
+			assert(g.Gate[1].x == g.Mark[1].x and g.Oar[1].x == g.Mark[2].x, "the symbols identify the wrong makers")
+			assert(g.Pier[1].r < g.Maker[1].l and g.Pier[2].l > g.Maker[2].r, "the names cover the masonry")
+			assert(math.abs(g.Maker[1].x - g.Maker[2].x) >= 55)
+		end
+	end
 end
 
 local function test(width: number)
@@ -80,24 +125,21 @@ local function test(width: number)
 		end
 		return g.Wax[1].t
 	end
-	for _, stage in { "bridge", "choose", "elin", "merlin" } do
-		scene.mount(frame, "guest", stage, nil)
-		local g = project(frame.SupperScene, width)
-		assert(#g.Stone == 8 and #g.Pier == 2 and g.River)
-		if stage == "bridge" then
-			assert(not g.Mark and not g.Maker)
-		else
-			assert(#g.Mark == 2 and #g.Maker == 2 and g.Oar and g.Gate)
-			for i = 1, 2 do
-				assert(g.Maker[i].t > g.Mark[i].b and g.Maker[i].x == g.Mark[i].x)
-			end
-			assert(math.abs(g.Maker[1].x - g.Maker[2].x) >= 55)
-		end
-	end
+	bridgeAt(frame, width)
 	for _, stage in { "rhys", "private", "named", "hidden", "done" } do
 		scene.mount(frame, "guest", stage, nil)
 		local g = project(frame.SupperScene, width)
 		assert(not g.Crown and #g.Oar == 2 and #g.Blade == 2 and not g.Orders)
+		for i, shaft in g.Oar do
+			local blade = g.Blade[i]
+			local x, y = blade.x - shaft.x, blade.y - shaft.y
+			local u, v = math.sin(shaft.angle), math.cos(shaft.angle)
+			local along = y * v - x * u
+			assert(blade.angle == shaft.angle and math.abs(x * v + y * u) < 0.5,
+				"an oar blade sits across the wrong shaft")
+			assert(along - blade.height / 2 < shaft.height / 2 and along + blade.height / 2 > shaft.height / 2,
+				"the blade must cover the end of the shaft")
+		end
 		assert((g.GuestName ~= nil) == (stage == "named"))
 		assert((g.Closed ~= nil) == (stage == "hidden"))
 		assert((g.GuestCard ~= nil) == (stage == "private" or stage == "named" or stage == "hidden"))
@@ -122,6 +164,23 @@ for _, width in { 268, 292, 338, 432 } do
 	test(width)
 	print("PASS  " .. width .. "px empty chair, untouched meal, seal, spent candle, both standards and rewind")
 end
+
+for _, width in { 176, 212, 245 } do
+	local frame = pageFrame(width)
+	bridgeAt(frame, width)
+	frame:Destroy()
+end
+for _, id in { "elin", "reconsider", "merlin", "reconsider", "rhys", "welcome", "sign",
+	"hideName", "closeHall", "again", "trace", "rhys", "welcome", "closeHall" } do
+	assert(guestBook.choose(id))
+	guestPage()
+end
+local final = guestPage()
+assert(final.prompt:find("Read the carving", 1, true) and final.prompt:find("Saltmarsh")
+	and final.prompt:find("oar") and final.prompt:find("chair"), "missing direction to the public oar")
+assert(guestBook.choose("again") and guestBook.page().stage == "bridge")
+
+print("PASS  seven bridge widths, invitation order, individual stones, crossed oars and the Saltmarsh clue")
 
 local marks = {
 	'<svg xmlns="http://www.w3.org/2000/svg" width="1248" height="746" viewBox="0 0 624 373">',

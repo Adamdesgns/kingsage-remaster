@@ -63,6 +63,13 @@ local function supported(trunk, slopes)
 		local localPoint = leaf.CFrame:PointToObjectSpace(centre)
 		assert((localPoint / (leaf.Size / 2)).Magnitude < 1, "crown lobes separated")
 	end
+	-- Corner projections from the requested dimensions can hide sky
+	-- between the real round lobes. Require a continuous crown at distance.
+	local function radius(p)
+		return math.min(p.Size.X, p.Size.Y, p.Size.Z) / 2
+	end
+	local seam = radius(pair[1]) + radius(pair[2]) - (pair[1].CFrame.Position - pair[2].CFrame.Position).Magnitude
+	assert(seam > 2, "pinched hill crown, overlap " .. tostring(seam))
 	assert(attached, "crown detached from trunk")
 end
 

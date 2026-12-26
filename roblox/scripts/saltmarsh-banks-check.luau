@@ -91,6 +91,105 @@ end
 assert(#rocks >= 12 and #trunks >= 6)
 print(string.format("PASS  %d bank pieces, %d grounded rocks, %d rooted trees, clear bridge and landing", #all, #rocks, #trunks))
 
+-- A ball cannot stretch along its longest axis. Trace solid contact
+-- back to a planted trunk, including the narrow pair over the lookout.
+local function radius(p)
+	return math.min(p.Size.X, p.Size.Y, p.Size.Z) / 2
+end
+local attached = {}
+for _, trunk in trunks do
+	local tip = trunk.CFrame:PointToWorldSpace(v(trunk.Size.X/2, 0, 0))
+	local found = false
+	for _, leaf in crowns do
+		if (leaf.CFrame.Position - tip).Magnitude < radius(leaf) - 1 then
+			attached[leaf], found = true, true
+		end
+	end
+	assert(found, "bare trunk on the bank")
+end
+local function join()
+	local changed = false
+	for _, a in crowns do
+		if attached[a] then continue end
+		for b in attached do
+			if (a.CFrame.Position - b.CFrame.Position).Magnitude < radius(a) + radius(b) - 1 then
+				attached[a], changed = true, true
+				break
+			end
+		end
+	end
+	return changed
+end
+while join() do end
+assert(#crowns == 20)
+for _, leaf in crowns do
+	assert(attached[leaf], "detached alder at " .. tostring(crossing:PointToObjectSpace(leaf.CFrame.Position)))
+end
+print("PASS  twenty solid bank crowns, each rooted with more than one stud of contact")
+
+do
+	-- A visible trail should run uninterrupted from the worn road, past the
+	-- front of the seat and onto the boardwalk. Test both edges of a boot.
+	local tracks, arcs = {}, {}
+	for _, p in all do
+		if p.Name == "FerryTrack" then table.insert(tracks, p) end
+		if p.Name == "TideLine" then table.insert(arcs, p) end
+	end
+	assert(#tracks == 2 and #arcs == 4)
+	local road = world.SaltmarshCauseway
+	local boards = road.SaltmarshLanding.LandingBoards
+	local function onTop(p, point)
+		local q = p.CFrame:PointToObjectSpace(point)
+		return math.abs(q.X) <= p.Size.X/2 and math.abs(q.Z) <= p.Size.Z/2
+	end
+	for i=0,60 do
+		local a, b = v(7.5,0,-43.3), v(12.6,0,-41.25)
+		if i > 30 then a, b = b, v(20,0,-34.65) end
+		local middle = a:Lerp(b, (if i > 30 then i-30 else i) / 30)
+		for _, side in {-0.64,0,0.64} do
+			local point = crossing:PointToWorldSpace(middle + (b-a).Unit:Cross(v(0,1,0))*side)
+			local visible = onTop(boards, point)
+			for _, track in tracks do
+				local level = track.CFrame.Y + track.Size.Y/2 - crossing.Y
+				assert(level > 0.01 and level < 0.06 and not track.CanQuery and not track.CanCollide)
+				if onTop(track, point) then visible = true end
+			end
+			assert(visible, "gap in the worn path at " .. tostring(middle))
+			if i == 60 then assert(onTop(boards,point), "track ends short of the boards") end
+		end
+	end
+	-- Sample along the crown of each bar. The edge must meet water on one
+	-- side and run into solid ground on the other, without a floating lip.
+	local function wet(at)
+		for _, p in road:GetChildren() do
+			if p.Name ~= "Shallows" then continue end
+			local q = p.CFrame:PointToObjectSpace(at)
+			if p.Shape == r.Enum.PartType.Block then
+				if math.abs(q.Y) <= p.Size.Y/2 and math.abs(q.Z) <= p.Size.Z/2 then return true end
+			elseif q.Y*q.Y + q.Z*q.Z < (p.Size.Y/2)^2 then return true end
+		end
+		return false
+	end
+	for _, bar in arcs do
+		local size = bar.Size
+		assert(bar.Shape == r.Enum.PartType.Cylinder and size.Y == size.Z and bar.CFrame.XVector.Y > 0.99)
+		local shore, dry, buried = 0, 0, 0
+		for i = -100,100 do
+			local point = bar.CFrame:PointToWorldSpace(v(size.X/2, 0, i*size.Z/200))
+			local y = point.Y - crossing.Y
+			assert(y < 0.225 and y < size.X, "high ledge over the path")
+			if y < 0 then buried += 1
+			elseif wet(point) then
+				assert(y > 0.105, "edge cuts through the middle of the bar")
+				shore += 1
+			else dry += 1 end
+		end
+		assert(shore > 9 and dry > 9 and buried > 9, "shoreline missing one side")
+	end
+	print("PASS  183 footpath samples from the cart track to the boardwalk, four pitched bars at the waterline")
+
+end
+
 -- Each walking-height approach must see a varied canopy over the horizon
 -- while the central 50 studs remain an uninterrupted view down the road.
 for i, view in {

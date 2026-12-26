@@ -157,7 +157,7 @@ local function tick(dt: number)
 	workspace:BulkMoveTo(parts, frames, Enum.BulkMoveMode.FireCFrameChanged)
 end
 
-local function buildHerd(stable: CFrame, village: any, worldId: string?, count: number)
+local function buildHerd(stable: CFrame, village: any, worldId: string?, count: number, clocks: { number }?)
 	clearHerd()
 	if count <= 0 then
 		return
@@ -198,7 +198,7 @@ local function buildHerd(stable: CFrame, village: any, worldId: string?, count: 
 		local neck, tail = pieces.Neck, pieces.Tail
 		local horse: Horse = {
 			base = base, pieces = pieces, stops = stops,
-			interval = 5.38 + (index % 3) * 0.47, clock = (index-1) * 1.83,
+			interval = 5.38 + (index % 3) * 0.47, clock = (clocks and clocks[index]) or (index-1) * 1.83,
 			shoulder = neck.rest:PointToWorldSpace(v(0, -neck.size.Y/2, 0)),
 			poll = neck.rest:PointToWorldSpace(v(0, neck.size.Y/2, 0)),
 			dock = tail.rest * cf(0, tail.size.Y/2, 0),
@@ -252,11 +252,16 @@ function Paddock.update(snapshot: any)
 	local count = PaddockSpec.displayCount(tonumber(mine.horses))
 	local origin = CFrame.new(x * Config.TILE_STUDS, 0, y * Config.TILE_STUDS)
 	local stable = origin * CFrame.new(STABLE_AT) * CFrame.Angles(0, STABLE_YAW, 0)
-	if state.folder and state.folder.Parent == workspace and count == state.count and mine.id == state.villageId and myKingdomId == state.kingdomId
+	local clocks: { number }? = nil
+	if state.folder and state.folder.Parent == workspace and mine.id == state.villageId and myKingdomId == state.kingdomId
 		and snapshot.world.id == state.worldId and stable == state.stableCFrame then
-		return
+		if count == state.count then return end
+		-- Only the last stalls change. Carry the other horses' step and
+		-- grazing phases through the rebuild, never old parts or mesh offsets.
+		clocks = {}
+		for i = 1, math.min(count, state.count) do clocks[i] = state.horses[i].clock end
 	end
-	buildHerd(stable, mine, snapshot.world.id, count)
+	buildHerd(stable, mine, snapshot.world.id, count, clocks)
 end
 
 return Paddock

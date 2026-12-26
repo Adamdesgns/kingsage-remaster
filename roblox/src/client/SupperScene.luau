@@ -114,7 +114,7 @@ local function chair(scene: Frame, guest: boolean)
 		-- A pair of crossed oars identifies the ferryman's place.
 		for _, angle in { -35, 35 } do
 			shape(back, "Oar", 0.5, 0, 28, 4, 40, ivory, 2).Rotation = angle
-			shape(back, "Blade", 0.5, if angle < 0 then -10 else 10, 42, 9, 14, gold, 3).Rotation = angle
+			shape(back, "Blade", 0.5, if angle < 0 then 10 else -10, 42, 9, 14, gold, 3).Rotation = angle
 		end
 		return
 	end
@@ -221,7 +221,7 @@ local function bridge(scene: Frame, traced: boolean)
 		shape(scene, "Ripples", i / 9, 0, 122 + i % 3 * 6, 18, 2, rgb(146, 197, 184))
 	end
 	for _, side in { -1, 1 } do
-		local pier = shape(scene, "Pier", 0.5 + side * 0.31, 0, 96, 25, 41, shadow)
+		local pier = shape(scene, "Pier", 0.5 + side * 0.375, side * 6, 96, 25, 41, shadow)
 		shape(pier, "Cap", 0.5, 0, 3, 31, 7, brass)
 		for i = 1, 3 do shape(pier, "Block", 0.5, 0, 6 + i * 9, 23, 8, rgb(112, 113, 109)) end
 	end
@@ -231,12 +231,15 @@ local function bridge(scene: Frame, traced: boolean)
 		shape(stone, "Edge", 0.5, 0, 2, 0, 4, ivory).Size = UDim2.new(1, 0, 0, 4)
 	end
 	if not traced then return end
-	for index, name in { "Rhys", "Elin" } do
-		local x = if index == 1 then 0.375 else 0.625
-		local mark = shape(scene, "Mark", x, 0, 75, 24, 20, gold, 3)
-		if index == 1 then
-			shape(mark, "Oar", 0.5, 0, 10, 3, 17, oak).Rotation = 40
-			shape(mark, "Blade", 0.5, -4, 14, 6, 7, oak, 2).Rotation = 40
+	-- The gate and oar belong on individual stones. Keep their order
+	-- consistent with the invitations in the footer and the spoken clue.
+	for index, name in { "Elin", "Rhys" } do
+		local stone = if index == 1 then 3 else 6
+		local x = (stone - 0.5) / 8
+		local mark = shape(scene, "Mark", x, 0, 75, 20, 18, gold, 3)
+		if name == "Rhys" then
+			shape(mark, "Oar", 0.5, 0, 9, 3, 15, oak).Rotation = 40
+			shape(mark, "Blade", 0.5, -4, 13, 6, 7, oak, 2).Rotation = 40
 		else
 			shape(mark, "Gate", 0.5, 0, 6, 14, 3, oak)
 			for _, dx in { -5, 5 } do shape(mark, "Post", 0.5, dx, 11, 3, 11, oak) end
@@ -246,7 +249,7 @@ local function bridge(scene: Frame, traced: boolean)
 		inscription.Font, inscription.TextColor3 = Enum.Font.GothamBold, ivory
 		inscription.BackgroundColor3, inscription.BorderSizePixel, inscription.ZIndex = shadow, 0, 7
 		inscription.AnchorPoint, inscription.Position = center, UDim2.new(x, 0, 0, 100)
-		inscription.Size, inscription.Parent = UDim2.fromOffset(55, 22), scene
+		inscription.Size, inscription.Parent = UDim2.fromOffset(50, 22), scene
 	end
 end
 

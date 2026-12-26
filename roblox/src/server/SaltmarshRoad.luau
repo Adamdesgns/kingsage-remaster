@@ -43,16 +43,26 @@ local function marsh(parent: Instance, crossing: CFrame)
 	pool(0, 0.04, 0, 182, 47, -0.09, Enum.PartType.Block)
 	pool(-90, 0.01, 0, 72, 72, 0, Enum.PartType.Cylinder)
 	pool(90, -0.02, 6, 61, 61, 0, Enum.PartType.Cylinder)
-	-- Trade two distant repetitions for detail near the chair. A short
-	-- clump frames the landing between the parapet and the boardwalk.
-	for _, offset in { {-104, 33, 12, 1}, {-40, 20, 12, 3}, {15, -21.5, 6, -0.12}, {111, -15.7, 12, 5} } do
-		local bank = crossing * CFrame.new(offset[1], 0, offset[2]) * CFrame.Angles(0, offset[4], 0)
-		add(parent, "SedgeBank", bank, Vector3.new(offset[3], 1.1, 6), P.moss, M.grass)
+	-- Buried low edge in the channel, high edge in the grass. Grow a
+	-- pair of tapering blades from the bank rather than standing boxes
+	-- on its rim. Vary their angle so each clump reads from both sides.
+	local function sedge(x: number, z: number, yaw: number, span: number, depth: number, height: number)
+		local bank = crossing * CFrame.new(x, 0.055, z) * CFrame.Angles(0, yaw, 0)
+		local mound = add(parent, "SedgeBank", bank, Vector3.new(span, 0.88, depth), P.moss, M.grass)
+		mound.Shape = Enum.PartType.Wedge
 		for side = -1, 1, 2 do
-			add(parent, "Reeds", bank * CFrame.new(side, 1.4, 0) * CFrame.Angles(0, 0, -side * 0.32),
-				Vector3.new(0.8, 3 + side * 0.6, 1.4), if side == 1 then P.crop else P.straw, M.grass)
+			local length = if side == 1 then height else height * 0.73
+			local root = bank * CFrame.new(side * 0.38, -0.12, 0.27) * CFrame.Angles(0, side * 0.43, -side * 0.39)
+			-- +Z is the broad end. Turn it down into the turf.
+			local reed = add(parent, "Reeds", root * CFrame.new(0, length/2, 0) * CFrame.Angles(math.pi/2, 0, 0),
+				Vector3.new(0.29, 1.14, length), if side == 1 then P.crop else P.straw, M.grass)
+			reed.Shape = Enum.PartType.Wedge
 		end
 	end
+	sedge(-104, 33, 0.56, 25, 9, 5.4)
+	sedge(-40, 20, 0.04, 26, 7, 4.1)
+	sedge(15, -21.5, math.pi + 0.16, 6.1, 6.8, 3.1)
+	sedge(111, -15.7, math.pi - 0.66, 23, 9.2, 5)
 	add(parent, "StoneCrossing", crossing, Vector3.new(20, 0.38, 64), P.cobbleLight, M.road)
 	for side = -1, 1, 2 do
 		local edge = crossing * CFrame.new(side * 9.2, 0, 0)

@@ -37,9 +37,12 @@ function Pennant.begin()
 		end
 		local line = "Arthur rides in blue. Elin wears red. Each has the same lance and a ribbon to catch."
 		local prompt = "Cast Slow Time and guide Arthur’s hand."
+		local marks = Pennant.ink.marks
+		local note = "Arthur starts on the left"
 		if stage == "start" then
 			action("slow", "Slow Time")
 		elseif stage == "marks" then
+			note = string.format("Red %ds   Silver %ds   Gold %ds", marks[1] // 1000, marks[2] // 1000, marks[3] // 1000)
 			line = "Three pennants mark the rail. Elin lowers her lance at silver. Arthur wants to try another mark."
 			prompt = "Where should Arthur lower his lance?"
 			action("early", "Red")
@@ -47,6 +50,7 @@ function Pennant.begin()
 			action("late", "Gold")
 		else
 			local points = Pennant.ink.outcomes[choice]
+			note = string.format("Lance lowered at %ds", marks[choice] // 1000)
 			local tied = points.west == points.east
 			local score = string.format("Arthur %d   ·   Elin %d", points.west, points.east)
 			if stage == "contact" then
@@ -68,7 +72,7 @@ function Pennant.begin()
 		end
 		action("book", if stage == "marks" then "Book" else "Back to book")
 		return {
-			heading = "The Silver Pennant", line = line, prompt = prompt, actions = actions,
+			heading = "The Silver Pennant", note = note, line = line, prompt = prompt, actions = actions,
 			stage = stage, choice = choice, canPick = stage == "marks",
 			hit = choice > 0 and Pennant.ink.outcomes[choice].west == 1,
 		}

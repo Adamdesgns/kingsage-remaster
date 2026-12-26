@@ -134,22 +134,58 @@ function Banks.build(crossing: CFrame, wilderness: Instance): (number, number) -
 			root * cf(0, height / 2, 0) * turn(0, 0, math.pi/2), group, Style.PALETTE.timberDark, Enum.Material.Wood)
 		trunk.Shape = Enum.PartType.Cylinder
 		place(trunk, true)
-		local function crown(x: number, y: number, size: Vector3, shade: Color3)
-			local leaves = Style.part("BankCrown", size,
-				root * cf(x, height + y, 0) * turn(0, lean * 0.23, -lean * 0.06), group, shade, Enum.Material.Grass)
+		local function crown(x: number, y: number, z: number, diameter: number, shade: Color3)
+			local leaves = Style.part("BankCrown", v(diameter, diameter, diameter),
+				root * cf(x, height + y, z), group, shade, Enum.Material.Grass)
 			leaves.Shape = Enum.PartType.Ball
 			place(leaves, false)
 		end
-		crown(0, 0, v(spread, 12, spread * 0.83), pine)
-		crown(lean, if broad then 5 else 7, v(spread * 0.76, if broad then 11 else 17, spread * 0.81), leaf)
-		if broad then crown(-lean * 1.5, 3, v(spread * 0.65, 10, spread * 0.66), willow) end
+		-- A round canopy gets its profile from the spacing of its lobes.
+		-- The sheltered side is lower and darker than the windblown tip.
+		if broad then
+			crown(0, 0, 0, math.min(15, spread * 0.96), pine)
+			crown(lean * 2.1, 4.8, -1.5, spread * 0.80, leaf)
+			crown(-lean * 1.7, 2.8, 1.6, spread * 0.63, willow)
+		else
+			crown(0, 0, 0, spread + 1.5, pine)
+			crown(lean * 1.9, 5.2, -0.6, spread * 0.89, leaf)
+		end
 	end
+	-- Sink most of each circular bar into the ground. A shallow pitch
+	-- leaves a narrow arc of dark soil that meets the grass flush, then
+	-- rises just above the water. The low shore stays walkable as before.
+	local function silt(x: number, edge: number, radius: number, shade: Color3)
+		local toward = if edge < 0 then 1 else -1
+		local pitch = -toward * 0.014
+		local at = crossing * cf(x, 0.21, edge) * turn(pitch, 0, math.pi/2) * cf(-0.14, 0, -toward * radius)
+		local part = Style.part("TideLine", v(0.28, radius*2, radius*2), at, group, shade, Enum.Material.Ground)
+		part.Shape = Enum.PartType.Cylinder
+		place(part, false)
+	end
+	silt(43, -15.25, 20, rgb(95, 101, 64))
+	silt(-38, -21.6, 24, rgb(99, 94, 68))
+	silt(54, 22.3, 24, rgb(97, 99, 64))
+	silt(-55, 13.8, 20, rgb(85, 93, 63))
+
+	-- Follow Rhys's feet from the rutted verge past his chair to the
+	-- landward end of the boards. Bed each end under its neighbour.
+	local function wear(a: Vector3, b: Vector3, width: number, level: number, colour: Color3)
+		local mid = (a + b) / 2
+		local at = crossing * CFrame.lookAt(mid, b) * cf(0, level, 0)
+		local part = Style.part("FerryTrack", v(width, 0.1, (b-a).Magnitude + 0.85), at, group, colour, Enum.Material.Ground)
+		place(part, false)
+	end
+	local chair = v(12.6, 0, -41.25)
+	wear(v(7.1, 0, -43.6), chair, 2.85, -0.021, rgb(120, 102, 73))
+	wear(chair, v(20.15, 0, -34.6), 2.5, -0.004, rgb(110, 97, 66))
 	local function rushes(x: number, z: number, yaw: number, scale: number)
 		local root = crossing * cf(x, 0, z) * turn(0, yaw, 0)
 		for i, tint in { fern, heath, Style.PALETTE.straw } do
-			local h = (if i == 2 then 3.6 else 2.25) * scale
-			local tuft = Style.part("BankRush", v(0.64 * scale, h, 1.45 * scale),
-				root * cf((i-2)*scale, 0, 0) * turn(0, 0, (2-i) * 0.35) * cf(0, h/2, 0), group, tint, Enum.Material.Grass)
+			local h = (if i == 2 then 3.6 else 2.7) * scale
+			local foot = root * cf((i-2)*0.46, -0.12, 0) * turn(0, 0.37*i, (2-i) * 0.41)
+			local tuft = Style.part("BankRush", v(0.25 * scale, 0.93 * scale, h),
+				foot * cf(0, h/2, 0) * turn(math.pi/2,0,0), group, tint, Enum.Material.Grass)
+			tuft.Shape = Enum.PartType.Wedge
 			place(tuft, false)
 		end
 	end
@@ -187,9 +223,7 @@ function Banks.build(crossing: CFrame, wilderness: Instance): (number, number) -
 	alder(shelf * cf(-6, 0, -1), 8, 20, -3, true)
 	alder(saddle * cf(-3, 0, 0), 7, 14, -2, true)
 	alder(bluff * cf(-1, 0, 2), 16, 10, -1.5, false)
-	rushes(57, 25, 0.4, 1.35)
-	rushes(36, -37, 1.04, 0.82)
-	rushes(-43, 27, -0.7, 1.2)
+	rushes(35, -18.4, -0.35, 0.78)
 	group:SetAttribute("VisualPartBudget", BUDGET)
 	group:SetAttribute("VisualPartCount", count)
 	group.Parent = wilderness

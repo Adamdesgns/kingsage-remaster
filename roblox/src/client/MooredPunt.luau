@@ -10,6 +10,27 @@ local function inert(part: Instance): boolean
 	return part:IsA("BasePart") and part.Anchored and not part.CanCollide and not part.CanTouch and not part.CanQuery
 end
 
+-- Smooth the change of support from one corner to the next over
+-- eight thousandths of a stud, avoiding a hard stop as the hull rolls.
+local function softAbs(x: number): number
+	return math.sqrt(x * x + 0.008^2)
+end
+
+-- Resolve the actual supporting sheet once per mount. The two
+-- outlying pools may stream in before the water under the boat.
+local function berth(road: Instance, base: CFrame): Part?
+	for _, child in road:GetChildren() do
+		if child.Name == "Shallows" and child:IsA("Part") and child.Shape == Enum.PartType.Block
+			and child.CFrame.XVector.Y > 0.999 then
+			local at = child.CFrame:PointToObjectSpace(base.Position)
+			if math.abs(at.Y) < child.Size.Y/2 and math.abs(at.Z) < child.Size.Z/2 then
+				return child
+			end
+		end
+	end
+	return nil
+end
+
 type Rig = {
 	landing: Instance, trim: Instance?, restore: () -> (), move: (Workspace, number) -> boolean,
 }
@@ -18,6 +39,11 @@ local function moor(landing: Instance, trim: Instance?): Rig?
 	local tie, pin, floor = landing:FindFirstChild("HempTurns"), landing:FindFirstChild("TiePin"), landing:FindFirstChild("PuntFloor")
 	if not (tie and tie:IsA("BasePart") and pin and pin:IsA("BasePart") and floor and floor:IsA("BasePart")) then return nil end
 	local anchor, base = tie.CFrame.Position, floor.CFrame
+	local road, half = landing.Parent, floor.Size / 2
+	if not road then return nil end
+	local sheet = berth(road, base)
+	if not sheet then return nil end
+	local water = sheet.CFrame.Y + sheet.Size.X/2 - base.Y
 	local parts: { BasePart }, lines: { BasePart } = {}, {}
 	local need: { [string]: number } = table.clone(count)
 	for _, part in landing:GetChildren() do
@@ -60,7 +86,7 @@ local function moor(landing: Instance, trim: Instance?): Rig?
 		end
 	end
 	local function float(world: Workspace, t: number): boolean
-		if tie.Parent ~= landing then return false end
+		if tie.Parent ~= landing or sheet.Parent ~= road then return false end
 		for i, part in parts do
 			if part.Parent ~= (if i <= hullCount or i > n then landing else trim) or not inert(part) then return false end
 		end
@@ -68,11 +94,18 @@ local function moor(landing: Instance, trim: Instance?): Rig?
 		-- of the current pivots around the tie pin instead of stretching it.
 		local phase = (t % 36) * (math.pi / 18)
 		local roll = 0.022 * math.sin(phase * 10) + 0.009 * math.sin(phase * 13)
-		local pitch = 0.009 * math.cos(phase * 7)
+		local pitch = 0.0045 * math.cos(phase * 7)
 		local yaw = 0.008 * math.sin(phase * 3)
 		local lift = 0.034 * math.sin(phase * 9)
+		-- The long axis has more leverage than the beam. Limit the
+		-- combined rise of the highest bottom corner so a whole end
+		-- never clears the water, even at the crest of the swell.
+		local tilt = turn(roll, 0, pitch)
+		local rise = softAbs(half.X * tilt.XVector.Y) + softAbs(half.Z * tilt.ZVector.Y)
+		local cap = water + half.Y * tilt.UpVector.Y - rise - 0.006
+		lift = (lift + cap - softAbs(lift - cap)) / 2
 		local root = base * cf(0, lift, 0) * cf(eye.X, 0, eye.Z) * turn(0, yaw, 0) * cf(-eye.X, 0, -eye.Z)
-			* turn(roll, 0, pitch)
+			* tilt
 		local tip = root:PointToWorldSpace(eye)
 		local d = (tip - anchor).Magnitude
 		if d >= l + r or d <= math.abs(l - r) then return false end

@@ -62,14 +62,20 @@ function Woodland.build(crossing: CFrame, wilderness: Instance): Model?
 		local trunk = Style.part("HillTrunk", v(tall + 1, width, width),
 			base * cf(0, (tall - 1) / 2, 0) * turn(0, 0, math.pi/2), grove, Style.PALETTE.timberDark, Enum.Material.Wood)
 		shape(trunk, Enum.PartType.Cylinder)
-		local function crown(shift: number, rise: number, size: Vector3, tone: Color3)
-			local leaves = Style.part("HillCrown", size, base * cf(shift, tall + rise, 0)
-				* turn(0, lean * 0.22, -lean * 0.05), trunk, tone, Enum.Material.Grass)
+		local function crown(shift: number, rise: number, depth: number, diameter: number, tone: Color3)
+			local leaves = Style.part("HillCrown", v(diameter, diameter, diameter),
+				base * cf(shift, tall + rise, depth), trunk, tone, Enum.Material.Grass)
 			shape(leaves, Enum.PartType.Ball)
 		end
-		crown(0, 0, v(spread, 12, spread * 0.88), if slender then olive else pine)
-		crown(lean, if slender then 7 else 5, v(spread * 0.81, if slender then 16 else 10, spread * 0.78),
-			if slender then willow else alder)
+		-- Leave a single silhouette against the sky. A taller requested Y
+		-- dimension alone cannot bridge a gap between round parts.
+		if slender then
+			crown(0, 0, 0, spread, olive)
+			crown(lean * 2, 5.6, 0.85, spread * 0.85, willow)
+		else
+			crown(0, 0, 0, spread * 0.81, pine)
+			crown(lean * 2, 4.6, -2, spread * 0.72, alder)
+		end
 	end
 
 	-- Above the gate road. The stand thins on the exposed upper ridge,

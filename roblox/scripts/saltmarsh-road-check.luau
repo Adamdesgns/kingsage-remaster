@@ -247,3 +247,32 @@ for _, item in folder:GetDescendants() do
 end
 assert(tufts == 4)
 print("PASS  two round ends, 233 wet channel samples and four tufts astride the shoreline")
+
+-- Each tapered blade must grow from a sloping hummock. Check the
+-- actual broad end of the wedge, not just the middle of its box.
+local reeds, fans = 0, {}
+for _, part in folder:GetDescendants() do
+	if part.Name ~= "Reeds" then continue end
+	assert(part.Shape == r.Enum.PartType.Wedge and part.CFrame.ZVector.Y < -0.76, "blunt or inverted rush")
+	local foot = part.CFrame:PointToWorldSpace(r.Vector3.new(0,0,part.Size.Z/2))
+	local tip = part.CFrame:PointToWorldSpace(r.Vector3.new(0,-part.Size.Y/2,-part.Size.Z/2))
+	local base
+	for _, bank in crossing.Parent:GetChildren() do
+		if bank.Name ~= "SedgeBank" then continue end
+		local p = bank.CFrame:PointToObjectSpace(foot)
+		if math.abs(p.X) < bank.Size.X/2 and math.abs(p.Z) < bank.Size.Z/2 then
+			assert(bank.Shape == r.Enum.PartType.Wedge)
+			assert(p.Y <= p.Z * bank.Size.Y / bank.Size.Z and p.Y > -bank.Size.Y/2, "rush clear of turf")
+			base = bank
+		end
+	end
+	assert(base and tip.Y - foot.Y > 1.5)
+	if fans[base] then assert((tip - fans[base]).Magnitude > 1.4, "two blades read as one") end
+	fans[base] = tip
+	reeds += 1
+end
+assert(reeds == 8)
+for _, bank in crossing.Parent:GetChildren() do
+	if bank.Name == "SedgeBank" then assert(fans[bank], "empty sedge bank") end
+end
+print("PASS  eight tapered rushes with buried roots and distinct tips on four banks")

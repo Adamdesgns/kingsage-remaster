@@ -230,6 +230,14 @@ end
 local objects = {}
 local function create(class: string, name: string?, parent: any?): any
 	local item: any = { ClassName = class, Name = name or class, Parent = parent, Destroying = signal(), AncestryChanged = signal(), Activated = signal() }
+	-- A plain table accepts a missing caption and silently deletes Text.
+	-- Exercise the first assignment on every real book label and button.
+	if class == "TextLabel" or class == "TextButton" then
+		setmetatable(item, { __newindex = function(self, key, value)
+			if key == "Text" then assert(type(value) == "string", "invalid Text for " .. self.Name) end
+			rawset(self, key, value)
+		end })
+	end
 	if class=="ProximityPrompt" then item.Triggered,item.PromptButtonHoldBegan=signal(),signal() end
 	function item:IsA(kind) return self.ClassName == kind or (kind == "BasePart" and self.ClassName == "Part") end
 	function item:GetAttribute(key) return self[key] end
@@ -977,9 +985,12 @@ do
 	assert(node("Heading").Text == "The Silver Pennant" and not find("early"))
 	press("slow")
 	for i, id in { "early", "silver", "late" } do
+		assert(node("FirstRide").Text == "Red 1s   Silver 2s   Gold 3s", "stale choice after rewind")
 		local old = node("silver")
 		press(id)
 		old.Activated:fire()
+		local choice = "Lance lowered at " .. i .. "s"
+		assert(node("FirstRide").Text == choice)
 		assert(node("Prompt").Text:find(if i == 2 then "Arthur 1" else "Arthur 0"))
 		assert(node("Prompt").Text:find("Elin 1") and find("Ribbon"))
 		assert(not find("watch"))
@@ -987,6 +998,7 @@ do
 		assert(not find("Ribbon") and node("Prompt").Text:find("7s"))
 		press("watch")
 		assert(find("Spectator") and not find("recover"))
+		assert(node("FirstRide").Text == choice, "spectator view lost the chosen mark")
 		press("returnPass")
 		press("rewindPass")
 		assert(not find("Ribbon") and find("Mark"))

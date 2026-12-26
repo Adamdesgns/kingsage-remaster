@@ -67,6 +67,23 @@ env.warn = function(msg) warnings += 1; print(msg) end
 local module = luau.load(fs.readFile("roblox/src/client/MooredPunt.luau"), {environment=env})()
 local stop = module.start(run, world, function() return enabled end)
 local pivot = bank.StoneCrossing.CFrame
+local water
+for _, part in bank:GetChildren() do
+	if part.Name == "Shallows" and part.Shape == r.Enum.PartType.Block then water = part end
+end
+assert(water and water.CFrame.XVector.Y > 0.999)
+local function checkDraught()
+	local half, at = floor.Size / 2, floor.CFrame
+	for _, x in {-half.X, half.X} do
+		for _, z in {-half.Z, half.Z} do
+			local keel = water.CFrame:PointToObjectSpace(at:PointToWorldSpace(r.Vector3.new(x, -half.Y, z)))
+			local deck = water.CFrame:PointToObjectSpace(at:PointToWorldSpace(r.Vector3.new(x, half.Y, z)))
+			assert(math.abs(keel.Y) < water.Size.Y/2 and math.abs(keel.Z) < water.Size.Z/2, "outside channel")
+			assert(keel.X < water.Size.X/2 - 0.004, "punt lifted clear of the water")
+			assert(deck.X > water.Size.X/2 + 0.004, "deck awash")
+		end
+	end
+end
 local peak, roll, prior = 0, 0, nil
 for k = 0, 720 do
 	time = 1_800_000_000 + k/20
@@ -77,6 +94,7 @@ for k = 0, 720 do
 	assert((point(a,1) - point(b,-1)).Magnitude < 0.004, "mooring parted")
 	assert(point(a,1).Y < (tie.CFrame.Y + pin.CFrame.Y) / 2 - 0.05)
 	local floorCF = floor.CFrame
+	checkDraught()
 	peak = math.max(peak, floorCF.Y - saved[floor].Y)
 	roll = math.max(roll, math.abs(floorCF.LookVector.Y))
 	if prior then assert((prior - pin.CFrame.Position).Magnitude < 0.03) end
@@ -95,6 +113,30 @@ for k = 0, 720 do
 end
 assert(peak > 0.03 and roll > 0.025 and warnings == 0)
 print("PASS  721 timestamped poses, tautness and sag, rigid hull, waterline and pier clearance")
+-- Losing only the water sheet should park the boat. If the surface
+-- streams back a little lower, the next rig must read its new height.
+local surface, before = water.CFrame, batches
+water.Parent = nil
+tick(0.1)
+equal(saved)
+tick(0.6)
+assert(batches == before, "rocked on a dry bank")
+water.CFrame = surface * r.CFrame.new(-0.015, 0, 0)
+water.Parent = bank
+for k = 0, 90 do
+	time += 0.4
+	tick(if k == 0 then 0.51 else 0.4)
+	assert(batches == before + k + 1)
+	checkDraught()
+end
+water.Parent = nil
+tick(0.1)
+equal(saved)
+water.CFrame, water.Parent = surface, bank
+tick(0.51)
+assert(batches == before + 92)
+checkDraught()
+print("PASS  four corners across 721 poses, water loss and 91 poses at a changed waterline")
 local trim = r.Instance.new("Model")
 trim.Name = "PuntFittings"
 trim:SetAttribute("VisualPartCount",1)

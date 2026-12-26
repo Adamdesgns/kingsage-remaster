@@ -37,6 +37,14 @@ for _, item in road:GetChildren() do
 	if item.Name == "Shallows" and item.Size.Y > 180 then pool = item end
 	if item.Name == "SedgeBank" then reserve(item, item.Size.X / 2 + 0.1, item.Size.Z / 2 + 0.1) end
 end
+-- The sloping silt bars have a wider buried footprint than the
+-- visible beach. Keep the crests outside even that larger radius.
+load("server/SaltmarshBanks").build(bridge.CFrame, wild)
+local silt = {}
+for _, item in wild.SaltmarshBanks:GetChildren() do
+	if item.Name == "TideLine" then table.insert(silt, item) end
+end
+assert(#silt == 4)
 local created, calls, clock, enabled = 0, 0, 0, true
 env.Instance = {new = function(kind) created += 1; return r.Instance.new(kind) end}
 local current = load("client/SaltmarshCurrent")
@@ -88,6 +96,11 @@ local function footprint(part, i)
 			local q = localPose:PointToWorldSpace(v(x,0,z))
 			assert((q.Y/(pool.Size.Y/2))^2 + (q.Z/(pool.Size.Z/2))^2 < 1, "crossed the bank")
 		end
+	end
+	for _, bar in silt do
+		local delta = part.CFrame.Position - bar.CFrame.Position
+		local radius = bar.Size.Y/2 + math.sqrt(a*a+b*b)
+		assert(delta.X^2 + delta.Z^2 > radius^2, "crest reached a silt bar")
 	end
 	for _, block in exclusions do
 		local pose = block.frame:ToObjectSpace(part.CFrame)
