@@ -1,5 +1,6 @@
 // Standalone Server & Clients exercise. The normal entry point never imports
 // this file. No account mapping, file-backed database or configurable host.
+import { pathToFileURL } from "node:url";
 import { once } from "node:events";
 import { createWorldHttpServer } from "./http.ts";
 import { SharedWorldStore } from "./store.ts";
@@ -42,7 +43,8 @@ export async function startStudioDrill(robloxKey: string | undefined, port = 417
   }
 }
 
-if (import.meta.main) {
+// The launcher also supports the early Node 24 builds without import.meta.main.
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const drill = await startStudioDrill(process.env.KINGSAGE_ROBLOX_KEY);
   console.log(`Kingsmarch Studio drill listening at ${drill.baseUrl}/`);
   console.log("Use Server & Clients with two or three clients.");

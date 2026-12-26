@@ -3059,12 +3059,20 @@ do
 	attach("Heraldry", function(heraldry)
 		return heraldry.start(RunService, workspace, localDetails, player.UserId, ownsHere)
 	end)
-	attach("MarshGulls", function(gulls)
-		return gulls.start(RunService, workspace, function()
-			return gui.Enabled and not holding.Visible and not inTableView and not inBattleView
-				and latest.status == "online" and not latest.outdated
-		end)
+	local function viewingMarsh(): boolean
+		return gui.Enabled and not holding.Visible and not inTableView and not inBattleView
+			and latest.status == "online" and not latest.outdated
+	end
+	attach("SaltmarshCurrent", function(module)
+		return module.start(RunService, workspace, viewingMarsh)
 	end)
+	for _, effect in { "MarshGulls", "MooredPunt" } do
+		attach(effect, function(module)
+			return module.start(RunService, workspace, function()
+				return viewingMarsh() and not GuiService.ReducedMotionEnabled
+			end)
+		end)
+	end
 	attach("SaltmarshLens", function(lens)
 		local ledger = gui:FindFirstChild("Herald")
 		return lens.start(player, workspace, RunService, locationLabel, function()

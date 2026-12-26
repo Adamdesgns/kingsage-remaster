@@ -11,6 +11,69 @@ local moss, heath, fern = rgb(93, 106, 68), rgb(128, 127, 80), rgb(72, 92, 66)
 local pine, leaf, willow = rgb(45, 76, 65), rgb(77, 101, 65), rgb(115, 126, 72)
 local BUDGET = 65
 
+-- Rhys returned for Arthur alone. A cloak still hangs over the vacant
+-- thwart. Only the boat carries these details, so the entire set can
+-- follow the punt while the shore post and its tide mark stay put.
+local function dressPunt(wilderness: Instance)
+	local road = wilderness:FindFirstChild("SaltmarshCauseway")
+	local landing = road and road:FindFirstChild("SaltmarshLanding")
+	if not road or not landing or road:FindFirstChild("PuntFittings") then return end
+	local floor = landing:FindFirstChild("PuntFloor")
+	local pin = landing:FindFirstChild("TiePin")
+	if not floor or not floor:IsA("BasePart") or not pin or not pin:IsA("BasePart") then return end
+	local boat = floor.CFrame * cf(0, -0.17, 0)
+	local set = Instance.new("Model")
+	set.Name = "PuntFittings"
+	local count, budget = 0, 16
+	local brass, iron = Style.PALETTE.bannerGold, Style.PALETTE.iron
+	local metal, wool = Enum.Material.Metal, Enum.Material.Fabric
+	local upright = turn(0, 0, math.pi/2)
+	local function piece(name: string, frame: CFrame, size: Vector3, color: Color3, material: Enum.Material, round: boolean?)
+		count += 1
+		assert(count <= budget, "Saltmarsh punt fittings exceeded budget")
+		local p = Style.part(name, size, frame, set, color, material)
+		if round then p.Shape = Enum.PartType.Cylinder end
+		p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = false, false, false, false
+	end
+
+	-- The existing line ends at this pin. Seat an eye of hemp around
+	-- the same point, beneath a transverse horn that keeps it captive.
+	piece("HempEye", pin.CFrame, v(0.23, 0.53, 0.53), rgb(168, 137, 88), wool, true)
+	piece("CleatHorn", pin.CFrame * cf(0.265, 0, 0) * upright, v(1.08, 0.17, 0.17), brass, metal, true)
+
+	-- A narrow rub strip above the painted strake. Set the same little
+	-- diamond as the oar's sun into a relief of dark oak below it.
+	piece("BrassRail", boat * cf(0, 1.29, 3.11), v(15.6, 0.09, 0.07), brass, metal)
+	local sun = boat * cf(-0.6, 0.77, 3.125) * turn(0, 0, math.pi/4)
+	piece("CarvedSun", sun, v(0.65, 0.65, 0.08), Style.PALETTE.timberDark, Enum.Material.Wood)
+	piece("SunInlay", sun * cf(0, 0, 0.055), v(0.46, 0.46, 0.065), brass, metal)
+
+	-- Fold the wool up over the rail and down the weather side. The
+	-- worn hem follows the slight tilt of the hanging cloth.
+	local red, madder = rgb(159, 50, 39), rgb(116, 39, 36)
+	local seat = boat * cf(3.55, 1.25, 0)
+	piece("FoldedCloak", seat * cf(0, 0.11, 1.25) * turn(0, -0.09, 0), v(1.62, 0.22, 2.8), madder, wool)
+	piece("CloakTurn", seat * cf(0, 0.34, 2.78) * turn(-0.16, 0, 0), v(1.65, 0.21, 0.96), red, wool)
+	local tail = seat * cf(0, -0.17, 3.205) * turn(0, 0, 0.035)
+	piece("CloakTail", tail, v(1.64, 1.16, 0.19), red, wool)
+	piece("CloakPleat", tail * cf(-0.51, 0.03, 0.114) * turn(0, 0, -0.08), v(0.34, 1.08, 0.11), madder, wool)
+	piece("WornHem", tail * cf(0.21, -0.42, 0.097), v(1.18, 0.077, 0.05), rgb(202, 153, 83), wool)
+
+	-- A low horn lantern rests on the other thwart, clear of the sweep.
+	-- The amber pane glows without adding a light or a clock.
+	local lamp = boat * cf(-3.55, 1.25, -0.52)
+	piece("LanternFoot", lamp * cf(0, 0.08, 0) * upright, v(0.16, 1.02, 1.02), iron, metal, true)
+	piece("HornPane", lamp * cf(0, 0.635, 0) * upright, v(0.96, 0.74, 0.74), rgb(247, 133, 43), Enum.Material.Neon, true)
+	for _, side in {-1, 1} do
+		piece("LanternGuard", lamp * cf(side * 0.245, 0.635, 0), v(0.075, 0.99, 0.67), iron, metal)
+	end
+	piece("LanternHood", lamp * cf(0, 1.2, 0) * upright, v(0.18, 1.06, 1.06), iron, metal, true)
+	piece("LanternVent", lamp * cf(0, 1.4, 0) * upright, v(0.25, 0.37, 0.37), brass, metal, true)
+	set:SetAttribute("VisualPartCount", count)
+	set:SetAttribute("VisualPartBudget", budget)
+	set.Parent = road
+end
+
 -- Reserve room for the crown of a neighbouring woodland tree too.
 local function exclusion(crossing: CFrame): (number, number) -> boolean
 	return function(x: number, z: number): boolean
@@ -130,6 +193,8 @@ function Banks.build(crossing: CFrame, wilderness: Instance): (number, number) -
 	group:SetAttribute("VisualPartBudget", BUDGET)
 	group:SetAttribute("VisualPartCount", count)
 	group.Parent = wilderness
+	local ok, reason = pcall(dressPunt, wilderness)
+	if not ok then warn("Saltmarsh punt fittings unavailable: " .. tostring(reason)) end
 	return reserve
 end
 

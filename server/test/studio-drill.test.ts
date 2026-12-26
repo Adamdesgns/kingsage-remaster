@@ -70,14 +70,14 @@ test("drill refuses missing keys, occupied ports, real IDs, invalid IDs and lega
   assert.equal(new Set(Object.values(views).map(view => view.player.id)).size, 3);
 });
 
-test("simulated Studio clients scout, reconnect in reverse and attack through CommandService", async t => {
+for (const drill of ["steady", "levy"]) test(`simulated War tab, reversed rejoin and Take field with ${drill === "levy" ? "stale" : "current"} intel`, async t => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-25T08:00:00.413Z") });
   const app = await startStudioDrill(KEY, 0);
   try {
     const base = app.baseUrl;
-    const exercise = async (phase: "scout" | "attack") => {
+    const exercise = async (phase: "scout" | "attack" | "contact") => {
       const { stdout } = await promisify(execFile)("lune", [
-        "run", "roblox/scripts/studio-drill-check.luau", base, phase,
+        "run", "roblox/scripts/studio-drill-check.luau", base, phase, drill,
       ], { cwd: ROOT, timeout: 60_000 });
       assert.match(stdout, /PASS  two simulated clients/);
     };
@@ -85,7 +85,7 @@ test("simulated Studio clients scout, reconnect in reverse and attack through Co
     const away = await state(base);
     assert.equal(away[-1].marches.length, 1);
     assert.equal(away[-1].marches[0].kind, "scout");
-    assert.equal(away[-2].recruitmentJobs.length, 1);
+    assert.equal(away[-2].recruitmentJobs.length, drill === "levy" ? 1 : 0);
     t.mock.timers.setTime(Date.parse(away[-1].marches[0].arrivesAt));
     const report = await state(base);
     assert.equal(report[-1].scoutReports.length, 1);
@@ -107,6 +107,17 @@ test("simulated Studio clients scout, reconnect in reverse and attack through Co
     assert.deepEqual(seen[-1].watchReports, []);
     assert.deepEqual(seen[-3].watchReports, []);
     assert.ok(!JSON.stringify([seen[-2], seen[-3]]).includes(march.id));
+    // A scout observes the garrison at t+12s. Elin's optional militia joins
+    // later, before contact. The same button must now reject the stale report.
+    t.mock.timers.setTime(Date.parse(march.arrivesAt));
+    await exercise("contact");
+    const gate = await state(base);
+    const guard = gate[-2].world.villages.find(v => v.id === march.targetVillageId)!;
+    assert.equal(gate[-1].scoutReports[0].observedArmy.militia, 0);
+    assert.equal(guard.army.militia, drill === "levy" ? 1 : 0);
+    assert.equal(gate[-1].battleSessions.length, drill === "levy" ? 0 : 1);
+    if (drill === "steady") assert.equal(gate[-1].battleSessions[0].status, "open");
+    assert.deepEqual(gate[-3].battleSessions, []);
   } finally { await app.close(); }
   const fresh = await startStudioDrill(KEY, 0);
   try {
@@ -115,4 +126,16 @@ test("simulated Studio clients scout, reconnect in reverse and attack through Co
     assert.deepEqual(next[-1].scoutReports, []);
     assert.deepEqual(next[-2].watchReports, []);
   } finally { await fresh.close(); }
+});
+
+test("the development launcher actually enters the CLI and refuses a missing fixture", async () => {
+  // Imports above must stay inert. An accidentally skipped entry point would
+  // exit successfully without ever reaching the fixture check.
+  await assert.rejects(promisify(execFile)(process.execPath, [
+    "--experimental-strip-types", "src/studio-drill.ts",
+  ], {
+    cwd: fileURLToPath(new URL("../", import.meta.url)),
+    env: { ...process.env, KINGSAGE_ROBLOX_KEY: "" },
+    timeout: 15_000,
+  }), /Set KINGSAGE_ROBLOX_KEY to the local development key/);
 });

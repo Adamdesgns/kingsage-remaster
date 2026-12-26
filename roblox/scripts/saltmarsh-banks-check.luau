@@ -159,3 +159,101 @@ for _, from in villages do
 end
 assert(routes == 180)
 print("PASS  both walking sightlines, 180 directional route checks with rank clearance")
+
+-- Rhys's belongings travel with the punt. Test against the real landing
+-- built above, including both gunwales and the entire steering sweep.
+local road = world.SaltmarshCauseway
+local landing, kit = road.SaltmarshLanding, assert(road:FindFirstChild("PuntFittings"))
+local floor, sweep = landing.PuntFloor, landing.SteeringSweep
+local boat = floor.CFrame * r.CFrame.new(0, -0.17, 0)
+assert(kit:IsA("Model") and kit.Parent == landing.Parent)
+assert(#kit:GetDescendants() == kit:GetAttribute("VisualPartCount") and #kit:GetChildren() == 16)
+assert(kit:GetAttribute("VisualPartBudget") == 16 and #landing:GetDescendants() == 18)
+local function contains(part, point)
+	local a = part.CFrame:PointToObjectSpace(point) / (part.Size / 2)
+	if math.abs(a.X) > 1.005 then return false end
+	if part.Shape == r.Enum.PartType.Cylinder then return a.Y^2 + a.Z^2 <= 1.01 end
+	return math.max(math.abs(a.Y), math.abs(a.Z)) <= 1.005
+end
+local function joined(first, second, x, y, z)
+	local at = boat:PointToWorldSpace(v(x,y,z))
+	assert(contains(first,at) and contains(second,at), first.Name .. " missed " .. second.Name)
+end
+local function misses(p, a, b, radius)
+	local start = p.CFrame:PointToObjectSpace(a)
+	local delta = p.CFrame:PointToObjectSpace(b) - start
+	local enter, leave = 0, 1
+	for _, axis in { "X", "Y", "Z" } do
+		local half = p.Size[axis]/2 + radius
+		if math.abs(delta[axis]) < 0.00001 then
+			if math.abs(start[axis]) > half then return true end
+		else
+			local mid, range = -start[axis]/delta[axis], half/math.abs(delta[axis])
+			enter, leave = math.max(enter, mid-range), math.min(leave, mid+range)
+			if enter > leave then return true end
+		end
+	end
+	return false
+end
+local half = sweep.CFrame.RightVector * sweep.Size.X/2
+local hinge = road.FerrymansChair.SunPin
+local guards = 0
+for _, p in kit:GetDescendants() do
+	assert(p:IsA("Part") and p.Parent == kit and p.Anchored and not p.CanQuery and not p.CanCollide and not p.CanTouch and not p.CastShadow)
+	assert(misses(p,sweep.CFrame.Position-half,sweep.CFrame.Position+half,sweep.Size.Y/2), "fouled steering sweep")
+	for _, eye in { v(4222,4.25,8159.16), v(4184,4,8091.5) } do
+		assert(misses(p,eye,hinge.CFrame.Position,0.3), "covered the oar")
+	end
+	for _, x in {-1,1} do for _, y in {-1,1} do for _, z in {-1,1} do
+		local point = p.CFrame:PointToWorldSpace(p.Size*v(x,y,z)/2)
+		local q, bank = boat:PointToObjectSpace(point), crossing:PointToObjectSpace(point)
+		assert(math.abs(q.X)<8 and math.abs(q.Z)<3.45 and q.Y>0.25 and q.Y<2.8, "fitting outside the punt")
+		assert(bank.X>16 and bank.X<40 and bank.Z> -36 and bank.Z< -3 and excludes(point.X,point.Z), "outside the berth")
+	end end end
+	if p.Name == "LanternGuard" then
+		guards += 1
+		local x = boat:PointToObjectSpace(p.CFrame.Position).X
+		joined(p,kit.LanternFoot,x,1.4,-0.52)
+		joined(p,kit.LanternHood,x,2.37,-0.52)
+	end
+end
+
+local function side(name, axis, sign)
+	for _, item in landing:GetChildren() do
+		if item.Name == name and boat:PointToObjectSpace(item.CFrame.Position)[axis] * sign > 0 then return item end
+	end
+	error("missing support " .. name)
+end
+local tied = false
+for _, line in landing:GetChildren() do
+	if line.Name == "Hawser" and contains(line,kit.HempEye.CFrame.Position) then tied = true end
+end
+assert(tied and kit.HempEye.Size.Y > landing.TiePin.Size.Y)
+joined(kit.HempEye,landing.TiePin,-5.25,1.78,-2.93)
+joined(kit.CleatHorn,landing.TiePin,-5.25,2.045,-2.93)
+assert(math.abs(kit.CleatHorn.CFrame.XVector:Dot(kit.HempEye.CFrame.XVector))<0.01)
+local hull = side("Hull","Z",1)
+joined(kit.BrassRail,hull,0,1.29,3.09)
+joined(kit.CarvedSun,hull,-0.6,0.77,3.09)
+joined(kit.SunInlay,kit.CarvedSun,-0.6,0.77,3.16)
+assert(kit.SunInlay.Color == hinge.Color and kit.SunInlay.Material == hinge.Material)
+joined(kit.FoldedCloak,side("Thwart","X",1),3.55,1.25,1)
+joined(kit.CloakTurn,kit.FoldedCloak,3.55,1.455,2.45)
+joined(kit.CloakTurn,side("Gunwale","Z",1),3.55,1.54,2.93)
+joined(kit.CloakTail,kit.CloakTurn,3.55,1.62,3.2)
+joined(kit.CloakPleat,kit.CloakTail,3.04,1.08,3.29)
+joined(kit.WornHem,kit.CloakTail,3.69,0.66,3.29)
+joined(kit.LanternFoot,side("Thwart","X",-1),-3.55,1.25,-0.52)
+joined(kit.HornPane,kit.LanternFoot,-3.55,1.407,-0.52)
+joined(kit.HornPane,kit.LanternHood,-3.55,2.362,-0.52)
+joined(kit.LanternVent,kit.LanternHood,-3.55,2.53,-0.52)
+assert(guards == 2)
+
+local partial = r.Instance.new("Folder")
+local empty = r.Instance.new("Folder")
+empty.Name, empty.Parent = "SaltmarshCauseway", partial
+local berth = landing:Clone()
+berth.TiePin:Destroy()
+berth.Parent = empty
+assert(modules.SaltmarshBanks.build(crossing,partial) and not empty:FindFirstChild("PuntFittings"), "partial landing got fittings")
+print("PASS  16 punt fittings, tied cleat, inlaid sun, draped cloak, guarded lantern and clear sweep")

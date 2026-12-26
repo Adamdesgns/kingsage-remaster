@@ -4,13 +4,14 @@
 -- RemoteEvents, and the HttpService implementation are simulated in Lune.
 local fs, luau, net = require("@lune/fs"), require("@lune/luau"), require("@lune/net")
 local serde, date = require("@lune/serde"), require("@lune/datetime")
-local base, phase = table.unpack(require("@lune/process").args)
-assert(base:match("^http://127%.0%.0%.1:%d+$") and (phase == "scout" or phase == "attack"))
+local base, phase, drill = table.unpack(require("@lune/process").args)
+assert(base:match("^http://127%.0%.0%.1:%d+$") and (phase == "scout" or phase == "attack" or phase == "contact"))
 local function signal()
 	return { Connect = function(self, callback) self.fire = callback end }
 end
 local players = { PlayerAdded = signal(), PlayerRemoving = signal(), GetPlayers = function() return {} end }
 local remotes, delivered, posts = {}, {}, {}
+local receipt
 local function instance()
 	local obj = {
 		Fire = function() end,
@@ -44,6 +45,7 @@ local services = {
 			assert(req.Method == "POST" and req.Url:sub(1, #prefix) == prefix)
 			if req.Url == base .. "/api/roblox/commands" then table.insert(posts, serde.decode("json", req.Body)) end
 			local res = net.request({ url = req.Url, method = req.Method, headers = req.Headers, body = req.Body })
+			if req.Url == base .. "/api/roblox/commands" then receipt = serde.decode("json", res.body) end
 			return { StatusCode = res.statusCode, Body = res.body }
 		end,
 	},
@@ -89,26 +91,110 @@ if phase == "scout" then a, b = join(-1), join(-2) else b, a = join(-2), join(-1
 local here, there = delivered[a].kingdom.capitalVillageId, delivered[b].kingdom.capitalVillageId
 assert(here ~= there)
 assert(not queue(a, { kind = "scout", villageId = there, targetVillageId = here, robloxUserId = -2 }).ok and #posts == 0)
-local order: any = { kind = phase, villageId = here, targetVillageId = there, robloxUserId = -2 }
-if phase == "attack" then
-	local report = delivered[a].scoutReports[1]
-	assert(report.targetVillageId == there and #delivered[b].scoutReports == 0)
-	order.expectedOwner, order.expectedReport = delivered[b].kingdom.id, report.id
-	order.route, order.musterDivisor = "woods", 1
-	for _, city in delivered[a].world.villages do
-		if city.id == here then order.expectedArmy = modules.Buildings.musterFrom(city.army, false, 1) end
-	end
+-- Drive the real War tab. Only the widget tree, layout and input are stubs.
+local rb = require("@lune/roblox")
+local source = fs.readFile("roblox/src/client/init.client.luau")
+local function section(first: string, after: string): string
+	local start = assert(source:find(first, 1, true), "Missing " .. first)
+	local stop = assert(source:find(after, start, true), "Missing " .. after)
+	return source:sub(start, stop - 1)
 end
-local result = queue(a, order)
-assert(result.ok, result.message)
-queue(a, order) -- double tap, now with an empty garrison or a cached receipt
-assert(#posts == 1 and posts[1].robloxUserId == -1)
-assert(posts[1].command.type == "march.launch" and posts[1].command.payload.kind == phase)
-assert(#delivered[a].marches > 0)
-if phase == "scout" then
+local scriptText = table.concat({
+	"local buildTablePanel, tablePanel, myVillage; local inTableView, activeTab = true, 'war'",
+	section("local function myKingdomId(", "local gui = Instance.new"),
+	section("local function makeLabel(", "\nend") .. "\nend",
+	section("local attackPlan:", "local function openTableView("),
+	"return buildTablePanel",
+}, "\n")
+local actor = a
+local snapshot = delivered[a]
+local latest = { snapshot = snapshot, status = "online" }
+local objects: { any } = {}
+local function newInstance(class: string): any
+	local obj: any = { ClassName = class, Activated = {} }
+	function obj.Activated:Connect(callback) obj.click = callback end
+	function obj:FindFirstChild(name)
+		for _, item in objects do
+			if item.Parent == self and item.Name == name then return item end
+		end
+		return nil
+	end
+	function obj:SetAttribute(key, value) self[key] = value end
+	function obj:GetAttribute(key) return self[key] end
+	function obj:IsA(name) return self.ClassName == name end
+	function obj:Destroy() table.clear(objects) end
+	table.insert(objects, obj)
+	return obj
+end
+local function press(label, rowName)
+	for _, obj in objects do
+		if obj.ClassName ~= "TextButton" then continue end
+		local row = if obj.Parent.Name == "Actions" then obj.Parent.Parent else obj.Parent
+		local name = row:FindFirstChild("Name")
+		local matches = obj.Text == label or (name and name.Text:find(label, 1, true))
+		if matches and (not rowName or (name and name.Text:find(rowName, 1, true))) then
+			obj.click()
+			return obj.click
+		end
+	end
+	error("Missing War action " .. label)
+end
+local function hasText(text)
+	for _, obj in objects do
+		if obj.Text and obj.Text:find(text, 1, true) then return true end
+	end
+	return false
+end
+local function noop() end
+local function run(fn) fn() end
+local result
+local refresh = luau.load(scriptText, { debugName = "DrillWarTable", environment = {
+	Buildings = modules.Buildings, MarchBriefing = modules.MarchBriefing, OrderFeedback = modules.OrderFeedback,
+	TimeUtil = modules.TimeUtil, nowServerSeconds = function() return modules.TimeUtil.isoToEpoch(latest.snapshot.serverTime) end,
+	MerlinStory = require("../src/client/MerlinStory"),
+	latest = latest, panelRows = {}, resourceBar = { Visible = false }, practiceSiege = { hide = noop },
+	camera = { ViewportSize = rb.Vector2.new(390, 844) },
+	GuiService = { GetGuiInset = function() return rb.Vector2.zero, rb.Vector2.zero end },
+	Instance = { new = newInstance }, Color3 = rb.Color3, Vector2 = rb.Vector2, Enum = rb.Enum,
+	UDim = rb.UDim, UDim2 = rb.UDim2, addCorner = noop, addStroke = noop, toast = noop,
+	task = { spawn = run, defer = run, delay = noop },
+	queueCommand = { InvokeServer = function(_, request)
+		request.robloxUserId = if actor == a then -2 else -1 -- spoofed actor must not replace the caller
+		result = queue(actor, request)
+		return result
+	end },
+} })()
+refresh()
+if phase == "contact" then
+	press("Take field")
+	assert(#posts == 1 and posts[1].robloxUserId == -1 and posts[1].command.type == "battle.open")
+	if drill == "levy" then
+		assert(not result.ok and receipt.type == "command.rejected" and receipt.payload.code == "STALE_SCOUT_REPORT")
+	else
+		assert(result.ok and receipt.type == "command.accepted", result.message)
+	end
+else
+	local target = delivered[b].kingdom.name
+	local again = press(if phase == "scout" then "Scout" else "Plan", target)
+	if phase == "attack" then
+		assert(snapshot.scoutReports[1].targetVillageId == there and #delivered[b].scoutReports == 0)
+		press("Woods")
+		press("Review")
+		assert(#posts == 0 and hasText("24 fighters") and hasText("0 fighters remain"))
+		again = press("Send now")
+	end
+	assert(result.ok, result.message)
+	again() -- Double tap the same callback after the first order.
+	assert(#posts == 1 and posts[1].robloxUserId == -1)
+	assert(posts[1].command.type == "march.launch" and posts[1].command.payload.kind == phase)
+	assert(#delivered[a].marches > 0)
+end
+if phase == "scout" and drill == "levy" then
 	-- B's local snapshot predates A's march. Exercise a real conflict retry.
-	local levy = queue(b, { kind = "recruit", villageId = there, troop = "militia", quantity = 1 })
-	assert(levy.ok, levy.message)
+	actor, latest.snapshot = b, delivered[b]
+	press("Village")
+	press("x1", "Farmer's Militia")
+	assert(result.ok, result.message)
 	assert(#posts == 3 and posts[2].robloxUserId == -2 and posts[3].robloxUserId == -2)
 	assert(#delivered[b].recruitmentJobs == 1 and #delivered[b].marches == 0)
 end
