@@ -904,7 +904,8 @@ outdatedModal.Parent = gui
 
 -- ===== war table overhead view =====
 local camera = workspace.CurrentCamera
-local tableInfo: { centerX: number, centerZ: number, boundsHalf: number, villageId: string? }? = nil
+type TableView = { centerX: number, centerZ: number, boundsHalf: number, villageId: string?, onFootLesson: boolean? }
+local tableInfo: TableView? = nil
 local tablePanel: Frame? = nil
 local activeTab: string = "village"
 local buildTablePanel: () -> () = function() end
@@ -1107,9 +1108,9 @@ local function exitTableView()
 	refreshLocalPromptAvailability()
 	practiceOpen = false
 	practiceSiege:hide()
+	if not (tableInfo and tableInfo.onFootLesson) then camera.CameraType = Enum.CameraType.Custom end
 	tableInfo = nil
 	activeTab = "village"
-	camera.CameraType = Enum.CameraType.Custom
 	if tablePanel then
 		tablePanel:Destroy()
 		tablePanel = nil
@@ -2476,6 +2477,14 @@ local function buildWarTab(scroll: ScrollingFrame, village: any, villageId: stri
 	end
 end
 
+-- Only the table takes the camera. A street lesson keeps Roblox's
+-- walking view until the player deliberately selects a table page.
+local function frameTable(info: TableView)
+	local center = Vector3.new(info.centerX, 0, info.centerZ)
+	camera.CameraType = Enum.CameraType.Scriptable
+	camera.CFrame = CFrame.lookAt(center + Vector3.new(0, 150, 70), center)
+end
+
 function buildTablePanel()
 	-- A world heartbeat must not destroy a finger stroke in progress. Practice
 	-- has no live-world state; the next completed gesture can safely rebuild it.
@@ -2505,6 +2514,10 @@ function buildTablePanel()
 		return
 	end
 	local villageId = tostring(village.id)
+	if tableInfo and tableInfo.onFootLesson and not practiceOpen then
+		tableInfo.onFootLesson = nil
+		frameTable(tableInfo)
+	end
 
 	local viewport = camera.ViewportSize
 	local topLeftInset, bottomRightInset = GuiService:GetGuiInset()
@@ -2667,12 +2680,12 @@ function buildTablePanel()
 	leave.Font = Enum.Font.GothamBold
 	leave.TextScaled = false
 	leave.TextSize = 14
-	leave.Text = "Step away from the table"
+	leave.Text = if tableInfo and tableInfo.onFootLesson then "Leave lesson" else "Step away from the table"
 	leave.Parent = panel
 	leave.Activated:Connect(exitTableView)
 end
 
-local function openTableView(info: { centerX: number, centerZ: number, boundsHalf: number, villageId: string? })
+local function openTableView(info: TableView)
 	if inTableView then
 		return
 	end
@@ -2681,12 +2694,10 @@ local function openTableView(info: { centerX: number, centerZ: number, boundsHal
 	if restoreFieldCall then restoreFieldCall() end
 	refreshLocalPromptAvailability()
 	refreshHudModeVisibility()
-	tableInfo = info
+	tableInfo = table.clone(info)
 	activeTab = "village"
-	camera.CameraType = Enum.CameraType.Scriptable
-	-- fixed overhead vantage, clamped by construction to this settlement
-	local center = Vector3.new(info.centerX, 0, info.centerZ)
-	camera.CFrame = CFrame.lookAt(center + Vector3.new(0, 150, 70), center)
+	if info.onFootLesson then return end
+	frameTable(info)
 	buildTablePanel()
 end
 requestOpenLocalTable = openTableView
@@ -3257,11 +3268,16 @@ local function answerInvitation(prompt: ProximityPrompt, who: Player)
 			centerZ = tonumber(home:GetAttribute("CenterZ")) or 0,
 			boundsHalf = tonumber(home:GetAttribute("BoundsHalf")) or 75,
 			villageId = id,
+			onFootLesson = true,
 		})
 		if inTableView then
 			activeTab = "war"
 			openTableTraining(id, defend, flight)
-			if practiceOpen then practiceSiege.originPrompt = prompt end
+			if practiceOpen then
+				practiceSiege.originPrompt = prompt
+			else
+				exitTableView()
+			end
 		end
 	end
 	if defend or flight then
@@ -3613,10 +3629,8 @@ workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
 		local center = BattleScene.center()
 		camera.CameraType = Enum.CameraType.Scriptable
 		camera.CFrame = CFrame.lookAt(center + Vector3.new(0, 118, 128), center)
-	elseif inTableView and tableInfo then
-		local center = Vector3.new(tableInfo.centerX, 0, tableInfo.centerZ)
-		camera.CameraType = Enum.CameraType.Scriptable
-		camera.CFrame = CFrame.lookAt(center + Vector3.new(0, 150, 70), center)
+	elseif inTableView and tableInfo and not tableInfo.onFootLesson then
+		frameTable(tableInfo)
 	end
 	refreshViewport()
 end)

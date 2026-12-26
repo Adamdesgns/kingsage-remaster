@@ -406,6 +406,7 @@ local charged = 0
 env.queueCommand = {InvokeServer=function() charged+=1 end}
 env.myVillage = function(id) return holdings[id] end
 env.openTableView = function(info)
+	assert(info.onFootLesson, "physical lesson must not commandeer the camera")
 	assert(info.villageId == "home" and info.centerX == 805 and info.centerZ == 604)
 	env.inTableView = true
 end

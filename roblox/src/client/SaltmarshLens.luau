@@ -59,7 +59,9 @@ function Lens.start(player: Player, world: Workspace, run: RunService, location:
 	button.Parent = location
 
 	local connections: { RBXScriptConnection } = {}
+	local press: { finger: InputObject, camera: Camera?, character: Model? }? = nil
 	local held: Camera? = nil
+	local subject: Humanoid? = nil
 	local target: BasePart? = nil
 	local original, last, progress = 0, 0, 0
 	local focused, closing, stopped = true, false, false
@@ -68,8 +70,9 @@ function Lens.start(player: Player, world: Workspace, run: RunService, location:
 		button.Text = if held and not closing then "Saltmarsh · Wide view" else "Saltmarsh · Look closer"
 	end
 	local function reset()
+		press = nil
 		local camera = held
-		held, target, closing, progress = nil, nil, false, 0
+		held, subject, target, closing, progress = nil, nil, nil, false, 0
 		-- Never undo a different controller's field of view. On camera
 		-- replacement the only object we may restore is the old one.
 		if camera and camera.FieldOfView == last and last ~= original then camera.FieldOfView = original end
@@ -86,7 +89,9 @@ function Lens.start(player: Player, world: Workspace, run: RunService, location:
 	local function update(dt: number, tap: boolean)
 		if stopped then return end
 		elapsed += dt
-		if not held and not tap and elapsed < INTERVAL then return end
+		-- Revoke a visible offer on the first frame of movement or danger.
+		-- Keep the more expensive sightline check at the existing interval.
+		if not held and not button.Visible and not tap and elapsed < INTERVAL then return end
 		local camera = world.CurrentCamera
 		local character = player.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
@@ -95,7 +100,7 @@ function Lens.start(player: Player, world: Workspace, run: RunService, location:
 			or Gui.MenuIsOpen or Input:GetFocusedTextBox() or VR.VREnabled
 			or not camera or camera.CameraType ~= Enum.CameraType.Custom
 			or camera.FieldOfViewMode ~= Enum.FieldOfViewMode.Vertical
-			or (held and (camera ~= held or camera.FieldOfView ~= last))
+			or (held and (camera ~= held or humanoid ~= subject or camera.FieldOfView ~= last))
 			or not humanoid or humanoid.Health <= 0 or humanoid.MoveDirection.Magnitude > 0.01
 			or humanoid.SeatPart or humanoid.CameraOffset.Magnitude > 0.001 or camera.CameraSubject ~= humanoid
 			or not root or not root:IsA("BasePart") or root.AssemblyLinearVelocity.Magnitude > 1
@@ -115,7 +120,7 @@ function Lens.start(player: Player, world: Workspace, run: RunService, location:
 				if held then
 					closing = not closing
 				else
-					held, target, original, last = camera, tower, base, base
+					held, subject, target, original, last = camera, humanoid, tower, base, base
 				end
 			end
 			label()
@@ -140,7 +145,21 @@ function Lens.start(player: Player, world: Workspace, run: RunService, location:
 		end
 	end
 	table.insert(connections, run.Heartbeat:Connect(function(dt) step(dt, false) end))
-	table.insert(connections, button.Activated:Connect(function() if button.Visible then step(0, true) end end))
+	-- A release from a previous look must not zoom a replacement camera.
+	table.insert(connections, button.InputBegan:Connect(function(input)
+		if button.Visible and input.UserInputType == Enum.UserInputType.Touch then
+			press = { finger = input, camera = world.CurrentCamera, character = player.Character }
+		end
+	end))
+	table.insert(connections, button.Activated:Connect(function(input)
+		if input and input.UserInputType == Enum.UserInputType.Touch then
+			local down = press
+			if not down or down.finger ~= input then return end
+			press = nil
+			if down.camera ~= world.CurrentCamera or down.character ~= player.Character then return end
+		end
+		if button.Visible then step(0, true) end
+	end))
 	table.insert(connections, player.CharacterRemoving:Connect(reset))
 	table.insert(connections, world:GetPropertyChangedSignal("CurrentCamera"):Connect(reset))
 	table.insert(connections, Input.WindowFocusReleased:Connect(function() focused = false; reset() end))

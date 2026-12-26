@@ -33,6 +33,7 @@ function View.start(player: Player, world: Workspace, run: RunService, location:
 
 	local connections: { RBXScriptConnection } = {}
 	local showing: { [ProximityPrompt]: boolean } = {}
+	local press: { finger: InputObject, camera: Camera?, character: Model? }? = nil
 	local held: Humanoid? = nil
 	local owner: Camera? = nil
 	local last, shift = ZERO, ZERO
@@ -45,6 +46,7 @@ function View.start(player: Player, world: Workspace, run: RunService, location:
 	params.RespectCanCollide = true
 	params.IgnoreWater = true
 	local function reset()
+		press = nil
 		local h = held
 		held, owner, progress, rest = nil, nil, 0, 0
 		button.Visible = false
@@ -156,8 +158,14 @@ function View.start(player: Player, world: Workspace, run: RunService, location:
 		local width = halfHeight * size.X / size.Y
 		local scale, dip = framing(h, root, side.Unit, halfHeight, dt)
 		local goal = side.Unit * (math.min(1.35, width * 0.22) * scale) - Vector3.new(0, dip, 0)
-		local move = goal - shift
 		local from = root.Position + Vector3.new(0, 1.35, 0)
+		-- CameraOffset is local. A turn can carry the last setting to
+		-- the other side before this tick, or the native camera may still
+		-- be showing the previous frame. Probe from the nearer pose.
+		local carried = root.CFrame:VectorToWorldSpace(last)
+		local seen = camera.Focus.Position - from
+		local applied = if (seen - carried).Magnitude < (seen - shift).Magnitude then carried else shift
+		local move = goal - applied
 		local target = eye + move
 		local ray = target - from
 		-- At a tower corner the diagonal back to the avatar can clear
@@ -180,7 +188,22 @@ function View.start(player: Player, world: Workspace, run: RunService, location:
 		if not ok then stop(); warn("[World] shoulder view unavailable: " .. tostring(err)) end
 	end
 	table.insert(connections, run.Heartbeat:Connect(function(dt) step(dt, false) end))
-	table.insert(connections, button.Activated:Connect(function() if button.Visible then step(0, true) end end))
+	-- The same button can reappear before a held finger is lifted. A
+	-- release belongs to this offer, including its camera and character.
+	table.insert(connections, button.InputBegan:Connect(function(input)
+		if button.Visible and input.UserInputType == Enum.UserInputType.Touch then
+			press = { finger = input, camera = world.CurrentCamera, character = player.Character }
+		end
+	end))
+	table.insert(connections, button.Activated:Connect(function(input)
+		if input and input.UserInputType == Enum.UserInputType.Touch then
+			local down = press
+			if not down or down.finger ~= input then return end
+			press = nil
+			if down.camera ~= world.CurrentCamera or down.character ~= player.Character then return end
+		end
+		if button.Visible then step(0, true) end
+	end))
 	-- Native prompt placement follows its world anchor. The shoulder
 	-- button can cross it in either phone orientation. Keep both the
 	-- opt-in and the return control out of its way, including paired prompts.

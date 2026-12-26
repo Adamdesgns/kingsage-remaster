@@ -493,9 +493,12 @@ local function renderShellWalls(model: Model, origin: CFrame, detailed: boolean)
 	crenellate(WALL_HALF, 0, wallThickness, WALL_HALF * 2)
 
 	local southSegment = (WALL_HALF * 2 - gateGap) / 2
-	segment("WallS1", Vector3.new(southSegment, wallHeight, wallThickness),
+	-- Recess both ends into the towers. The former flush end at
+	-- x = +/-11 flickered against the inner jamb all the way up.
+	-- Only stone already enclosed on every side is removed.
+	segment("WallS1", Vector3.new(southSegment - 0.5, wallHeight, wallThickness),
 		origin * CFrame.new(-(gateGap / 2 + southSegment / 2), wallHeight / 2, WALL_HALF))
-	segment("WallS2", Vector3.new(southSegment, wallHeight, wallThickness),
+	segment("WallS2", Vector3.new(southSegment - 0.5, wallHeight, wallThickness),
 		origin * CFrame.new(gateGap / 2 + southSegment / 2, wallHeight / 2, WALL_HALF))
 	crenellate(-(gateGap / 2 + southSegment / 2), WALL_HALF, southSegment, wallThickness)
 	crenellate(gateGap / 2 + southSegment / 2, WALL_HALF, southSegment, wallThickness)
@@ -538,38 +541,56 @@ local function renderShellWalls(model: Model, origin: CFrame, detailed: boolean)
 		towerCrown(towerX, WALL_HALF, towerSize, towerHeight, "GateTower")
 	end
 
-	-- Seven collisionless voussoirs describe a real arch without putting a
-	-- rectangular lintel through the opening. The flanking towers remain the
-	-- only solid parts beside the passage.
-	local archRadius, archSpring, archSegments = gateGap / 2 + 2, 8.5, 7
-	for index = 0, archSegments - 1 do
-		local theta = math.pi * index / (archSegments - 1)
-		local arch = WorldStyle.part("GateArchSegment", Vector3.new(6.2, 3.4, wallThickness + 2),
-			origin
-				* CFrame.new(math.cos(theta) * archRadius, archSpring + math.sin(theta) * archRadius, WALL_HALF)
-				* CFrame.Angles(0, 0, theta - math.pi / 2),
-			model, PALETTE.stoneWarm, MATERIAL.stone)
+	-- Seven fitted voussoirs. Keep the crown underside at 19.8 so
+	-- the lantern chain still seats in stone. Stagger the dressed
+	-- faces in depth to keep each joint visible without flicker.
+	for index = -3, 3 do
+		local angle = math.rad(15.5 * index)
+		local depth = if index == 0 then 7.14 elseif index % 2 == 0 then 6.97 else 6.62
+		local arch = WorldStyle.part("GateArchSegment", Vector3.new(5.24, 4.2, depth),
+			origin * CFrame.new(0, 5.2, WALL_HALF)
+				* CFrame.Angles(0, 0, angle) * CFrame.new(0, 16.7, 0),
+			model, if index % 2 == 0 then PALETTE.stoneWarm else PALETTE.stone, MATERIAL.stone)
 		arch:SetAttribute("ArchSegment", true)
 		decorative(arch)
 	end
-	-- A covered timber walk ties the towers together behind the standard.
-	-- The fixed silhouette is shared. The arch remains the lowest clearance.
-	decorative(WorldStyle.part("GateWalk", Vector3.new(gateGap + 1, 7.5, 6.25),
-		origin * CFrame.new(0, 26.25, WALL_HALF), model, PALETTE.timber, MATERIAL.timber))
+	-- Seat the covered walk behind both shoulders of the arch.
+	decorative(WorldStyle.part("GateWalk", Vector3.new(gateGap + 1, 9.8, 6.25),
+		origin * CFrame.new(0, 25.1, WALL_HALF), model, PALETTE.timber, MATERIAL.timber))
 	decorative(WorldStyle.part("GateWalkCap", Vector3.new(gateGap + 2, 1.4, 8),
 		origin * CFrame.new(0, 30.5, WALL_HALF), model, PALETTE.roofSlate, MATERIAL.roof))
-	local banner = WorldStyle.part("GateBanner", Vector3.new(6, 10, 0.4),
-		origin * CFrame.new(0, wallHeight + 10.45, WALL_HALF + 3.85), model, PALETTE.banner, MATERIAL.cloth)
+	local banner = WorldStyle.part("GateBanner", Vector3.new(6, 7.8, 0.4),
+		origin * CFrame.new(0, 26.55, WALL_HALF + 3.85), model, PALETTE.banner, MATERIAL.cloth)
 	decorative(banner)
+	-- A worn sun on both faces of the keystone, beneath the short
+	-- standard. It matches the mark on the hall seen through the gate.
+	local pin = WorldStyle.part("GateSun", Vector3.new(7.58, 2.24, 2.24),
+		origin * CFrame.new(0, 21.19, WALL_HALF) * CFrame.Angles(0, math.pi/2, 0),
+		model, PALETTE.bannerGold, MATERIAL.iron)
+	pin.Shape = Enum.PartType.Cylinder
+	decorative(pin)
+
+	-- Loaded carts have scored the gate stones. The grooves meet the
+	-- public wheel tracks at the lip of the town plate. Foreign gates
+	-- stop at the back of the towers, revealing no internal streets.
+	local inner = if detailed then -10.08 else -8
+	local outer = 20.06
+	local sill = origin * CFrame.new(0, 0, WALL_HALF + (inner + outer)/2)
+	decorative(WorldStyle.part("GateSill", Vector3.new(16, 1.16, outer - inner),
+		sill * CFrame.new(0, -0.54, 0), model, PALETTE.road, MATERIAL.road))
+	for _, side in { -1, 1 } do
+		decorative(WorldStyle.part("CartGroove", Vector3.new(1.1, 0.07, outer - inner - 0.12),
+			sill * CFrame.new(3.6 * side, 0.04, 0), model, PALETTE.pathEdge, MATERIAL.road))
+	end
 
 	-- Owned-settlement arrival detail. Foreign shells keep the same honest wall
 	-- massing without multiplying lights and decorative parts across the region.
 	if detailed then
 		for _, sx in { -1, 1 } do
 			local towerX = sx * (gateGap / 2 + 8)
-			decorative(WorldStyle.part("GateSkirt", Vector3.new(16.5, 5, 17),
+			decorative(WorldStyle.part("GateSkirt", Vector3.new(16.24, 5, 17),
 				origin * CFrame.new(towerX + sx * 0.25, 2.5, WALL_HALF), model, PALETTE.stone, MATERIAL.block))
-			decorative(WorldStyle.part("GateStringCourse", Vector3.new(17, 0.9, 17.4),
+			decorative(WorldStyle.part("GateStringCourse", Vector3.new(16.86, 0.9, 17.4),
 				origin * CFrame.new(towerX + sx * 0.5, 5, WALL_HALF), model, PALETTE.stoneWarm, MATERIAL.stone))
 			decorative(WorldStyle.part("BannerCrossbar", Vector3.new(6.4, 0.55, 1.1),
 				origin * CFrame.new(towerX, 26.5, WALL_HALF + 8.38), model, PALETTE.bannerGold, MATERIAL.iron))

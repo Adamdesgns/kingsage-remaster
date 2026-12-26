@@ -26,7 +26,7 @@ local env = {
 	Instance = { new = function(kind)
 		if kind == "UICorner" then return {} end
 		assert(kind == "TextButton" and not button)
-		button = { Activated = signal(), Destroy = function(self) self.Parent = nil end }
+		button = { Activated = signal(), InputBegan = signal(), Destroy = function(self) self.Parent = nil end }
 		return button
 	end },
 }
@@ -93,6 +93,65 @@ local function engage()
 end
 for _ = 1,60 do beat:fire(1/60) end
 assert(writes == 0 and casts == 0)
+-- The same button can come back under a finger after a handoff. Deliver
+-- the original release after the new offer has become eligible.
+local function touch()
+	local finger = { UserInputType = e.UserInputType.Touch }
+	if button.InputBegan.fn then button.InputBegan:fire(finger) end
+	return finger
+end
+for _,hz in {30,60} do
+	local function waitForOffer()
+		for _=1,hz do beat:fire(1/hz) end
+		assert(button.Visible and button.Text=="Shoulder view" and h.CameraOffset==zero)
+	end
+	local prompt = { Parent={} }
+	for _,handoff in {"camera","respawn","prompt","warning","movement"} do
+		waitForOffer()
+		local finger = touch()
+		if handoff=="camera" then
+			world.CurrentCamera = setmetatable({},getmetatable(camera))
+			replaced:fire()
+		elseif handoff=="respawn" then
+			player.CharacterRemoving:fire(character)
+			character = table.clone(character)
+			player.Character = character
+		elseif handoff=="prompt" then
+			prompts.PromptShown:fire(prompt)
+			prompts.PromptHidden:fire(prompt)
+		elseif handoff=="warning" then
+			allowed=false; beat:fire(1/hz); allowed=true
+		else
+			hstate.MoveDirection=v(-1,0,0); beat:fire(1/hz); hstate.MoveDirection=zero
+		end
+		centered()
+		waitForOffer()
+		button.Activated:fire(finger)
+		beat:fire(1/hz)
+		assert(h.CameraOffset==zero and button.Text=="Shoulder view","stale touch shifted view after "..handoff)
+	end
+	-- Camera and character properties can update before their listeners.
+	local early = touch()
+	world.CurrentCamera = setmetatable({},getmetatable(camera))
+	button.Activated:fire(early)
+	assert(button.Text == "Shoulder view")
+	early = touch()
+	character = table.clone(character)
+	player.Character = character
+	button.Activated:fire(early)
+	assert(button.Text == "Shoulder view")
+	local first,fresh = touch(),touch()
+	button.Activated:fire(first)
+	assert(button.Text == "Shoulder view")
+	button.Activated:fire(fresh)
+	beat:fire(1/hz)
+	assert(h.CameraOffset.Magnitude>0)
+	button.Activated:fire(touch())
+	centered()
+	world.CurrentCamera = camera
+	replaced:fire()
+end
+print("PASS  old shoulder touches rejected across reoffers at 30 and 60 Hz, fresh touch works")
 engage()
 hstate.MoveDirection = v(0,0,1)
 root.AssemblyLinearVelocity = v(0,0,16)
@@ -323,5 +382,6 @@ locationLost:fire()
 stop()
 centered()
 assert(not button.Parent and not beat.fn and not player.CharacterRemoving.fn and not replaced.fn and not input.WindowFocused.fn)
+assert(not button.InputBegan.fn and not button.Activated.fn)
 assert(not prompts.PromptShown.fn and not prompts.PromptHidden.fn)
 print("PASS  focus, respawn, camera replacement, another controller's offset and teardown")

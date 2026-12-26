@@ -69,7 +69,7 @@ local cameraEnv = {
 	Instance = { new = function(kind)
 		if kind == "UICorner" then return {} end
 		assert(kind == "TextButton" and not button)
-		button = { Activated = signal(), Destroy = function(self) self.Parent = nil end }
+		button = { Activated = signal(), InputBegan = signal(), Destroy = function(self) self.Parent = nil end }
 		return button
 	end },
 }
@@ -191,6 +191,34 @@ assert(not obstacle(pivot,0.4,back+shoulder) and not obstacle(pivot+back,0.4,sho
 assert(obstacle(pivot+back+shoulder,0.4,-back)==tower)
 assert(gap2(tower.CFrame:PointToObjectSpace(pivot+shoulder),tower.Size/2)==0)
 check(corner,back,false,"gate corner")
+
+-- Turning the root changes the world direction of its local CameraOffset
+-- before the shoulder controller can correct it. Probe the corrected eye.
+for _, hz in {30,60} do
+	local start = corner-v(0.70,0,0)
+	pose(start,back)
+	assert(tryView().Magnitude>1)
+	root.CFrame = cf(root.Position)*r.CFrame.Angles(0,-math.pi/2,0)
+	-- If the native eye still shows the old pose, adding a second
+	-- 1.35-stud shift would incorrectly cancel in this safe position.
+	live.Focus,live.CFrame=cf(focus+shoulder),cf(focus+shoulder+back)
+	beat:fire(1/hz)
+	assert(h.CameraOffset.Magnitude>1 and button.Visible, "safe turn lost the camera")
+	root.AssemblyLinearVelocity,hstate.MoveDirection = v(15,0,0),v(1,0,0)
+	root.Position = start+root.AssemblyLinearVelocity/hz
+	root.CFrame = cf(root.Position)*r.CFrame.Angles(0,math.pi/2,0)
+	local centre = root.Position+v(0,1.35,0)
+	local carried = root.CFrame:VectorToWorldSpace(h.CameraOffset)
+	live.Focus, live.CFrame = cf(centre+carried),cf(centre+carried+back)
+	assert(not obstacle(centre+carried+back,0.4,-back))
+	assert(obstacle(centre+shoulder+back,0.4,-back)==tower)
+	beat:fire(1/hz)
+	local corrected=root.CFrame:VectorToWorldSpace(h.CameraOffset)
+	assert(not obstacle(centre+corrected+back,0.4,-back), "reversal swung focus into gate tower")
+	assert(h.CameraOffset==zero and not button.Visible)
+	root.AssemblyLinearVelocity,hstate.MoveDirection = zero,zero
+end
+print("PASS  30/60 Hz turns respect the actual gate even when CameraOffset rotates with the avatar")
 
 -- With a low, upward-looking phone camera, the unshifted eye remains
 -- 0.44 studs above the actual street. A hard landing would dip a

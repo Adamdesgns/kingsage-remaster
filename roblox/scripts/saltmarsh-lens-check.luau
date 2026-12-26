@@ -71,7 +71,7 @@ local button: any = nil
 env.Instance = { new = function(kind)
 	if kind == "UICorner" then return {} end
 	assert(kind == "TextButton" and not button)
-	button = { Activated = signal(), Destroy = function(self) self.Parent = nil end }
+	button = { Activated = signal(), InputBegan = signal(), Destroy = function(self) self.Parent = nil end }
 	return button
 end }
 local lens = load("client/SaltmarshLens")
@@ -124,6 +124,63 @@ assert(not button.Visible and rays == 0 and writes == 0 and button.Parent == loc
 sync:fire(normal)
 for _ = 1, 60 do beat:fire(1/60) end
 assert(button.Visible and writes == 0 and rays <= 6, "automatic zoom or costly idle checks")
+local function touch()
+	local finger = { UserInputType=e.UserInputType.Touch }
+	if button.InputBegan.listener then button.InputBegan:fire(finger) end
+	return finger
+end
+for _,hz in {30,60} do
+	local function waitForOffer()
+		for _=1,hz do beat:fire(1/hz) end
+		assert(button.Visible and button.Text:find("Look closer") and live.FieldOfView==70)
+	end
+	for _,handoff in {"camera","respawn","alert","move"} do
+		waitForOffer()
+		local old = touch()
+		if handoff=="camera" then
+			world.CurrentCamera = setmetatable({},getmetatable(camera))
+			replaced:fire()
+		elseif handoff=="respawn" then
+			player.CharacterRemoving:fire(character)
+			character = table.clone(character)
+			player.Character,root.Parent = character,character
+		elseif handoff=="alert" then
+			client.battleCall.Visible = true
+			beat:fire(1/hz)
+			client.battleCall.Visible = false
+		else
+			h.MoveDirection = v(1,0,0)
+			beat:fire(1/hz)
+			h.MoveDirection = v(0,0,0)
+		end
+		released()
+		waitForOffer()
+		button.Activated:fire(old)
+		beat:fire(1/hz)
+		assert(live.FieldOfView==70 and button.Text:find("Look closer"),"stale touch zoomed after "..handoff)
+	end
+	local early = touch()
+	world.CurrentCamera = setmetatable({},getmetatable(camera))
+	button.Activated:fire(early)
+	assert(button.Text:find("Look closer"),"pressed before the camera changed")
+	early = touch()
+	character = table.clone(character)
+	player.Character,root.Parent = character,character
+	button.Activated:fire(early)
+	assert(button.Text:find("Look closer"),"pressed before the character changed")
+	local first,fresh = touch(),touch()
+	button.Activated:fire(first)
+	assert(button.Text:find("Look closer"))
+	button.Activated:fire(fresh)
+	for _=1,hz/5 do beat:fire(1/hz) end
+	assert(math.abs(live.FieldOfView-60.4296875)<0.001)
+	button.Activated:fire(touch())
+	for _=1,hz/5+1 do beat:fire(1/hz) end
+	assert(live.FieldOfView==70 and button.Text:find("Look closer"))
+	world.CurrentCamera = camera
+	replaced:fire()
+end
+print("PASS  stale lens releases ignored across handoffs, fresh 30 and 60 Hz zoom and reversal")
 for _, size in { {320,640}, {390,844}, {844,390}, {1150,522} } do
 	live.ViewportSize = r.Vector2.new(size[1],size[2])
 	open()
@@ -195,6 +252,14 @@ print("PASS  live alerts, stale state, table, battle, story, chair, movement, me
 open()
 player.CharacterRemoving:fire(character)
 released()
+-- The place can retain its camera over a character handoff. A native
+-- subject change may already be visible before CharacterRemoving runs.
+open()
+h = table.clone(h)
+character = table.clone(character)
+player.Character,root.Parent,live.CameraSubject=character,character,h
+beat:fire(1/60)
+released()
 open()
 services.UserInputService.WindowFocusReleased:fire()
 released()
@@ -217,4 +282,5 @@ stop()
 stop()
 released()
 assert(not button.Parent and not beat.listener and not replaced.listener and not player.CharacterRemoving.listener)
+assert(not button.InputBegan.listener and not button.Activated.listener)
 print("PASS  respawn, window focus, camera replacement, another FOV owner and teardown")

@@ -127,6 +127,7 @@ local executable = between(client, 'local PracticeSiege = require(script:WaitFor
 	.. between(client, "local function openTableView", "requestOpenLocalTable = openTableView")
 	.. between(client, 'local function refreshViewport()', 'banner:GetPropertyChangedSignal("Visible"):Connect(')
 	.. between(client, "invitation.ready = function()", 'battleCall:GetPropertyChangedSignal("Visible"):Connect(function()')
+	.. between(client, 'workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(', '-- Check live orders on receipt')
 	.. [[
 buildBattlePanel = guardProduction
 return {
@@ -143,6 +144,10 @@ return {
 	end,
 	build = buildTablePanel,
 	open = openTableView,
+	lesson = function(defend, flight)
+		activeTab = "war"
+		openTableTraining("home", defend, flight)
+	end,
 	leave = exitTableView,
 	refreshPrompts = refreshLocalPromptAvailability,
 	hookPrompt = hookLocalPrompt,
@@ -202,6 +207,11 @@ local function context(width: number, screen: any?): any
 	local resized = signal()
 	local camera = { ViewportSize = { X = width, Y = if screen then screen.height else 844 }, CameraType = "Scriptable" }
 	function camera:GetPropertyChangedSignal(name) assert(name == "ViewportSize"); return resized end
+	local cameraChange = signal()
+	local world = { CurrentCamera = camera, GetPropertyChangedSignal = function(_, key)
+		assert(key == "CurrentCamera")
+		return cameraChange
+	end }
 	local input = { InputChanged = signal(), InputEnded = signal(), WindowFocusReleased = signal() }
 	local village = { id = "home", name = "Emberfall", kingdomId = "mine", army = { scout = 5 }, buildings = { barracks = 1 } }
 	local latest = { status = "online", snapshot = { world = { villages = { village } } } }
@@ -262,7 +272,7 @@ local function context(width: number, screen: any?): any
 		script = { WaitForChild = function(_self, name) assert(name == "PracticeSiege"); return moduleToken end },
 		require = function(token) assert(token == moduleToken); return plannerModule end,
 		remotes = { WaitForChild = function(_self, name) assert(name == "QueueCommand"); return remote end },
-		workspace = { CurrentCamera = camera }, gui = gui, player = { Character = character },
+		workspace = world, gui = gui, player = { Character = character },
 		battleCall = { Visible = false }, villageLabel = tostring,
 		MarchBriefing = require("../src/shared/MarchBriefing"), TimeUtil = { isoToEpoch = tonumber },
 		nowServerSeconds = function() return 100 end,
@@ -305,6 +315,12 @@ local function context(width: number, screen: any?): any
 	end
 	return {
 		api = api, planner = planner, sent = sent, camera = camera, snapshot = latest.snapshot, input = input,
+		cameraSwap = function(nextCamera)
+			camera, resized = nextCamera, signal()
+			function camera:GetPropertyChangedSignal(name) assert(name == "ViewportSize"); return resized end
+			world.CurrentCamera = camera
+			cameraChange:Fire()
+		end,
 		resize = function(nextScreen)
 			screen = nextScreen
 			camera.ViewportSize = { X = screen.width, Y = screen.height }
@@ -351,6 +367,70 @@ local function context(width: number, screen: any?): any
 end
 
 local flightMode = require("@lune/process").args[1]
+-- A council lesson begins in the street. The table itself is still a
+-- deliberate overhead view, including after a camera replacement.
+if not flightMode then
+	local portrait = { width=320, height=640, left=0, right=0, top=36, bottom=20 }
+	local wide = { width=844, height=390, left=44, right=44, top=36, bottom=12 }
+	local tableEye = roblox.Vector3.new(805, 150, 674)
+	local function street(cam, x)
+		cam.CameraType = "Custom"
+		cam.CameraSubject = {}
+		cam.FieldOfView = 68
+		cam.CFrame = roblox.CFrame.new(x, 6, 619)
+		local point, rider = cam.CFrame, cam.CameraSubject
+		return function()
+			assert(cam.CameraType == "Custom" and cam.CFrame == point
+				and cam.CameraSubject == rider and cam.FieldOfView == 68, "lesson stole the walking camera")
+		end
+	end
+	for _, path in { "Merlin", "Elin", "Toma", "Leave", "Watch" } do
+		local ctx = context(portrait.width, portrait)
+		local assertWalk = street(ctx.camera, 808)
+		ctx.api.open({ villageId="home", centerX=805, centerZ=604, boundsHalf=75, onFootLesson=true })
+		ctx.api.lesson(path == "Elin", path == "Toma")
+		local walkAway = ctx.meetMerlin()
+		ctx.flush()
+		assertWalk()
+		assert(ctx.api.state().practice and findText(ctx.api.state().panel,"Leave lesson"), path)
+		ctx.resize(wide)
+		ctx.flush()
+		assertWalk()
+		local replacement = { ViewportSize = { X=wide.width, Y=wide.height } }
+		local assertReplacement = street(replacement, 807)
+		ctx.cameraSwap(replacement)
+		ctx.flush()
+		assertWalk()
+		assertReplacement()
+		local panel = assert(ctx.api.state().panel)
+		if path == "Merlin" or path == "Toma" then
+			assert(findText(panel, if path == "Toma" then "Map" else "War")).Activated:Fire()
+			ctx.flush()
+			assert(replacement.CameraType == "Scriptable" and replacement.CFrame.Position == tableEye)
+			assert(findText(ctx.api.state().panel, "Step away from the table")).Activated:Fire()
+			assert(replacement.CameraType == "Custom")
+		else
+			if path == "Leave" then
+				assert(findText(panel, "Leave lesson")).Activated:Fire()
+			else
+				if path == "Watch" then ctx.snapshot.watchReports = {{ status="approaching" }} else walkAway() end
+				ctx.api.interrupt()
+			end
+			assertReplacement()
+		end
+		ctx.flush()
+		assert(not ctx.api.state().inTable and #ctx.sent == 0)
+	end
+	local ctx = context(390)
+	ctx.api.open({ villageId="home", centerX=805, centerZ=604, boundsHalf=75 })
+	assert(ctx.camera.CameraType == "Scriptable" and ctx.camera.CFrame.Position == tableEye)
+	local nextCamera = {ViewportSize=ctx.camera.ViewportSize}
+	ctx.cameraSwap(nextCamera)
+	assert(nextCamera.CameraType == "Scriptable" and nextCamera.CFrame.Position == tableEye)
+	ctx.api.leave()
+	assert(nextCamera.CameraType == "Custom")
+	print("PASS  three street lessons keep the walking view through rotation and camera changes. Only table choices go overhead.")
+end
 if flightMode == "--toma-orders" or flightMode == "--toma" then
 	local json = require("@lune/serde")
 	local replies = if flightMode == "--toma" then json.decode("json", require("@lune/stdio").readToEnd()) else nil
