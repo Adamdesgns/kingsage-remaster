@@ -8,7 +8,7 @@ local brass, amber, iron = rgb(215, 152, 62), rgb(255, 214, 133), rgb(39, 45, 61
 local timber, oak, red = rgb(85, 57, 45), rgb(162, 106, 68), rgb(147, 52, 42)
 local grass, chalk = rgb(83, 113, 84), rgb(224, 207, 163)
 
-function Vision.mount(parent: Frame, page: any, width: number): boolean
+function Vision.mount(parent: Frame, page: any, width: number, onPage: (() -> boolean)?): boolean
 	local result = page.vision
 	if type(result) ~= "table" or type(result.ferry) ~= "boolean" then return false end
 	local scale, limit, used = page.scale, page.limit, result.used
@@ -105,8 +105,8 @@ function Vision.mount(parent: Frame, page: any, width: number): boolean
 		end
 	end
 	local finish = 1.13
-	local reduced = false
-	pcall(function() reduced = game:GetService("GuiService").ReducedMotionEnabled == true end)
+	local gui = game:GetService("GuiService")
+	local reduced = gui.ReducedMotionEnabled == true
 	show(if reduced then finish else 0)
 	view.Parent = parent
 	if reduced then return true end
@@ -117,6 +117,8 @@ function Vision.mount(parent: Frame, page: any, width: number): boolean
 	end
 	tick = Run.Heartbeat:Connect(function(dt)
 		if not view.Parent or not parent.Parent then stop(); return end
+		if gui.ReducedMotionEnabled then show(finish); stop(); return end
+		if onPage and not onPage() then return end
 		age += dt
 		since += dt
 		if since < 1/24 and age < 3.1 then return end

@@ -172,6 +172,22 @@ local function row(parent: Instance, height: number): Frame
 	return item
 end
 
+-- Caption the ride on the carving, which may differ from the draft on
+-- the map. Use the recorded wall decision, never the selected landing.
+local function rideCaption(event: any, prefix: string): string
+	if event.code == "enteredFort" then return prefix .. "inside via GATE" end
+	local point = event.position
+	if typeof(point) == "table" then
+		for _, id in Trial.anchors do
+			local mark = assert(Config.objective(id))
+			if mark.position.x == point.x and mark.position.y == point.y then
+				return prefix .. "stopped at " .. mark.short
+			end
+		end
+	end
+	return prefix .. "stopped at wall"
+end
+
 -- Miniature route strips share a scale and the same open space at the
 -- gate. End each trace at its recorded decision, never at the planned keep.
 local function drawRide(item: TextButton, event: any, before: boolean)
@@ -474,13 +490,17 @@ function Controller:_drawRoutes()
 		local anchor = assert(Config.objective(self.trial.anchor)).position
 		local origin = Config.EAST_TOWER
 		local gold = Color3.fromRGB(255, 223, 123)
-		-- A dotted arc keeps the spell legible over an ordinary squad line.
-		for i = 0, 12 do
-			local t = i / 12
+		-- Underline the chosen leg on the approach side. A bow into the
+		-- courtyard suggested a breach even when the riders held at EAST.
+		-- The 38px offset clears the 30px replay rim and the flags below.
+		local intervals = if anchor.x == origin.x then 0 elseif anchor.x == Config.GATE.x then 6 else 12
+		for i = 0, intervals do
+			local t = i / math.max(1, intervals)
+			local size = if i == intervals then 8 else 3
 			local spark = feature(layer, "Waylight" .. i, {
-				x = origin.x + (anchor.x - origin.x) * t,
-				y = origin.y + 11 * math.sin(math.pi * t),
-			}, gold, if i % 3 == 0 then 6 else 3, if i % 3 == 0 then 6 else 3)
+				x = origin.x + (anchor.x - origin.x) * t, y = origin.y,
+			}, gold, size, size)
+			spark.Position += UDim2.fromOffset(0, 38)
 			spark.Rotation, spark.ZIndex = 45, 7
 		end
 	end
@@ -1154,7 +1174,14 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 					and trial.review and trial.review.previous and Trial.echoes(trial.first).riders
 				local first = previous and trial.showFirst and trial.echo == "riders"
 				local vision = if first then trial.first else result
-				label(root, if previous then "Tap either ride to see the turn." else "Cast Echo to revisit the wall.", 14, true)
+				if self.revealedEvents >= steps.riders then
+					local event = vision.phaseEvents[if first then previous else steps.riders]
+					local prefix = if first then "First ride · " elseif previous then "Waylight · " else "Riders "
+					local caption = label(root, rideCaption(event, prefix), 14, true)
+					caption.Name = "RideCaption"
+				else
+					label(root, "Cast Echo to revisit the wall.", 14, true)
+				end
 				local pulse = trial.pulse == true
 				trial.pulse = false
 				local ok, problem = pcall(mountVision, root, vision.phaseEvents, if first then previous else self.revealedEvents, parent.AbsoluteSize.X - 12, pulse)
@@ -1184,7 +1211,8 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 					local step = steps[key]
 					local active = trial.echo == key
 					local ink = if active then Color3.fromRGB(104, 77, 142) else Color3.fromRGB(56, 56, 91)
-					local cast = button(echoes, choice[2], ink, function()
+					local action = if key == "end" then "End\nEcho" else "Echo\n" .. choice[2]
+					local cast = button(echoes, action, ink, function()
 						if self.uiRevision ~= revision or self.result ~= result or self.busy or self.drawing then return end
 						trial.echo, trial.showFirst = key, nil
 						trial.pulse = true
@@ -1202,7 +1230,8 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 			local landings = row(root, 44)
 			for index, id in Trial.anchors do
 				local target = assert(Config.objective(id))
-				local cast = button(landings, target.short, if trial.anchor == id then Color3.fromRGB(135, 87, 34) else Color3.fromRGB(44, 62, 91), function()
+				local action = if id == "eastTower" then "Hold at\nEAST" else "Ride to\n" .. target.short
+				local cast = button(landings, action, if trial.anchor == id then Color3.fromRGB(135, 87, 34) else Color3.fromRGB(44, 62, 91), function()
 					if self.uiRevision == revision then self:_aim(id) end
 				end)
 				cast.Name, cast.LayoutOrder = "Land_" .. id, index

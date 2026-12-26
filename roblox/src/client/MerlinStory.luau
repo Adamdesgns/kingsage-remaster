@@ -6,7 +6,7 @@ export type Action = { id: string, text: string }
 export type Page = {
 	heading: string, line: string, prompt: string, actions: { Action },
 	scale: number?, limit: number?, road: number?, woods: number?,
-	secondSight: boolean?, vision: { ferry: boolean, used: number }?,
+	secondSight: boolean?, chair: boolean?, vision: { ferry: boolean, used: number }?,
 }
 export type State = { page: () -> Page, choose: (string) -> boolean }
 
@@ -64,6 +64,7 @@ function Story.begin(fixture: any, carving: boolean): State?
 		if ending then
 			return {
 				secondSight = carving,
+				chair = true,
 				heading = "The thirteenth chair",
 				line = "“Rhys rowed back alone for Arthur. At dawn the twelve stood for their king. Arthur pulled out the thirteenth chair for Rhys.”",
 				prompt = if carving then "A ripple takes the hall. Only the little sun remains beneath your thumb."

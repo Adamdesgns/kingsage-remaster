@@ -161,10 +161,11 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 	originalSelection = GuiService.SelectedObject
 	prompt.Enabled = false
 
-	local function fitCrossing(relief: Frame)
+	local function fitRelief(relief: Frame)
 		local width = frame.Size.X.Offset - 32
 		relief.Visible = width >= 176 and frame.Size.Y.Offset >= 372
-		relief.Size = UDim2.new(1, -8, 0, math.clamp(math.floor(width * 0.43), 76, 118))
+		local cap = if relief.Name == "ChairRelief" then 152 else 118
+		relief.Size = UDim2.new(1, -8, 0, math.clamp(math.floor(width * 0.43), 76, cap))
 	end
 	local function resize()
 		local a, b = GuiService:GetGuiInset()
@@ -174,8 +175,8 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			elseif carving then 298 elseif reading or tale or #library > 2 then 524 else 428)
 		frame.Size = UDim2.fromOffset(width, height)
 		frame.Position = UDim2.fromOffset(a.X + math.floor((size.X - width) / 2), a.Y + size.Y - height - 10)
-		local relief = frame:FindFirstChild("Crossing", true)
-		if relief and relief:IsA("Frame") then fitCrossing(relief) end
+		local relief = frame:FindFirstChild("Crossing", true) or frame:FindFirstChild("ChairRelief", true)
+		if relief and relief:IsA("Frame") then fitRelief(relief) end
 	end
 	resize()
 	table.insert(cleanup, camera:GetPropertyChangedSignal("ViewportSize"):Connect(resize))
@@ -221,9 +222,15 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		end)
 		close.Size = UDim2.fromOffset(closeWidth, 44)
 		close.Position = UDim2.new(1, -closeWidth, 0, 0)
-		local speaker = label(leaf, "Speaker", if volume then "MERLIN    /    " .. volume.title elseif reading then "MERLIN    /    BEACON"
+		-- Keep both magic shortcuts within one tap without taking the first
+		-- screenful away from the story, even after a rewind or comparison.
+		local shortcuts = not carving and not reading and not tale and (train ~= nil or chapter ~= nil)
+		local speaker = label(leaf, "Speaker", if shortcuts then "Play as Merlin"
+			elseif volume then "MERLIN    /    " .. volume.title elseif reading then "MERLIN    /    BEACON"
 			elseif secondSight then "SECOND SIGHT" elseif carving then "SALTMARSH" else "MERLIN    /    SALTMARSH", 12, gold)
-		speaker.Size = UDim2.new(1, -closeWidth - 4, 0, 24)
+		local titleWidth = 80
+		speaker.Size = if shortcuts then UDim2.fromOffset(titleWidth, 32) else UDim2.new(1, -closeWidth - 4, 0, 24)
+		speaker.TextWrapped = shortcuts
 		if tale then
 			local note = label(leaf, if saddle then "StableCount" elseif supper then "Watch" elseif lake then "Riders" else "FirstRide", page.note, 13, sage)
 			note.Position, note.Size = UDim2.fromOffset(0, 24), UDim2.new(1, -70, 0, 21)
@@ -233,8 +240,8 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		elseif not carving then
 			for i = 1, 13 do
 				local place = box(leaf, "Place" .. i, if i < 13 then muted else gold, 7)
-				place.Size = UDim2.fromOffset(6, 6)
-				place.Position = UDim2.fromOffset((i - 1) * 12, 31)
+				place.Size = UDim2.fromOffset(4, 4)
+				place.Position = UDim2.fromOffset((i - 1) * 6, 36)
 				place.Rotation = if i == 13 then 45 else 0
 				place.BackgroundTransparency = if i == 13 and not page.scale then 0 else 0.45
 			end
@@ -275,14 +282,24 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		end
 		-- The replay is optional. Keep the two clocks and verdict accessible
 		-- even with no module, no graphics, or a very short landscape view.
-		if page.vision and page.limit and page.scale then
-			local vision = optional("CrossingVision")
+		local chair = page.chair and not tale and not reading
+		if chair or (page.vision and page.limit and page.scale) then
+			local vision = optional(if chair then "ChairVision" else "CrossingVision")
 			if vision and type(vision.mount) == "function" then
 				local width = frame.Size.X.Offset - 32
-				local relief = box(body, "Crossing", ink, 6)
-				relief.LayoutOrder = 0
-				fitCrossing(relief)
-				local ok, shown = pcall(vision.mount, relief, page, width)
+				local relief = box(body, if chair then "ChairRelief" else "Crossing", ink, 6)
+				relief.LayoutOrder = 5
+				fitRelief(relief)
+				-- The verdict can push the carving below a short reading
+				-- window. Save its performance until the reader reaches it.
+				local function onPage()
+					if current ~= revision or not relief.Visible then return false end
+					local y = relief.AbsolutePosition.Y - body.AbsolutePosition.Y
+					local h = relief.AbsoluteSize.Y
+					local seen = math.min(y+h,body.AbsoluteSize.Y) - math.max(0,y)
+					return h > 0 and seen >= h * 0.8
+				end
+				local ok, shown = pcall(vision.mount, relief, page, width, onPage)
 				if not (ok and shown) then relief:Destroy() end
 			end
 		end
@@ -389,14 +406,14 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			bar(chart, "Ash", clock.ash.returnMs, clock.remainingMs, page.span, 28)
 		elseif not carving then
 			-- The private chapters leave the player's Saltmarsh choice alone.
-			local chapters = box(body, "PlayAsMerlin", ink, 6)
-			chapters.Visible = train ~= nil or chapter ~= nil
-			chapters.LayoutOrder = -1
-			chapters.Size = UDim2.new(1, -8, 0, 52)
+			local chapters = box(leaf, "PlayAsMerlin", ink, 6)
+			chapters.Visible = shortcuts
+			chapters.Position = UDim2.fromOffset(titleWidth + 6, 0)
+			chapters.Size = UDim2.new(1, -titleWidth - closeWidth - 12, 0, 44)
 			local split = train ~= nil and chapter ~= nil
 			local size = if split then UDim2.new(0.5, -3, 1, 0) else UDim2.fromScale(1, 1)
 			if train then
-				local lesson = button(chapters, "MagicLesson", "Play as Merlin\nRing Fort", false, function()
+				local lesson = button(chapters, "MagicLesson", "Ring Fort", page.chair == true, function()
 					if current ~= revision then return end
 					Council.close()
 					train()
@@ -404,8 +421,9 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 				lesson.Size = size
 			end
 			if #library > 0 then
+				paragraph(6, "MoreStories", "More of Merlin’s stories", 14, gold)
 				local tales = box(body, "RoadTales", ink, 6)
-				tales.LayoutOrder = 0
+				tales.LayoutOrder = 7
 				local rows = math.ceil(#library / 2)
 				tales.Size = UDim2.new(1, -8, 0, 54 * rows - 6)
 				for i, entry in library do
@@ -422,7 +440,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 				end
 			end
 			if chapter then
-				local light = button(chapters, "LastLight", "Play as Merlin\nThe Last Light", false, function()
+				local light = button(chapters, "LastLight", "Last Light", false, function()
 					if current ~= revision then return end
 					reading = true
 					draw()

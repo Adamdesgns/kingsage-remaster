@@ -297,8 +297,9 @@ local actualBaker = loadArt("BakerScene")
 local actualPennant, actualSeal = loadArt("PennantScene"), loadArt("SealScene")
 local actualSupper, actualStable = loadArt("SupperScene"), loadArt("StableScene")
 local actualLake, actualMap = loadArt("LakeScene"), loadArt("WinterMap")
-local visionFault = false
-local crossing = luau.load(fs.readFile("roblox/src/client/CrossingVision.luau"), {
+local visionFault, chairFault = false, false
+local function loadCarving(name)
+	return luau.load(fs.readFile("roblox/src/client/"..name..".luau"), {
 	environment = {
 		game = { GetService = function(_, name)
 			if name == "GuiService" then return { ReducedMotionEnabled = true } end
@@ -308,10 +309,21 @@ local crossing = luau.load(fs.readFile("roblox/src/client/CrossingVision.luau"),
 		Enum = rb.Enum, UDim2 = rb.UDim2,
 	},
 })()
+end
+local crossing, chairArt = loadCarving("CrossingVision"),loadCarving("ChairVision")
 local env: any = {
 	game = { GetService = function(_, key) return assert(services[key], key) end },
 	workspace = world, script = { Parent = { WaitForChild = function(_, key) return key end, FindFirstChild = function(_, key) return key end } },
 	require = function(key)
+		if key == "ChairVision" then
+			return { mount = function(parent, page, width, onPage)
+				assert(page.chair and not page.vision and width >= 176)
+				if chairFault then error("Missing optional chair") end
+				parent.chairWidth = width
+				parent.onPage = onPage
+				return chairArt.mount(parent, page, width, onPage)
+			end }
+		end
 		if key == "CrossingVision" then
 			if visionFault then error("Missing optional projection") end
 			return crossing
@@ -534,10 +546,39 @@ assert(not find("EmptySaddle") and node("ColdSupper").Size.X.Scale == 0.5 and no
 press("CloseStory")
 stableFault = false
 speak()
+-- Read the same sort keys and fixed heights as the real UIListLayout.
+-- A fresh scroll starts at the top after every choice, including compares.
+local function storyFirst()
+	local body, title = node("Story"), node("Heading")
+	local lead = 0
+	for _, child in body:GetDescendants() do
+		if child.Parent == body and child.Visible ~= false and child.LayoutOrder
+			and child.LayoutOrder <= title.LayoutOrder and child ~= title then
+			lead += child.Size.Y.Offset + node("UIListLayout").Padding.Offset
+		end
+	end
+	assert(lead == 0, ("A new page hides the story under %d pixels of other content"):format(lead))
+	local art = find("Crossing") or find("ChairRelief")
+	if art then
+		assert(art.LayoutOrder > node("Line").LayoutOrder)
+		assert(art.LayoutOrder > node("Prompt").LayoutOrder)
+	end
+	if find("RoadTales") then
+		for _, name in { "Line", "Prompt", "Compare", "Crossing", "ChairRelief" } do
+			assert(not find(name) or node(name).LayoutOrder < node("MoreStories").LayoutOrder)
+		end
+		assert(node("MoreStories").LayoutOrder < node("RoadTales").LayoutOrder)
+	end
+end
+storyFirst()
 local spells = node("PlayAsMerlin")
-assert(spells.LayoutOrder < node("Heading").LayoutOrder and spells.Size.Y.Offset >= 44)
+assert(spells.Parent == node("Leaf") and spells.Visible and spells.Size.Y.Offset >= 44)
 assert(node("LastLight").Position.X.Scale == 0.5 and node("MagicLesson").Size.X.Scale == 0.5)
+local staleLesson = node("MagicLesson")
 press("woods")
+storyFirst()
+staleLesson.Activated:fire()
+assert(not env.practiceOpen and selection.SelectedObject == node("compare"))
 local previous = node("Line").Text
 local function roadButton(id) return assert(node("Leaf"):FindFirstChild(id)) end
 local function mapButton(id) return assert(node("WinterMap"):FindFirstChild(id)) end
@@ -954,29 +995,56 @@ assert(node("Woods"):FindFirstChild("Duration").Text == "34s")
 refresh()
 assert(not merlin.Enabled and node("Line").Text == opening)
 press("woods")
+storyFirst()
 assert(node("Line").Text:find("4s late") and not find("next"))
 press("compare")
+storyFirst()
 assert(node("Line").Text:find("5s to spare"))
 press("next")
+storyFirst()
 initial.Activated:fire()
 assert(node("Heading").Text:find("iron chain") and not find("next"))
 assert(node("Road"):FindFirstChild("Duration").Text == "18.75s")
 assert(node("Woods"):FindFirstChild("Duration").Text == "12s")
 press("road")
+storyFirst()
 assert(node("Line").Text:find("3.75s late") and not find("next"))
 press("compare")
+storyFirst()
 assert(node("Line").Text:find("3s to spare"))
 press("compare")
 assert(not find("next"))
 press("compare")
 press("next")
+storyFirst()
 assert(node("Line").Text:find("thirteenth chair") and not find("Compare"))
+assert(node("ChairRelief").chairWidth == node("MerlinCouncil").Size.X.Offset - 32)
+assert(node("ChairVision") and node("KingsHand") and node("RhysCup"))
+do
+	local relief,body = node("ChairRelief"),node("Story")
+	body.AbsoluteSize,body.AbsolutePosition = rb.Vector2.new(288,240),rb.Vector2.new(0,50)
+	relief.AbsoluteSize,relief.AbsolutePosition = rb.Vector2.new(280,124),rb.Vector2.new(0,240)
+	assert(not relief.onPage())
+	relief.AbsolutePosition = rb.Vector2.new(0,180)
+	assert(relief.onPage())
+end
+assert(node("Prompt").Text:find("19, 33") and node("MagicLesson").Text == "Ring Fort")
+for _, dim in { {320, 568}, {568, 320}, {1024, 768} } do
+	camera.ViewportSize = rb.Vector2.new(dim[1], dim[2])
+	resize:fire()
+	local relief = node("ChairRelief")
+	local aspect = (node("MerlinCouncil").Size.X.Offset - 32) / relief.Size.Y.Offset
+	assert(aspect >= 1.65 and aspect <= 3.4 and relief.Visible == (dim[2] > 400))
+end
 press("again")
-assert(node("Line").Text == opening)
+assert(node("Line").Text == opening and not find("ChairRelief"))
 press("road")
 press("next")
 press("woods")
+chairFault = true
 press("next")
+assert(not find("ChairRelief") and node("Line").Text:find("thirteenth chair") and node("MagicLesson"))
+chairFault = false
 press("leave")
 assert(merlin.Enabled and selection.SelectedObject == nil)
 closed()
@@ -987,12 +1055,24 @@ for _, dim in { {320, 568}, {568, 320}, {390, 844}, {1024, 768} } do
 	camera.ViewportSize = rb.Vector2.new(dim[1], dim[2])
 	resize:fire()
 	local frame = node("MerlinCouncil")
+	storyFirst()
+	local leafWidth = frame.Size.X.Offset + node("Leaf").Size.X.Offset
+	local group, close = node("PlayAsMerlin"), node("CloseStory")
+	local width = leafWidth * group.Size.X.Scale + group.Size.X.Offset
+	assert(group.Position.X.Offset >= node("Speaker").Size.X.Offset + 6)
+	assert(group.Position.X.Offset + width <= leafWidth + close.Position.X.Offset - 6)
+	assert(group.Size.Y.Offset < node("Story").Position.Y.Offset)
+	for _, id in { "MagicLesson", "LastLight" } do
+		local link = node(id)
+		assert(link.Parent == group and link.Size.X.Scale * width + link.Size.X.Offset >= 44)
+	end
 	assert(frame.Size.X.Offset <= dim[1] - 20 and frame.Position.X.Offset >= 10)
 	assert(frame.Size.Y.Offset + frame.Position.Y.Offset <= dim[2] - 20 and frame.Position.Y.Offset >= 46)
 	assert(node("Story").Size.Y.Offset + node("Leaf").Size.Y.Offset + frame.Size.Y.Offset > 100)
 	assert(node("road").Text:find("25s") and node("woods").Text:find("34s"))
 	assert(node("Prompt").LayoutOrder < node("Line").LayoutOrder)
 end
+print("PASS  story and verdict before optional art and side tales, fixed Ring Fort and Last Light on four displays")
 local stale = node("CloseStory")
 battleCall.Visible = true
 warning:fire()
@@ -1066,7 +1146,9 @@ do
 	press("compare")
 	assert(node("Line").Text:find("3s to spare") and node("Guard").CFrame.X > 1)
 	press("next")
+	storyFirst()
 	assert(node("Heading").Text == "The thirteenth chair" and not node("Prompt").Text:find("19, 33"))
+	assert(node("ChairRelief").chairWidth and not find("MagicLesson") and not find("RoadTales"))
 	assert(node("leave").Text == "Set the oar back" and node("again").Text == "Cast again")
 	press("again")
 	assert(node("Heading").Text:find("last ferry") and not find("secondSight"))

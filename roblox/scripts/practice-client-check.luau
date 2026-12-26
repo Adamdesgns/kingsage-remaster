@@ -665,6 +665,69 @@ local function accepted(controller)
 	} }
 end
 
+-- Real narrow-panel widths after the HUD's 8px margins. The planning
+-- hint sits on the approach side, where a held tower cannot look breached.
+do
+	local cases = {
+		{ screen = "320x568", panel = 304, board = 292 },
+		{ screen = "568x320", panel = 276, board = 268, split = true },
+		{ screen = "568x320 inset", panel = 232, board = 224, split = true },
+	}
+	for _, size in cases do
+		local c, sent, replies = newController()
+		assert(c:beginTrial(nil))
+		local function show()
+			local board = if size.split then instance("Frame") else nil
+			local root = build(c, size.panel, board)
+			local canvas = find(board or root, "RouteCanvas")
+			canvas.AbsoluteSize = roblox.Vector2.new(size.board, size.board)
+			drainTasks()
+			return root, canvas
+		end
+		find(show(), "SubmitPracticeSiege").Activated:Fire()
+		local reply = accepted(c)
+		reply.practiceSiege.phaseEvents = {
+			{ phase = "wall", code = "objectiveWon", feature = "gate", position = Config.GATE, text = "Gate opened" },
+			{ phase = "wall", code = "objectiveWon", feature = "eastTower", position = Config.EAST_TOWER, text = "East quiet" },
+			{ phase = "wall", code = "blockedAtWall", squad = "riders", position = Config.EAST_TOWER, text = "Riders stopped" },
+			{ phase = "keep", code = "siegeLost", feature = "keep", text = "Held" },
+		}
+		replies[1](reply)
+		local replay = show()
+		for _, id in { "eastTower", "gate", "westTower" } do
+			find(show(), "Land_" .. id).Activated:Fire()
+			local screen, canvas = show()
+			local endX = Config.objective(id).position.x * size.board / 100
+			local startX = Config.EAST_TOWER.x * size.board / 100
+			local dots, minX, maxX = 0, math.huge, -math.huge
+			for _, cue in find(canvas, "Routes"):GetChildren() do
+				if not cue.Name:match("^Waylight") then continue end
+				dots += 1
+				local x = cue.Position.X.Scale * size.board + cue.Position.X.Offset
+				local y = cue.Position.Y.Scale * size.board + cue.Position.Y.Offset
+				local radius = cue.Size.X.Offset / math.sqrt(2)
+				local wall = (1 - Config.FRONT_WALL_Y / 100) * size.board
+				-- Leave the 54px decision ring, 3px rim and 22px flag clear.
+				assert(y - radius > wall + 30 and y + radius < size.board * 0.95 - 11,
+					string.format("%s %s Waylight center %.1fpx from the wall, crosses the replay or squads", size.screen, id, y - wall))
+				minX, maxX = math.min(x, minX), math.max(x, maxX)
+			end
+			assert(dots <= 13 and (if id == "eastTower" then dots == 1 else dots > 1), "False or missing turn")
+			assert(math.abs(minX - endX) < 0.01 and math.abs(maxX - startX) < 0.01)
+			local action = find(screen, "Land_" .. id)
+			assert(action.Text == (if id == "eastTower" then "Hold at\nEAST" else "Ride to\n" .. Config.objective(id).short))
+		end
+		assert(#sent == 1, "A route hint sent a siege")
+		for _, key in { "gate", "eastTower", "riders", "end" } do
+			local echo = find(replay, "Echo_" .. key)
+			assert(echo.Text:find("Echo") and dimension(echo, "X", size.panel) >= 50 and dimension(echo, "Y", 700) >= 44)
+		end
+		assert(find(replay, "RideCaption").Text == "Riders stopped at EAST")
+		c:hide()
+	end
+end
+pass("Ring Fort 320x568 and split landscape separate Echo from route choices and keep Waylight outside the wall")
+
 do
 	local controller, sent, callbacks = newController()
 	local root = build(controller, 390)
@@ -1060,6 +1123,10 @@ for _, width in { 320, 390 } do
 		local flat = screen()
 		assert(find(flat, "Echo_gate") and find(flat, "RouteCanvas") and find(flat, "Rewind"))
 		assert(not find(flat, "PracticeSiege"):FindFirstChild("RingFortVision"), "Missing art left a blank row")
+		local prefix = if moved then "Waylight · " else "Riders "
+		local destination = if expected == "enteredFort" then "inside via GATE"
+			elseif result == results.westTower then "stopped at WEST" else "stopped at EAST"
+		assert(find(flat, "RideCaption").Text == prefix .. destination, "Missing art lost the recorded crossing")
 		omitArt = false
 		local route = fingerprint(c:_request())
 		for _, key in { "gate", "eastTower", "riders" } do
@@ -1075,6 +1142,9 @@ for _, width in { 320, 390 } do
 			local miniature = find(echo, "RingFortVision")
 			assert(miniature:FindFirstChild("GateBolt").CFrame.X < -2 and miniature:FindFirstChild("Echo"))
 			assert((miniature:FindFirstChild("EastFire") ~= nil) == (key == "gate"))
+			local caption = find(echo, "PracticeSiege"):FindFirstChild("RideCaption")
+			assert((caption ~= nil) == (key == "riders"), "Echo disclosed the decision before the riders arrived")
+			if caption then assert(caption.Text == prefix .. destination) end
 			local signet = miniature:FindFirstChild("Riders")
 			assert((signet ~= nil) == (key == "riders"), "Echo showed the Riders at the wrong step")
 			if signet then
@@ -1127,6 +1197,7 @@ for _, width in { 320, 390 } do
 			first.Activated:Fire()
 			local earlier = screen()
 			now.Activated:Fire()
+			assert(find(earlier, "RideCaption").Text == "First ride · stopped at EAST", "The draft mislabeled the first ride")
 			local fort = find(earlier, "RingFortVision")
 			assert(fort:FindFirstChild("Riders").CFrame.X > 6 and fort:FindFirstChild("WallStop"))
 			assert(fort:FindFirstChild("Echo") and not find(screen(), "RingFortVision"):FindFirstChild("Echo"))
@@ -1138,7 +1209,9 @@ for _, width in { 320, 390 } do
 			checkRideChoices(flatRide, true)
 			find(flatRide, "RideNow").Activated:Fire()
 			omitArt = false
-			local current = find(screen(), "RingFortVision")
+			local active = screen()
+			assert(find(active, "RideCaption").Text == prefix .. destination)
+			local current = find(active, "RingFortVision")
 			local x = (result.phaseEvents[9].position.x - Config.GATE.x) * 0.32
 			assert(math.abs(current:FindFirstChild("Riders").CFrame.X - x) < 0.01 and c.result == result)
 			assert(c.status:find(result.phaseEvents[9].text, 1, true))

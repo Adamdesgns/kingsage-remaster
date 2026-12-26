@@ -15,7 +15,8 @@ local function signal()
 end
 local input = { WindowFocusReleased = signal(), WindowFocused = signal(), GetFocusedTextBox = function(self) return self.text end }
 local gui, vr = {}, { VREnabled = true }
-local services = { UserInputService = input, GuiService = gui, VRService = vr }
+local prompts = { PromptShown=signal(), PromptHidden=signal() }
+local services = { UserInputService = input, GuiService = gui, VRService = vr, ProximityPromptService = prompts }
 local beat, replaced, locationLost = signal(), signal(), signal()
 local button: any
 local env = {
@@ -181,4 +182,5 @@ locationLost:fire()
 stop()
 centered()
 assert(not button.Parent and not beat.fn and not player.CharacterRemoving.fn and not replaced.fn and not input.WindowFocused.fn)
+assert(not prompts.PromptShown.fn and not prompts.PromptHidden.fn)
 print("PASS  focus, respawn, camera replacement, another controller's offset and teardown")

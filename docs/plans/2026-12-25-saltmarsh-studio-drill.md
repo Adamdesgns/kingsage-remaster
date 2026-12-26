@@ -4,6 +4,17 @@
 
 [Production plan](2026-12-25-the-watch-at-saltmarsh.md) · [Practice playtest](kingsmarch-merlin-playtest.md) · [Gate register](2026-09-07-player-first-decisions.md)
 
+## Checkpoint after `16cf494`
+
+**Merlin's chair and the first ride.** Keep this section out of sight during the five independent first visits. Use the steps below in a separate guided exercise.
+
+1. Approach Merlin from the gate. Stand still. The walking camera control must give the conversation prompt room. With a second prompt up at the barracks, dismiss just one and check again. Near the inside corner of either tower, a blocked camera shift should leave the native view in place. Test both 320 × 568 and 568 × 320.
+2. Read the two-night story. Try the wrong road before each comparison. The decision and the clock should be in front of the list of eight tales. On a short screen rotate or scroll to the art. Leave it out of sight for four seconds before scrolling back. The ferry should still be waiting to play. Check Ring Fort, Last Light, Back and Close with touch and gamepad, including after a warning.
+3. Only after both successful crossings, look for Arthur at the Round Table. Follow his hand as he draws the chair out and Rhys bows. Count twelve pale cups and a gold one. Compare the sun on the chair with the sun on the oar. Try the ending again from the public oar. It should never offer private lessons. A short landscape window may intentionally hide the picture. Confirm that the story still makes sense with just words. Turning on reduced motion should show the finished scene.
+4. In Ring Fort, compare **Hold at EAST**, **Ride to WEST** and **Ride to GATE**. Echo rewinds the recorded ride. A landing changes a planned ride. No gold mark may claim a breach. Compare the first and revised ride only after the riders reach the wall. The caption, event and miniature should agree. Reject a course, leave and try again. No practice action should send soldiers.
+
+**Reproduced offline.** Ten optional choices once occupied 274 pixels ahead of the story. A missed ferry put 398 pixels ahead of the verdict. The old hold cue extended over 32 pixels into the courtyard on a 320 × 568 board. A shifted view could focus 0.15 studs inside a gate tower. The scripted checks use real layout and model data with simulated input, projection and collision. Use `lune run roblox/scripts/chair-vision-check.luau` for the closing scene and `lune run roblox/scripts/walk-view-check.luau` for the gate. Studio fonts, native occlusion, physical controls, player understanding and performance remain open.
+
 ## Checkpoint after `c5366ef`
 
 **At the stable.** In the local two-client drill, each fresh seat starts with 12 horses in a level-two stable. One animal represents them. Approach the rail at your own home and look sideways into the yard. Let it step, graze, lift its nose and shift back. Find the water inside the two iron bands and the rope on the bale. Look from the visitor's seat too. A visitor must never see another owner's private horse or stable fittings.

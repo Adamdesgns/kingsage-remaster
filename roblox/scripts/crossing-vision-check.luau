@@ -20,10 +20,10 @@ local vision = luau.load(fs.readFile(file), { debugName = file, environment = {
 	game = { GetService = function(_, name) return assert(services[name], name) end },
 	UDim2 = r.UDim2, CFrame = r.CFrame, Color3 = r.Color3, Vector3 = r.Vector3, Enum = r.Enum, Instance = r.Instance,
 } })()
-local function draw(page, width)
+local function draw(page, width, onPage)
 	local parent = r.Instance.new("Frame")
 	parent.ZIndex, parent.Parent = 6, r.Instance.new("Folder")
-	assert(vision.mount(parent, page, width))
+	assert(vision.mount(parent, page, width, onPage))
 	local view = parent.CrossingVision
 	assert(view:IsA("ViewportFrame") and not view.Active)
 	return parent,view
@@ -95,7 +95,18 @@ parent.Parent = nil
 tick(0.5)
 assert(not tick)
 parent:Destroy()
+local reading = false
+local _, waiting = draw(book.page(),268,function() return reading end)
+local guard = waiting.Guard.CFrame
+tick(6)
+assert(tick and waiting.Guard.CFrame == guard, "replay ended before scroll")
+reading = true
+tick(0.9)
+assert(tick and waiting.Guard.CFrame ~= guard)
 reduced.ReducedMotionEnabled = true
+tick(0.01)
+assert(not tick)
+check(waiting,268,false)
 local _, still = draw(book.page(),268)
 assert(not tick)
 check(still,268,false)

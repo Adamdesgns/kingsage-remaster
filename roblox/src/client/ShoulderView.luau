@@ -5,6 +5,7 @@ local View = {}
 local Input = game:GetService("UserInputService")
 local Gui = game:GetService("GuiService")
 local VR = game:GetService("VRService")
+local Prompts = game:GetService("ProximityPromptService")
 local ZERO = Vector3.new(0, 0, 0)
 
 function View.start(player: Player, world: Workspace, run: RunService, location: TextLabel, allowed: () -> boolean)
@@ -27,6 +28,7 @@ function View.start(player: Player, world: Workspace, run: RunService, location:
 	button.Parent = location
 
 	local connections: { RBXScriptConnection } = {}
+	local showing: { [ProximityPrompt]: boolean } = {}
 	local held: Humanoid? = nil
 	local owner: Camera? = nil
 	local last, shift = ZERO, ZERO
@@ -50,6 +52,7 @@ function View.start(player: Player, world: Workspace, run: RunService, location:
 		stopped = true
 		for _, connection in connections do connection:Disconnect() end
 		table.clear(connections)
+		table.clear(showing)
 		pcall(reset)
 		button:Destroy()
 	end
@@ -64,7 +67,11 @@ function View.start(player: Player, world: Workspace, run: RunService, location:
 		local h = character and character:FindFirstChildOfClass("Humanoid")
 		local root = character and character:FindFirstChild("HumanoidRootPart")
 		local lens = location:FindFirstChild("SaltmarshLens")
-		if not focused or not allowed() or not location.Visible or not location.Parent
+		-- A streamed-out prompt may disappear before its hidden event.
+		for prompt in showing do
+			if not prompt.Parent then showing[prompt] = nil end
+		end
+		if next(showing) or not focused or not allowed() or not location.Visible or not location.Parent
 			or Gui.ReducedMotionEnabled or Gui.MenuIsOpen or VR.VREnabled or Input:GetFocusedTextBox()
 			or (lens and lens:IsA("GuiObject") and lens.Visible)
 			or not camera or camera.CameraType ~= Enum.CameraType.Custom
@@ -99,10 +106,15 @@ function View.start(player: Player, world: Workspace, run: RunService, location:
 		local goal = side.Unit * math.min(1.35, width * 0.22)
 		local move = goal - shift
 		local from = root.Position + Vector3.new(0, 1.35, 0)
-		local ray = eye + move - from
+		local target = eye + move
+		local ray = target - from
+		-- At a tower corner the diagonal back to the avatar can clear
+		-- stone while the shifted focus enters it. Start at the checked
+		-- eye so the sweep cannot start embedded at the far end.
 		if ray.Magnitude < 1 or ray.Magnitude > 38
 			or world:Spherecast(from, 0.4, ray, params)
-			or (move.Magnitude > 0.01 and world:Spherecast(eye, 0.4, move, params)) then
+			or (move.Magnitude > 0.01 and world:Spherecast(eye, 0.4, move, params))
+			or world:Spherecast(target, 0.4, camera.Focus.Position - eye, params) then
 			reset()
 			return
 		end
@@ -117,6 +129,16 @@ function View.start(player: Player, world: Workspace, run: RunService, location:
 	end
 	table.insert(connections, run.Heartbeat:Connect(function(dt) step(dt, false) end))
 	table.insert(connections, button.Activated:Connect(function() if button.Visible then step(0, true) end end))
+	-- Native prompt placement follows its world anchor. The shoulder
+	-- button can cross it in either phone orientation. Keep both the
+	-- opt-in and the return control out of its way, including paired prompts.
+	table.insert(connections, Prompts.PromptShown:Connect(function(prompt)
+		showing[prompt] = true
+		reset()
+	end))
+	table.insert(connections, Prompts.PromptHidden:Connect(function(prompt)
+		showing[prompt] = nil
+	end))
 	table.insert(connections, player.CharacterRemoving:Connect(reset))
 	table.insert(connections, world:GetPropertyChangedSignal("CurrentCamera"):Connect(reset))
 	table.insert(connections, Input.WindowFocusReleased:Connect(function() focused = false; reset() end))
