@@ -268,7 +268,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 		revision += 1
 		local current = revision
 		-- A touch release can beat the next range or warning check.
-		local function canCast(): boolean
+		local function canAct(): boolean
 			if current ~= revision then return false end
 			if stillHere and not stillHere() then Council.close(); return false end
 			return true
@@ -388,7 +388,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			end
 		end
 		local function taleChoice(id: string)
-			if current ~= revision or not tale then return end
+			if not tale or not canAct() then return end
 			-- A button release can beat the next quarter-second range check.
 			if rack and atRack and not atRack() then Council.close() return end
 			if id == "book" then
@@ -488,7 +488,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 				for _, id in { "oak", "ash" } do
 					local point = points[id]
 					local cast = button(hill, "Cast_" .. id, "", false, function()
-						if canCast() and reading and chapter and chapter.choose(id) then draw() end
+						if canAct() and reading and chapter and chapter.choose(id) then draw() end
 					end)
 					cast.Size = UDim2.fromOffset(64, 94)
 					cast.Position = UDim2.new(0.5, math.round(point.X) - 32, 0, math.round(point.Y) - 32)
@@ -504,7 +504,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			end
 			if page.offerAfterlight then
 				local retry = button(body, "retry", "Try the other signal", false, function()
-					if canCast() and chapter and chapter.choose("retry") then draw() end
+					if canAct() and chapter and chapter.choose("retry") then draw() end
 				end)
 				retry.LayoutOrder, retry.Size = 4, UDim2.new(1, -8, 0, 44)
 			end
@@ -525,7 +525,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			local size = if split then UDim2.new(0.5, -3, 1, 0) else UDim2.fromScale(1, 1)
 			if train then
 				local lesson = button(chapters, "MagicLesson", "Ring Fort", page.chair == true, function()
-					if current ~= revision then return end
+					if not canAct() then return end
 					Council.close()
 					train()
 				end)
@@ -539,7 +539,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 				tales.Size = UDim2.new(1, -8, 0, 54 * rows - 6)
 				for i, entry in library do
 					local link = button(tales, entry.id, entry.name, false, function()
-						if current ~= revision then return end
+						if not canAct() then return end
 						tale, volume = entry.begin(), entry
 						draw()
 					end)
@@ -552,7 +552,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 			end
 			if chapter then
 				local light = button(chapters, "LastLight", "Last Light", false, function()
-					if not canCast() then return end
+					if not canAct() then return end
 					reading = true
 					draw()
 				end)
@@ -614,7 +614,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 				if tale then
 					taleChoice(action.id)
 				elseif reading and chapter then
-					if not canCast() then return end
+					if not canAct() then return end
 					if action.id == "book" then
 						reading = false
 						chapter = Beacon.begin(lantern, Story.time)
@@ -624,7 +624,7 @@ function Council.open(gui: ScreenGui, prompt: ProximityPrompt, memory: any, trai
 					end
 				elseif action.id == "leave" then
 					Council.close()
-				elseif story and story.choose(action.id) then
+				elseif story and canAct() and story.choose(action.id) then
 					draw()
 				end
 			end)

@@ -113,6 +113,25 @@ for k = 0, 720 do
 end
 assert(peak > 0.03 and roll > 0.025 and warnings == 0)
 print("PASS  721 timestamped poses, tautness and sag, rigid hull, waterline and pier clearance")
+-- The same sheet can return between heartbeats. The rig never sees
+-- an empty berth, but the new height still applies on its next frame.
+do
+	local surface, before = water.CFrame, batches
+	water.Parent = nil
+	water.CFrame = surface * r.CFrame.new(-0.015, 0, 0)
+	water.Parent = bank
+	for k = 1, 90 do
+		time += 0.4
+		tick(0.4)
+		assert(batches == before + k)
+		checkDraught()
+	end
+	water.CFrame = surface
+	tick(0.05)
+	assert(batches == before + 91)
+	checkDraught()
+end
+print("PASS  same sheet returns between ticks, 90 lowered poses and restored surface")
 -- Losing only the water sheet should park the boat. If the surface
 -- streams back a little lower, the next rig must read its new height.
 local surface, before = water.CFrame, batches

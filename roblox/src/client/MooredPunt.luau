@@ -43,7 +43,6 @@ local function moor(landing: Instance, trim: Instance?): Rig?
 	if not road then return nil end
 	local sheet = berth(road, base)
 	if not sheet then return nil end
-	local water = sheet.CFrame.Y + sheet.Size.X/2 - base.Y
 	local parts: { BasePart }, lines: { BasePart } = {}, {}
 	local need: { [string]: number } = table.clone(count)
 	for _, part in landing:GetChildren() do
@@ -102,6 +101,8 @@ local function moor(landing: Instance, trim: Instance?): Rig?
 		-- never clears the water, even at the crest of the swell.
 		local tilt = turn(roll, 0, pitch)
 		local rise = softAbs(half.X * tilt.XVector.Y) + softAbs(half.Z * tilt.ZVector.Y)
+		-- The same sheet can stream back at a new height between ticks.
+		local water = sheet.CFrame.Y + sheet.Size.X/2 - base.Y
 		local cap = water + half.Y * tilt.UpVector.Y - rise - 0.006
 		lift = (lift + cap - softAbs(lift - cap)) / 2
 		local root = base * cf(0, lift, 0) * cf(eye.X, 0, eye.Z) * turn(0, yaw, 0) * cf(-eye.X, 0, -eye.Z)

@@ -1438,6 +1438,38 @@ do
 	closed()
 end
 print("PASS  Afterlight, dark lamp, stale answers, missing art, two futures, immediate danger and range checks")
+-- Release a held choice before the next interruption poll. A stale
+-- release from this page must also leave a new conversation alone.
+do
+	local beforeTrials, beforeDrills = trials, drills
+	for _, case in {
+		{"road", "distance"}, {"SilverPennant", "owner"}, {"BridgeGuest", "watch"},
+		{"SilverPennant", "distance", "slow"}, {"BridgeGuest", "offline", "trace"}, {"MagicLesson", "watch"},
+	} do
+		refresh()
+		speak()
+		if case[3] then press(case[1]) end
+		local held = node(case[3] or case[1])
+		if case[2] == "distance" then stand(merlin.MaxActivationDistance + 0.01)
+		elseif case[2] == "watch" then latest.snapshot.watchReports = {{ status = "approaching" }}
+		elseif case[2] == "owner" then root.OwnerUserId = 99
+		else latest.status = "reconnecting" end
+		held.Activated:fire()
+		closed()
+		stand(4)
+		latest.snapshot.watchReports = nil
+		latest.status, root.OwnerUserId = "online", avatar.UserId
+		refresh()
+		speak()
+		local fresh = node("road")
+		held.Activated:fire()
+		assert(node("road") == fresh and not env.practiceOpen)
+		press("CloseStory")
+		closed()
+	end
+	assert(trials == beforeTrials and drills == beforeDrills)
+end
+print("PASS  six late book releases, fresh pages preserved and no practice started")
 -- Missing art, a failed render and unsafe target coordinates must all
 -- leave the independent footer, clock, rewind and original story usable.
 do
@@ -1648,6 +1680,12 @@ do
 	press("leave")
 	closed()
 	latest.snapshot.merlinMemory = memory
+	readOar()
+	stand(oar.MaxActivationDistance + 0.01)
+	press("secondSight")
+	closed()
+	stand(4)
+	refresh()
 	readOar()
 	local missed = node("secondSight")
 	press("leave")
