@@ -96,6 +96,10 @@ test("Merlin replays one new turn with real planner callbacks and real siege res
     assert.equal(keep.attackerCasualties.total, wave === 1 ? 24 : 20);
   }
   assert.match(execute("--replies", JSON.stringify(replies)), /ACTUAL REPLIES VERIFIED/);
+  const walk = execFileSync("lune", ["run", "roblox/scripts/practice-wiring-check.luau", "--wall"], {
+    cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8", input: JSON.stringify({first, gate}),
+  });
+  assert.match(walk, /PASS  all three standards, undo, new turn, both orientations and interruption/);
   const testimony = execFileSync("lune", ["run", "roblox/scripts/practice-wiring-check.luau", "--bolt"], {
     cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8", input: JSON.stringify({first, gate}),
   });

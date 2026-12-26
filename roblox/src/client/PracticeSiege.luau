@@ -286,6 +286,7 @@ function PracticeSiege.new(submit: Submit, refresh: () -> ()): any
 		objectives = objectives,
 		selectedSquad = Config.SQUADS[1].id,
 		trial = nil,
+		bends = {},
 		originPrompt = nil :: ProximityPrompt?,
 		saved = nil,
 		tapMode = false,
@@ -348,7 +349,7 @@ function Controller:beginTrial(source: Model?)
 	if self.trial or self.drawing or self.busy then return false end
 	self.saved = {
 		routes = self.routes, objectives = self.objectives, selectedSquad = self.selectedSquad,
-		status = self.status, result = self.result, tapMode = self.tapMode, revealedEvents = self.revealedEvents,
+		status = self.status, result = self.result, tapMode = self.tapMode, revealedEvents = self.revealedEvents, bends = self.bends,
 	}
 	self:reset()
 	self.trial = Trial.new()
@@ -425,13 +426,14 @@ function Controller:hide()
 	-- A reset or a switch to Elin keeps the same physical lesson. Leaving
 	-- it must not bind a later War Table visit to the old prompt.
 	self.originPrompt = nil
+	self.walk, self.reportOffset = nil, nil
 	self.uiRevision += 1
 	if self.trial then
 		local saved = self.saved
 		self.routes, self.objectives = saved.routes, saved.objectives
 		self.selectedSquad, self.status = saved.selectedSquad, saved.status
 		self.result, self.tapMode = saved.result, saved.tapMode
-		self.revealedEvents = saved.revealedEvents
+		self.revealedEvents, self.bends = saved.revealedEvents, saved.bends
 		self.trial, self.saved = nil, nil
 		self.busy = false
 	end
@@ -492,6 +494,89 @@ function Controller:_rewind()
 	self.refresh()
 end
 
+-- The map shows only the selected approach up to the reported stop.
+-- Keep attempted lines inside the courtyard out of a failed crossing.
+local function approach(route: Route, crossing: Point): Route
+	local trace: Route = {}
+	for _, point in route do
+		if point.y > Config.FRONT_WALL_Y then break end
+		table.insert(trace, point)
+	end
+	local last = trace[#trace]
+	if not last or last.x ~= crossing.x or last.y ~= crossing.y then table.insert(trace, crossing) end
+	return trace
+end
+
+local function mountWall(root: Frame, events: any, step: number, width: number)
+	local module = script.Parent:FindFirstChild("WallWitness")
+	if module and module:IsA("ModuleScript") then
+		require(module).mount(root, Config, events, step, width, false)
+	end
+end
+
+function Controller:_wallPage(root: Frame, current: () -> boolean)
+	local walk, report = self.walk, self.result
+	local id, events = walk.id, report.phaseEvents
+	local squad = assert(Config.squad(id))
+	local step = walk.steps[id]
+	local event = events[step]
+	local choices = row(root, 44)
+	for index, unit in Config.SQUADS do
+		local at = walk.steps[unit.id]
+		if not at then continue end
+		local word = if events[at].code == "enteredFort" then "Inside" else "Stopped"
+		local item = button(choices, unit.label .. "\n" .. word,
+			if unit.id == id then colorFrom(unit.color) else Color3.fromRGB(40, 51, 65), function()
+				if unit.id == id or not current() then return end
+				walk.id = unit.id
+				self.uiRevision += 1
+				self.refresh()
+			end)
+		item.Name, item.LayoutOrder = "Wall_" .. unit.id, index
+		item.Size, item.TextSize = UDim2.new(1 / #Config.SQUADS, -4, 1, 0), 12
+	end
+	local ok = pcall(mountWall, root, events, step, self.scroll.AbsoluteSize.X - 12)
+	if not ok then
+		local partial = root:FindFirstChild("WallWitness")
+		if partial then partial:Destroy() end
+	end
+	local lost = if event.casualties and event.casualties > 0 then "   ·   " .. event.casualties .. " lost here" else ""
+	local line = label(root, "Practice   /   Step " .. step .. lost, 13, true)
+	line.TextColor3 = Color3.fromRGB(243, 209, 134)
+	label(root, event.text, 14).Name = "WallAccount"
+	local function leave(edit: boolean, change: any?)
+		if not current() then return end
+		self.uiRevision += 1
+		self.walk = nil
+		if edit then
+			self.selectedSquad = id
+			self.scroll.CanvasPosition = Vector2.zero
+		else
+			self.reportOffset = walk.offset
+		end
+		if change then
+			self.bends[id] = { before = self.routes[id], after = change }
+			self.routes[id] = copyRoutes(change.routes)[id]
+			self.status = squad.label .. " turn at GATE added. Review the new line before trying it."
+			self.result, self.revealedEvents = nil, 0
+		end
+		self.refresh()
+	end
+	if walk.shortfall then label(root, walk.shortfall, 14) end
+	local change = Review.bend(report, walk, Config)
+	if change then
+		local bend = button(root, "Add GATE turn for " .. squad.label, Color3.fromRGB(50, 86, 72), function()
+			leave(true, change)
+		end)
+		bend.Name = "AddGateTurn"
+	end
+	local actions = row(root, 44)
+	local back = button(actions, "Full report", Color3.fromRGB(57, 62, 76), function() leave(false) end)
+	local edit = button(actions, "Edit " .. squad.label, Color3.fromRGB(100, 71, 43), function() leave(true) end)
+	back.Name, edit.Name = "WallReport", "WallEdit"
+	back.Size, edit.Size = UDim2.new(.5, -3, 1, 0), UDim2.new(.5, -3, 1, 0)
+end
+
 function Controller:_drawRoutes()
 	local canvas = self.canvas
 	local layer = self.routeLayer
@@ -519,9 +604,13 @@ function Controller:_drawRoutes()
 			if range and range:IsA("Frame") then range.Visible = true end
 		end
 	end
+	local walk = self.walk
+	local shown = if walk then walk.steps[walk.id] else self.revealedEvents
 	for _, squad in Config.SQUADS do
+		if walk and walk.id ~= squad.id then continue end
 		local color = colorFrom(squad.color)
 		local route = self.routes[squad.id] or {}
+		if walk then route = approach(route, self.result.phaseEvents[shown].position) end
 		for index = 2, #route do
 			line(layer, routePointToPixels(canvas, route[index - 1]), routePointToPixels(canvas, route[index]), color, 5)
 		end
@@ -579,7 +668,7 @@ function Controller:_drawRoutes()
 	end
 	local events = self.result and self.result.phaseEvents
 	if typeof(events) == "table" then
-		for index = 1, math.min(self.revealedEvents, #events) do
+		for index = 1, math.min(shown, #events) do
 			local event = events[index]
 			if event.feature == "gate" then
 				local gate = canvas:FindFirstChild("gate")
@@ -606,13 +695,13 @@ function Controller:_drawRoutes()
 			end
 		end
 	end
-	local current = typeof(events) == "table" and events[self.revealedEvents] or nil
+	local current = typeof(events) == "table" and events[shown] or nil
 	if self.trial and not self.trial.drill and not self.trial.flight and not self.trial.echo and self.result then
 		current = Trial.wall(self.result) or current
 	end
 	if current and typeof(current.position) == "table" then
 		local review = if self.trial then self.trial.review else self.comparison
-		if review and review.jump == self.revealedEvents and review.previous then
+		if not walk and review and review.jump == shown and review.previous then
 			local before = feature(layer, "EarlierEvent", review.previous, Color3.fromRGB(163, 220, 242), 28, 28)
 			before.BackgroundTransparency, before.Rotation, before.ZIndex = 1, 45, 6
 			local stroke = Instance.new("UIStroke")
@@ -726,7 +815,7 @@ function Controller:_waypoint(point: Point)
 end
 
 function Controller:_beginDrawing(input: InputObject)
-	if self.busy or self.drawing or not self.visible then
+	if self.walk or self.busy or self.drawing or not self.visible then
 		return
 	end
 	if self.trial and self.trial.drill then return end
@@ -912,7 +1001,7 @@ function Controller:_acceptResult(result: any)
 end
 
 function Controller:_seek(index: number)
-	if self.trial or self.busy or self.drawing or not self.result or not self.visible then return end
+	if self.walk or self.trial or self.busy or self.drawing or not self.result or not self.visible then return end
 	local events = self.result.phaseEvents
 	if #events == 0 then return end
 	self.manual = true
@@ -923,7 +1012,7 @@ function Controller:_seek(index: number)
 end
 
 function Controller:_submit()
-	if self.busy or self.drawing or not self.visible then
+	if self.walk or self.busy or self.drawing or not self.visible then
 		return
 	end
 	if self.trial and self.trial.flight then
@@ -975,6 +1064,7 @@ end
 function Controller:reset()
 	self:_disconnectDrawing()
 	self.lastAccepted, self.comparison = nil, nil
+	self.walk, self.bends, self.reportOffset = nil, {}, nil
 	self.routes, self.objectives = Config.defaults()
 	self.tapMode = false
 	self.selectedSquad = Config.SQUADS[1].id
@@ -1116,8 +1206,13 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 	rootLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	rootLayout.Parent = root
 
-	local selected = assert(Config.squad(self.selectedSquad))
-	local chosen = assert(Config.objective(self.objectives[self.selectedSquad]))
+	local walk, record = self.walk, self.result
+	local selected = assert(Config.squad(if walk then walk.id else self.selectedSquad))
+	local chosen = assert(Config.objective(self.objectives[selected.id]))
+	local function canWalk(): boolean
+		return self.uiRevision == revision and self.visible and not self.trial and self.result == record
+			and self.walk == walk and not self.busy and not self.drawing and (not stillHere or stillHere())
+	end
 	local trial = self.trial
 	local flight = trial and trial.flight
 	local drill = trial and trial.drill
@@ -1172,6 +1267,8 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 		prompt.Size = UDim2.new(1, -84, 1, 0)
 		prompt.TextYAlignment = Enum.TextYAlignment.Center
 		label(root, "You are Merlin. Practice only. No real troops spent.", 13)
+	elseif walk then
+		self:_wallPage(root, canWalk)
 	else
 		label(root, "PRACTICE SIEGE", 17, true)
 		label(root, "You attack with practice troops. Your city troops are safe.", 14, true)
@@ -1229,7 +1326,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 	canvas.BackgroundColor3 = Color3.fromRGB(82, 102, 66)
 	canvas.BorderSizePixel = 0
 	canvas.ClipsDescendants = true
-	canvas.Active = true
+	canvas.Active = not walk
 	canvas.Parent = board or root
 	self.canvas = canvas
 	local function resizeCanvas()
@@ -1313,6 +1410,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 		text.Parent = marker
 	end
 	for _, squad in Config.SQUADS do
+		if walk and walk.id ~= squad.id then continue end
 		local flag = feature(canvas, squad.id .. "Flag", squad.start, colorFrom(squad.color), 22, 22)
 		if squad.id == selected.id and not trial then
 			-- Keep the outline inside the flag at the short landscape edge.
@@ -1361,6 +1459,7 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 		end
 	end)
 
+	if walk then return end
 	if flight then
 		local function active(): boolean
 			return self.uiRevision == revision and self.visible and self.trial == trial and not self.drawing
@@ -1603,10 +1702,18 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 		end
 	else
 		local editRow = row(root, 44)
-		local undo = button(editRow, "Undo turn", Color3.fromRGB(58, 58, 68), function()
+		local bend = self.bends[selected.id]
+		local revert = bend and not Review.changed(bend.after, self, selected.id)
+		local undo = button(editRow, if revert then "Undo GATE turn" else "Undo turn", Color3.fromRGB(58, 58, 68), function()
 			if self.uiRevision ~= revision or self.busy or self.drawing then return end
 			local route = self.routes[self.selectedSquad]
-			if route and #route > 2 then
+			if revert then
+				self.routes[selected.id], self.bends[selected.id] = bend.before, nil
+				self.status = selected.label .. " restored to the line before the gate turn."
+				self.result = nil
+				self.replayToken += 1
+				self.refresh()
+			elseif route and #route > 2 then
 				table.remove(route, #route - 1)
 				self.result = nil
 				self.status = selected.label .. " lost its last turn."
@@ -1735,6 +1842,24 @@ function Controller:build(parent: ScrollingFrame, onBack: () -> (), board: Frame
 	if self.result then
 		local events = self.result.phaseEvents
 		if self.revealedEvents >= #events and not (drill and drill.focus) then
+			if not trial and Drill.matches(record, self:_request(), Config) then
+				local pages = Review.walk(record, selected.id)
+				local shortfall = Review.shortfall(record, Config)
+				if shortfall then label(root, shortfall, 14, true).Name = "BeforeTheWall" end
+				if pages then
+					pages.shortfall = shortfall
+					local read = button(root, "Walk the wall", Color3.fromRGB(53, 80, 88), function()
+						if not canWalk() then return end
+						self.replayToken += 1
+						self.uiRevision += 1
+						pages.offset = parent.CanvasPosition
+						self.walk = pages
+						parent.CanvasPosition = Vector2.zero
+						self.refresh()
+					end)
+					read.Name = "WalkWall"
+				end
+			end
 			local win = if drill then self.result.outcome == "defenderWin" else self.result.outcome == "attackerWin"
 			local outcome = card(root, if win then Color3.fromRGB(42, 76, 49) else Color3.fromRGB(85, 47, 43))
 			local outcomeLabel = label(outcome, if self.result.outcome == "attackerWin" then "FORT TAKEN" else "FORT HELD", 17, true)

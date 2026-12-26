@@ -2623,6 +2623,11 @@ function buildTablePanel()
 	else
 		buildVillageTab(scroll, village, villageId)
 	end
+	-- A walk opens at the top. Returning to the report restores the place
+	-- the reader left, even if the shorter walk itself cannot scroll that far.
+	if contentView == "practice" and practiceSiege.reportOffset then
+		keptScroll, practiceSiege.reportOffset = practiceSiege.reportOffset, nil
+	end
 	if orders.scrollTop then
 		orders.scrollTop = false
 	elseif keptScroll then

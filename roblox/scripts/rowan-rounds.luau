@@ -50,7 +50,7 @@ return function(t: any)
 	end
 	local shop = create("Model","CampCarpenter",home)
 	local base = cf(origin+v(-48.72,0,62.8))*r.CFrame.Angles(0,math.pi/2,0)
-	mods.TimberCraft.build(shop,base)
+	local carpenter=mods.TimberCraft.build(shop,base)
 	mods.TimberCraft.rack(shop,base)
 	local blade = assert(shop:FindFirstChild("SawBlade"))
 	local original = blade.CFrame
@@ -123,6 +123,70 @@ return function(t: any)
 	for _,door in doors do assert(door.Enabled); door.Triggered:fire() end
 	for _,fn in queued do fn() end
 	assert(t.charged()==0 and #queued==3,"A pending door charge survived the walk")
+	-- Third-person camera at the endpoint, angled down at the avatar.
+	-- Project the real plane, workman's eyes and blade against live GUI
+	-- rectangles. A collision-free street alone does not prove visibility.
+	local function sightline(camera)
+		local target=origin+v(-41,3.9,62.8)
+		local pitch=math.rad(18)
+		camera.CFrame=r.CFrame.lookAt(target+v(12*math.cos(pitch),12*math.sin(pitch),0),target)
+		tick()
+		local screen=camera.ViewportSize
+		local f=screen.Y/(2*math.tan(math.rad(35)))
+		local panel=t.node("RowansRounds")
+		local x0,y0=panel.Position.X.Offset,panel.Position.Y.Offset
+		local w,h=panel.Size.X.Offset,panel.Size.Y.Offset
+		local question,answers=card("Question"),card("Answers")
+		local headerH=question.Size.Y.Offset
+		local picks=y0+h-answers.Size.Y.Offset
+		assert(not panel.Active and panel.BackgroundTransparency==1 and panel.ClipsDescendants)
+		local inset,edge=t.selection:GetGuiInset()
+		assert(x0>=inset.X and x0+w<=screen.X-edge.X and y0>=inset.Y+46 and y0+h<=screen.Y-edge.Y)
+		if screen.Y>screen.X and answers.Visible then
+			assert(y0+h<=screen.Y*.76 and picks-y0-headerH>60,"The answer bar crowds the world or controls")
+		end
+		local function rect(id,top,height)
+			local obj=card(id)
+			local pos,size=obj.Position,obj.Size
+			local x=x0+pos.X.Scale*w+pos.X.Offset
+			local y=top+pos.Y.Scale*height+pos.Y.Offset
+			local dx=size.X.Scale*w+size.X.Offset
+			local dy=size.Y.Scale*height+size.Y.Offset
+			assert(dx>=44 and dy>=44 and x>=x0 and x+dx<=x0+w and y>=top and y+dy<=top+height,id)
+			return x,x+dx
+		end
+		local _,right=rect("Look",y0,headerH)
+		assert(right<rect("Leave",y0,headerH))
+		if answers.Visible then
+			local _,edge=rect("Choose",picks,62)
+			if panel:FindFirstChild("Other",true) then assert(edge<rect("Other",picks,62)) end
+		end
+		local function visible(part, point)
+			local localPt=camera.CFrame:PointToObjectSpace(point or part.CFrame.Position)
+			local x=screen.X/2-localPt.X*f/localPt.Z
+			local y=screen.Y/2+localPt.Y*f/localPt.Z
+			assert(localPt.Z<0 and x>0 and y>0 and x<screen.X and y<screen.Y)
+			assert(x<x0 or x>x0+w or y<y0 or y>y0+h or (y>y0+headerH and (not answers.Visible or y<picks)),
+				string.format("%s hidden by Rowan card at (%.1f,%.1f) on %dx%d",part.Name,x,y,screen.X,screen.Y))
+		end
+		local function entire(part)
+			local half=part.Size/2
+			for _,x in {-half.X,half.X} do
+				for _,y in {-half.Y,half.Y} do
+					for _,z in {-half.Z,half.Z} do visible(part,part.CFrame*v(x,y,z)) end
+				end
+			end
+		end
+		local still=t.selection.ReducedMotionEnabled
+		local runner,eye=check("Runner"),check("Eye")
+		for i=0,if still then 0 else 40 do
+			carpenter.pose(i/15,if still then 0 else 1,0)
+			entire(runner)
+			visible(eye)
+		end
+		entire(blade)
+		if find("TrueSight") then visible((check("Star"))) end
+	end
 	local function visit()
 		walkToDesk()
 		press("Choose")
@@ -137,23 +201,56 @@ return function(t: any)
 			end
 		end
 		assert(not find("SunTrail") and card("Other").Text=="A plane")
+		sightline(world.CurrentCamera)
 	end
 	for _,still in {false,true} do
 		t.selection.ReducedMotionEnabled=still
 		visit()
-		local delayed=card("Other")
+		local fit=world.CurrentCamera
+		local oldSize=fit.ViewportSize
+		for _,size in {r.Vector2.new(480,320),r.Vector2.new(320,480)} do
+			fit.ViewportSize=size
+			sightline(fit)
+		end
+		local plain=t.selection.GetGuiInset
+		t.selection.GetGuiInset=function() return r.Vector2.new(44,36),r.Vector2.new(44,21) end
+		fit.ViewportSize=r.Vector2.new(568,320)
+		sightline(fit)
+		t.selection.GetGuiInset=function() return r.Vector2.new(0,54),r.Vector2.new(0,24) end
+		fit.ViewportSize=r.Vector2.new(320,568)
+		sightline(fit)
+		t.selection.GetGuiInset=plain
+		fit.ViewportSize=oldSize
+		tick()
+		local delayed,oldLook=card("Other"),card("Look")
+		press("Look")
+		assert(not card("Answers").Visible and not card("Line").Visible and card("Look").Text=="Back")
+		delayed.Activated:fire()
+		tick()
+		assert(card("Other")==delayed and card("Look").Text=="Back","A hidden tap answered")
+		sightline(world.CurrentCamera)
+		press("Look")
+		assert(card("Answers").Visible and card("Line").Visible)
 		press("Choose")
+		oldLook.Activated:fire()
+		assert(card("Look").Text=="Look")
 		delayed.Activated:fire()
 		tick()
 		assert(card("Line").Text:find("shaves thin curls"))
 		world.CurrentCamera={ViewportSize=r.Vector2.new(568,320),CameraType=r.Enum.CameraType.Custom,CFrame=cf(),
 			GetPropertyChangedSignal=t.camera.GetPropertyChangedSignal}
 		tick()
+		sightline(world.CurrentCamera)
 		local panel=t.node("RowansRounds")
 		assert(panel.Position.X.Offset+panel.Size.X.Offset<284 and panel.Position.Y.Offset+panel.Size.Y.Offset<=308)
 		press("Other")
 		assert(card("Choose").Text=="Cast True Sight")
 		press("Choose")
+		sightline(world.CurrentCamera)
+		world.CurrentCamera.ViewportSize=r.Vector2.new(320,568)
+		sightline(world.CurrentCamera)
+		world.CurrentCamera.ViewportSize=r.Vector2.new(568,320)
+		sightline(world.CurrentCamera)
 		local halo=check("Halo")
 		local first = halo.CFrame
 		tick()
@@ -195,6 +292,11 @@ return function(t: any)
 		merlin.Parent.Parent.Parent=home
 		t.refresh()
 	end
+	visit()
+	press("Look")
+	press("Leave")
+	closed()
+	assert(merlin.Enabled and doors[1].Enabled)
 	-- A warning during a spell must remove its world effect and any
 	-- queued callback before the next heartbeat can open Merlin.
 	visit()
@@ -202,6 +304,7 @@ return function(t: any)
 	press("Choose")
 	check("TrueSight")
 	local held=card("Choose")
+	press("Look")
 	snapshot.watchReports={{status="approaching"}}
 	t.refresh()
 	held.Activated:fire()
@@ -227,5 +330,5 @@ return function(t: any)
 	stop()
 	closed()
 	assert(not find("RowanDesk") and not next(beat.listeners) and t.charged()==0)
-	print("PASS  the king’s saw, both paths, private quotes, stale holds, True Sight, handoff, eight interruptions, missing actor")
+	print("PASS  the king’s saw, projected sightlines, Look, hidden answers, portrait and landscape, both paths, private quotes, stale holds, True Sight, handoff, eight interruptions, missing actor")
 end

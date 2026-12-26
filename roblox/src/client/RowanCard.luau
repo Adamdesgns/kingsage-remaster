@@ -31,9 +31,16 @@ local function round(obj: Instance)
 end
 
 function Card.new(parent: ScreenGui, close: ()->())
-	local card = box(parent,"RowansRounds",ink)
+	-- Keep a transparent, non-interactive gap between the question and
+	-- the answers in portrait. Only the actual buttons can take a tap.
+	local root = box(parent,"RowansRounds",ink)
+	root.BackgroundTransparency,root.Active,root.Selectable = 1,false,false
+	root.ClipsDescendants = true
+	local card = box(root,"Question",ink)
 	card.BackgroundTransparency = .045
 	round(card)
+	local answers = box(root,"Answers",ink)
+	round(answers)
 	local rule = Instance.new("UIStroke")
 	rule.Color,rule.Transparency,rule.Parent = gold,.45,card
 	local caption = text(card,"Speaker",14,gold)
@@ -53,43 +60,64 @@ function Card.new(parent: ScreenGui, close: ()->())
 		barb.ZIndex = 8
 	end
 	local first,second = nil :: TextButton?,nil :: TextButton?
-	local travel = false
-	local function add(name: string,label: string,colour: Color3,fn: ()->()): TextButton
-		local obj = text(card,name,14,page,true)
+	local look: TextButton? = nil
+	local travel,folded = false,false
+	local function add(holder: Frame,name: string,label: string,colour: Color3,fn: ()->()): TextButton
+		local obj = text(holder,name,14,page,true)
 		obj.Text,obj.BackgroundColor3 = label,colour
 		round(obj)
-		obj.Activated:Connect(fn)
+		obj.Activated:Connect(function()
+			if obj.Parent==holder and (holder==card or not folded) then fn() end
+		end)
 		return obj
 	end
-	local function show(walking: boolean,a: string?,b: string?,act: (number)->())
+	local function show(walking: boolean,a: string?,b: string?,act: (number)->(),inspect: boolean?)
 		if first then first:Destroy(); first=nil end
 		if second then second:Destroy(); second=nil end
-		travel,dial.Visible = walking,walking
-		body.Visible = not walking
-		if a then first = add("Choose",a,pine,function() act(1) end) end
-		if b then second = add("Other",b,Color3.fromRGB(64,63,63),function() act(2) end) end
+		if look then look:Destroy(); look=nil end
+		travel,dial.Visible,folded = walking,walking,false
+		body.Visible,answers.Visible = not walking,a~=nil
+		if a then first = add(answers,"Choose",a,pine,function() act(1) end) end
+		if b then second = add(answers,"Other",b,Color3.fromRGB(64,63,63),function() act(2) end) end
+		if inspect then
+			local toggle = add(card,"Look","Look",pine,function()
+				folded = not folded
+				body.Visible,answers.Visible = not folded,not folded
+			end)
+			toggle.Size,toggle.Position = UDim2.fromOffset(56,44),UDim2.new(1,-120,0,0)
+			look = toggle
+		end
 	end
 	local function layout(camera: Camera,title: string,line: string,heading: number?)
 		local a,b = guiService:GetGuiInset()
 		local room = camera.ViewportSize-a-b
-		local narrow = room.Y < 412 and room.X >= 520
-		local width = math.max(1,math.min(math.floor(room.X)-16, if travel then 266 elseif narrow then math.floor(room.X*.46) else 352))
-		local high = if travel then 50 else (if width<302 then 188 else 174)
+		local split = look~=nil and room.Y >= 400 and room.Y > room.X
+		local narrow = room.Y < 412 and room.X >= (if look then 448 else 520)
+		local limit = if travel then 266 elseif narrow then math.floor(room.X*(if look then .42 else .46)) else 352
+		local width = math.max(1, math.min(math.floor(room.X)-16, limit))
+		local high = if travel then 50 elseif folded then 44 elseif split then 86 elseif look then 166 elseif width<302 then 188 else 174
 		local left = if narrow and not travel then 8 else math.floor((room.X-width)/2)
 		local top = math.max(3,math.min(52,room.Y-high-5))
-		card.Position,card.Size = UDim2.fromOffset(a.X+left,a.Y+top),UDim2.fromOffset(width,high)
+		local separate = split and not folded
+		local bottom = if separate then math.floor(room.Y*.74)-top else high
+		root.Position,root.Size = UDim2.fromOffset(a.X+left,a.Y+top),UDim2.fromOffset(width,bottom)
+		card.Size = UDim2.fromOffset(width,high)
+		answers.BackgroundTransparency = if separate then .045 else 1
+		answers.Position,answers.Size = UDim2.new(0,0,1,-62),UDim2.new(1,0,0,62)
+		if look then look.Text = if folded then "Back" else "Look" end
+		caption.TextSize = if look and width<228 then 12 else 14
 		if caption.Text ~= title then caption.Text = title end
 		if body.Text ~= line then body.Text = line end
 		caption.Position = UDim2.fromOffset(if travel then 44 else 12,if travel then 3 else 0)
-		caption.Size = UDim2.new(1,if travel then -106 else -77,0,44)
+		caption.Size = UDim2.new(1,if travel then -106 elseif look then -136 else -77,0,44)
 		if heading then dial.Rotation = heading end
-		body.Size = UDim2.new(1,-24,0,high-102)
+		body.Size = UDim2.new(1,-24,0,if separate then high-48 else math.max(0,high-102))
 		if first then
 			first.Size = if second then UDim2.new(.5,-11,0,46) else UDim2.new(1,-16,0,46)
 			first.Position = UDim2.new(0,8,1,-54)
 		end
 		if second then second.Size,second.Position = UDim2.new(.5,-11,0,46),UDim2.new(.5,3,1,-54) end
 	end
-	return {show=show,layout=layout,destroy=function() card:Destroy() end}
+	return {show=show,layout=layout,destroy=function() root:Destroy() end}
 end
 return Card

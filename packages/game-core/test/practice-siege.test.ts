@@ -356,3 +356,47 @@ test("an extra sample on a straight path cannot change a tower event or the resu
   assert.deepEqual(after.validated, plan, "the replay should still echo the exact submitted points");
   assert.deepEqual(after, { ...before, validated: plan });
 });
+
+test("one turn beside a gatepost keeps the wall marker on the side that decided entry", () => {
+  for (const side of [-1, 1]) {
+    const post = 50 + side * 6;
+    const plan = towerLesson();
+    const squad = side < 0 ? "archers" : "riders";
+    // Target the tower, then turn one step below the wall. Moving the
+    // next point by one column moves the actual crossing by just 1/50.
+    plan.routes[squad] = [
+      plan.routes[squad][0], { x: 50 + side * 22, y: 33 }, { x: post, y: 33 },
+      { x: post, y: 83 }, { x: 50, y: 88 },
+    ];
+    for (const offset of [0, 1, -1, 0]) {
+      plan.routes[squad][3].x = post + side * offset;
+      const result = resolvePracticeSiege(plan);
+      const wall = result.phaseEvents.find(e => e.phase === "wall" && e.squad === squad)!;
+      assert.equal(wall.code, offset === 1 ? "blockedAtWall" : "enteredFort");
+      assert.equal(result.outcome, offset === 1 ? "defenderWin" : "attackerWin");
+      assert.deepEqual(wall.position, { x: post + side * offset / 50, y: 34 });
+      if (offset === 1) assert.match(wall.text, side < 0 ? /right/ : /left/);
+      assert.ok(result.reasons.includes(wall.text));
+    }
+  }
+});
+
+test("a short clip of the barricade never reports crossing zero steps for a loss", () => {
+  const plan = towerLesson();
+  // The first line clips the corner for ~0.046 steps. The second touches
+  // the corner but never enters. Both go through the same open gate.
+  for (const x of [14, 13]) {
+    plan.routes.riders = [
+      { x: 90, y: 5 }, { x: 72, y: 34 }, { x: 50, y: 34 },
+      { x: 44, y: 53 }, { x, y: 84 }, { x: 50, y: 88 },
+    ];
+    const result = resolvePracticeSiege(plan);
+    const event = result.phaseEvents.find(e => e.phase === "courtyard" && e.squad === "riders")!;
+    assert.equal(event.code, x === 14 ? "barricadeHit" : "barricadeAvoided");
+    assert.equal(event.casualties, x === 14 ? 1 : 0);
+    assert.equal(result.attackerCasualties.riders, x === 14 ? 4 : 3);
+    assert.doesNotMatch(event.text, /crossed 0 route/);
+    if (x === 14) assert.match(event.text, /brushed the barricade and lost 1/);
+    assert.ok(result.reasons.includes(event.text));
+  }
+});

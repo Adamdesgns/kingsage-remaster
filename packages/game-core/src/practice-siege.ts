@@ -741,22 +741,25 @@ export function resolvePracticeSiege(request: PracticeSiegeRequest): PracticeSie
   const inside: Record<PracticeSquadId, boolean> = { vanguard: false, archers: false, riders: false };
   for (const squad of PRACTICE_SQUADS) {
     if (survivors[squad] === 0) continue;
-    const crossingX = outside[squad][outside[squad].length - 1].x;
-    const throughGate = Math.abs(crossingX - LAYOUT.gate.position.x) <= LAYOUT.gate.openingHalfWidth && gateOpened;
+    // A turn just outside the post can round onto the open gate. Report
+    // the same intersection that decided entry, even on a very shallow cut.
+    const crossing = outside[squad][outside[squad].length - 1];
+    const offset = crossing.x - LAYOUT.gate.position.x;
+    const throughGate = Math.abs(offset) <= LAYOUT.gate.openingHalfWidth && gateOpened;
     inside[squad] = throughGate;
     if (inside[squad]) {
       phaseEvents.push(event("wall", "enteredFort", `${squadName(squad)} followed its route through the open gate.`, {
         squad,
-        position: { x: roundStep(crossingX), y: LAYOUT.frontWallY },
+        position: crossing,
       }));
     } else {
       const losses = takeAttackerLoss(squad, Math.ceil(survivors[squad] * 0.4));
       const why = gateOpened
-        ? "missed the open gate. Turn along the wall to the gate before heading inside."
+        ? `missed the open gate. Turn along the wall to the ${offset < 0 ? "right" : "left"}, then head inside.`
         : "could not enter. Break the gate first.";
       phaseEvents.push(event("wall", "blockedAtWall", `${squadName(squad)} ${why}`, {
         squad,
-        position: { x: roundStep(crossingX), y: LAYOUT.frontWallY },
+        position: crossing,
         casualties: losses,
       }));
     }
@@ -786,7 +789,9 @@ export function resolvePracticeSiege(request: PracticeSiegeRequest): PracticeSie
     const blockedLength = routeLengthInsideBarricade(routes[squad]);
     if (blockedLength > 0) {
       const losses = takeAttackerLoss(squad, Math.max(1, Math.round(blockedLength * BARRICADE_LOSS[squad])));
-      phaseEvents.push(event("courtyard", "barricadeHit", `${squadName(squad)} crossed ${roundStep(blockedLength)} route steps of barricade and lost ${losses}.`, {
+      const steps = roundStep(blockedLength);
+      const contact = steps === 0 ? "brushed the barricade" : `crossed ${steps} route steps of barricade`;
+      phaseEvents.push(event("courtyard", "barricadeHit", `${squadName(squad)} ${contact} and lost ${losses}.`, {
         squad,
         feature: "barricade",
         position: objectivePosition("barricade"),

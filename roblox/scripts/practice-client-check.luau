@@ -677,6 +677,32 @@ local function accepted(controller)
 	} }
 end
 
+-- The carving is optional. The report alone must support inspection,
+-- a reversible edit and an exit without sending a second request.
+do
+	local c,sent,replies = newController()
+	omitArt = true
+	find(build(c,320), "SubmitPracticeSiege").Activated:Fire()
+	local reply = accepted(c)
+	local events = reply.practiceSiege.phaseEvents
+	events[2].feature,events[2].code = "gate","objectiveWon"
+	table.insert(events,3,{phase="wall",code="blockedAtWall",squad="riders",text="Stopped here.",
+		position={x=72,y=34},casualties=1})
+	replies[1](reply)
+	drainTasks()
+	find(build(c,320), "WalkWall").Activated:Fire()
+	local view = build(c,320)
+	assert(find(view,"WallAccount").Text=="Stopped here." and not text(view,"Try this plan"))
+	local stale = find(view,"AddGateTurn")
+	find(view,"WallReport").Activated:Fire()
+	stale.Activated:Fire()
+	assert(not c.walk and c.result and #sent==1 and #c.routes.riders==4)
+	c:hide()
+	omitArt = false
+	drainTasks()
+end
+pass("free practice retains the wall report and retires old turns without optional art")
+
 -- Real narrow-panel widths after the HUD's 8px margins. The planning
 -- hint sits on the approach side, where a held tower cannot look breached.
 do

@@ -152,14 +152,14 @@ function Watch.start(run: RunService, world: Workspace, details: {[string]: Mode
 			s.art = marks.trail(s.home,s.center,s.path)
 		elseif page=="ask" or page=="hint" then
 			heading = "The king’s saw"
-			line = if page=="ask" then "Look at the green cap by the beam. Which tool is the carpenter holding?"
-				else "Look again. A saw has a tall frame. This tool shaves thin curls off the beam."
+			line = if page=="ask" then "Which tool is the carpenter in the green cap holding?"
+				else "Arthur’s saw has a frame. This tool shaves thin curls."
 			a,b,first,second = "A saw","A plane","hint","spell"
 		elseif page=="spell" then
-			heading,line = "A carpenter’s plane","Both hands on the plane. Merlin lent me a little spell. Try it on the rack behind the bench."
+			heading,line = "The plane","Try Merlin’s spell on the rack behind the bench."
 			a,first = "Cast True Sight","found"
 		elseif page=="found" then
-			heading,line = "The king’s saw","There it is, hanging on its hook. See the gold sun? That’s Merlin’s mark. Let’s ask him."
+			heading,line = "The king’s saw","There it is! The gold sun is Merlin’s mark. Let’s ask him."
 			a,first = "Find Merlin","back"
 			s.art,s.light = marks.reveal(s.blade.Parent,s.blade)
 		elseif page=="missing" then
@@ -188,7 +188,7 @@ function Watch.start(run: RunService, world: Workspace, details: {[string]: Mode
 				end
 			end)
 			if not ok then close(); warn("[World] Unable to continue the walk.") end
-		end)
+		end, page=="ask" or page=="hint" or page=="spell" or page=="found")
 		paint(s,c)
 	end
 	local function begin(source: ProximityPrompt,who: Player)

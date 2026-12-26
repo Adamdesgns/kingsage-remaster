@@ -169,7 +169,7 @@ local function mobilePlanner(input, deferred, playback)
 		MerlinEffigy = { mount = function() end },
 	}
 	local gallery = {}
-	for _, name in { "RingFortVision", "ArthurVision" } do
+	for _, name in { "RingFortVision", "ArthurVision", "WallWitness" } do
 		local token = instance("ModuleScript")
 		gallery[name] = token
 		modules[token] = luau.load(fs.readFile("roblox/src/client/" .. name .. ".luau"), { environment = {
@@ -448,7 +448,7 @@ end
 
 -- Feed the two unmodified game-core reports through the real table callbacks.
 -- Keep the body scrolled across the timeline, a resize and a heartbeat.
-if require("@lune/process").args[1] == "--bolt" then
+if flightMode == "--bolt" or flightMode == "--wall" then
 	local evidence = require("@lune/serde").decode("json", require("@lune/stdio").readToEnd())
 	local screens = {
 		{width=320, height=568, left=0, right=0, top=36, bottom=12},
@@ -469,6 +469,90 @@ if require("@lune/process").args[1] == "--bolt" then
 		local function press(name)
 			assert(find(name), name).Activated:Fire()
 			ctx.flush()
+		end
+		if flightMode == "--wall" then
+			local planner = ctx.api.controller
+			local start, turned = Config.fingerprint(evidence.first.validated), Config.fingerprint(evidence.gate.validated)
+			press("Practice siege")
+			ctx.respond({ok=true, practiceSiege=evidence.first})
+			assert(find("SubmitPracticeSiege")).Activated:Fire()
+			ctx.deliver()
+			assert(not find("WalkWall"), "revealed a crossing before the replay")
+			press("ShowAll")
+			assert(find("FORT HELD") and #ctx.sent == 1)
+			press("Previous")
+			assert(not find("WalkWall"), "walk exposed a later event")
+			press("ShowAll")
+			find("Body").CanvasPosition = roblox.Vector2.new(0, 410)
+			local obsolete = find("SubmitPracticeSiege")
+			press("WalkWall")
+			obsolete.Activated:Fire()
+			assert(find("Body").CanvasPosition.Y == 0 and find("WallWitness") and find("Wall_archers"))
+			assert(not find("SubmitPracticeSiege") and not find("BackToWar") and not find("FORT HELD"))
+			assert(find("WallAccount").Text == evidence.first.phaseEvents[8].text)
+			local old = find("AddGateTurn")
+			press("Wall_vanguard")
+			old.Activated:Fire()
+			assert(not find("AddGateTurn") and find("vanguard") and find("vanguard").CFrame.Z < 0)
+			assert(find("WallAccount").Text == evidence.first.phaseEvents[7].text)
+			press("Wall_riders")
+			assert(find("riders").CFrame.Z > 0 and find("ServerEvent").Position.X.Scale > 0.7)
+			assert(find("WallAccount").Text == evidence.first.phaseEvents[9].text)
+			assert(find("ridersPoint2") and not find("ridersPoint3") and not find("vanguardPoint1"))
+			assert(not planner.canvas.Active and planner.scroll.ScrollingEnabled)
+			planner.canvas.InputBegan:Fire({UserInputType=enum.UserInputType.Touch, Position=roblox.Vector2.zero})
+			assert(not planner:isDrawing() and #ctx.sent == 1)
+			local retired = find("AddGateTurn")
+			ctx.resize(screens[3-i])
+			ctx.api.heartbeat()
+			ctx.flush()
+			retired.Activated:Fire()
+			assert(find("WallWitness") and find("riders") and (find("PracticeBoard") ~= nil) == (i == 1))
+			for _, child in ctx.api.state().panel:GetDescendants() do
+				if child:IsA("TextButton") then assert(child.AbsoluteSize.X >= 44 and child.AbsoluteSize.Y >= 44, child.Name) end
+			end
+			press("WallReport")
+			assert(find("Body").CanvasPosition.Y == 410 and find("FORT HELD") and not find("WallWitness"))
+			assert(planner.selectedSquad == "vanguard" and Config.fingerprint(planner:_request()) == start)
+			press("WalkWall")
+			press("Wall_riders")
+			press("WallEdit")
+			assert(planner.selectedSquad == "riders" and find("Body").CanvasPosition.Y == 0)
+			assert(Config.fingerprint(planner:_request()) == start and #ctx.sent == 1)
+			press("WalkWall")
+			press("AddGateTurn")
+			assert(not planner.result and not find("WalkWall") and not find("WallWitness"))
+			assert(Config.fingerprint(planner:_request()) == turned and Config.fingerprint(evidence.first.validated) == start)
+			assert(#ctx.sent == 1 and find("Undo GATE turn"))
+			-- An unrelated line must not turn Undo into a cut to a
+			-- different waypoint on the Riders' original route.
+			press("Archers")
+			press("UndoRoute")
+			press("Riders")
+			assert(find("Undo GATE turn"), "editing Archers changed Riders undo")
+			press("UndoRoute")
+			assert(#planner.routes.archers == 3 and planner.routes.riders[3].y == 48 and #planner.routes.riders == 4)
+			press("ResetPracticeSiege")
+			assert(Config.fingerprint(planner:_request()) == start and not find("Undo GATE turn"))
+			press("Riders")
+			press("SubmitPracticeSiege")
+			press("WalkWall")
+			press("AddGateTurn")
+			ctx.respond({ok=true, practiceSiege=evidence.gate})
+			press("SubmitPracticeSiege")
+			assert(#ctx.sent == 3 and ctx.sent[3].kind == "practiceSiege" and Config.fingerprint(ctx.sent[3]) == turned)
+			assert(find("FORT TAKEN") and find("FirstChange"))
+			press("WalkWall")
+			press("Wall_riders")
+			assert(find("riders").CFrame.Z < 0 and not find("AddGateTurn") and find("ridersPoint3"))
+			assert(find("WallAccount").Text == evidence.gate.phaseEvents[9].text and find("GateState").Text == "OPEN")
+			assert(not find("EarlierEvent") and math.abs(find("ServerEvent").Position.X.Scale - 0.5) < 1e-5)
+			press("Wall_archers")
+			if i == 1 then ctx.snapshot.watchReports = {{status="approaching"}} else ctx.loseVillage() end
+			press("AddGateTurn")
+			assert(not ctx.api.state().inTable and not planner.walk and #ctx.sent == 3)
+			assert(Config.fingerprint(planner:_request()) == turned, "an interrupted tap changed the draft")
+			continue
 		end
 		press("Play as Merlin")
 		ctx.respond({ok=true, practiceSiege=evidence.first})
@@ -502,7 +586,8 @@ if require("@lune/process").args[1] == "--bolt" then
 		press("Bolt_riders")
 		assert(not ctx.api.state().inTable and not planner.trial and #ctx.sent == 2)
 	end
-	print("PASS  two reports, two orientations, no extra orders, warning and owner interruption")
+	print(if flightMode == "--wall" then "PASS  all three standards, undo, new turn, both orientations and interruption"
+		else "PASS  two reports, two orientations, no extra orders, warning and owner interruption")
 	return
 end
 
