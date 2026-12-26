@@ -28,10 +28,12 @@ function TimberWork.start(run: RunService, world: Workspace, details: {[string]:
 	local seen: any, owned: {[string]:any} = nil, {}
 	local started, finish, danger = 0, 0, false
 	local elapsed, clock, effort, alarm = 0, 0, 0, 0
+	local flashAge, attention = 0, 0
 	local function clear()
 		if model then model:Destroy() end
 		model, rig, anchor, last = nil, nil, nil, nil
 		clock, effort, alarm = 0, 0, 0
+		flashAge, attention = 0, 0
 	end
 	local function perform(dt: number)
 		local snapshot, paused = current()
@@ -89,15 +91,24 @@ function TimberWork.start(run: RunService, world: Workspace, details: {[string]:
 			local time = now()
 			local paid = started > 0 and started <= time and time < finish
 			rig.progress(if paid then (time-started)/(finish-started) else 0)
-			if gui.ReducedMotionEnabled then
+			-- The flare is a local child of this very rack. Acknowledge it
+			-- once, then look back at the plane even if the reader lingers.
+			local still = gui.ReducedMotionEnabled
+			local lit = model:FindFirstChild("TrueSight") ~= nil
+			if not lit then flashAge = 0
+			elseif still or danger then flashAge = math.huge
+			else flashAge += dt end
+			if still then
+				attention = 0
 				clock, effort, alarm = 0, 0, if danger then 1 else 0
 				rig.pose(clock,effort,alarm)
 				return
 			end
+			attention = math.clamp(attention+dt*(if lit and flashAge<=1.25 then 1.8 else -1.5),0,1)
 			effort = if paid then math.min(1,effort+dt*2.2) else 0
 			alarm = math.clamp(alarm+dt*(if danger then 2.4 else -1.5),0,1)
 			clock += dt
-			rig.pose(clock,effort,alarm)
+			rig.pose(clock,effort,alarm,attention)
 			return
 		end
 		clear()

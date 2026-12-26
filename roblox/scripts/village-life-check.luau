@@ -36,9 +36,11 @@ local world: any = {
 	end,
 }
 local modules: any = { Config = { TILE_STUDS = 400 } }
+local guiService = { ReducedMotionEnabled = false }
 local env = {
 	game = { GetService = function(_, name)
 		if name == "RunService" then return { Heartbeat = heartbeat } end
+		if name == "GuiService" then return guiService end
 		return { WaitForChild = function(self, key) return if key == "WorldShared" then self else key end }
 	end },
 	require = function(key) return assert(modules[key], key) end,
@@ -310,6 +312,30 @@ local function workAtTheKeep()
 end
 workAtTheKeep()
 
+local function carriers()
+	local actors: any = {}
+	for _, item in streetParts do
+		if item.Name == "Kirtle" then table.insert(actors, {}) end
+		actors[#actors][item.Name] = item
+	end
+	assert(#actors == 4)
+	return actors
+end
+
+-- The wrist can rise but both containers must stay level with their
+-- contents inside. Measure relative to the coat, including on the run.
+local function parcel(actor, fish)
+	local box = (if fish then actor.FishCrate else actor.Basket).CFrame
+	local goods = (if fish then actor.Fish else actor.BasketLoad).CFrame
+	local arm = (if fish then actor.RightSleeve else actor.LeftSleeve).CFrame
+	local grip = box:PointToObjectSpace(arm:PointToWorldSpace(rb.Vector3.new(0,-0.85,0)))
+	local reach = actor.Kirtle.CFrame:ToObjectSpace(box)
+	assert((grip - rb.Vector3.new(if fish then -0.30 else 0.35,-0.1,0)).Magnitude < 0.002, "lost the handle")
+	assert((box:PointToObjectSpace(goods.Position) - rb.Vector3.new(0,if fish then 0.4 else 0.5,0)).Magnitude < 0.002)
+	assert(box.UpVector.Y > 0.9999 and goods.UpVector.Y > 0.9999 and reach.ZVector.Z > 0.9999)
+	return reach.Position
+end
+
 -- Sweep the renderer itself, including the stretch between each pair of
 -- waypoints. Checking just the endpoints missed walks through the hall.
 local function walkTheStreet()
@@ -317,17 +343,12 @@ local function walkTheStreet()
 	local origin = rb.Vector3.new(400, 0, 800)
 	local previous: any = {}
 	local planted, stride, leftHigh, rightHigh = 0, 0, 0, 0
+	local slip, steps, checks, offers = 0, 0, 0, 0
 	local function frame(dt: number, routine: boolean)
 		table.clear(moves)
 		for fn in callbacks do fn(dt) end
 		assert(moves.VillageFolk == 1 and #streetParts == 56)
-		if #occupants == 0 then
-			for _, item in streetParts do
-				if item.Name == "Kirtle" then table.insert(occupants, {}) end
-				occupants[#occupants][item.Name] = item
-			end
-		end
-		assert(#occupants == 4)
+		if #occupants == 0 then occupants = carriers() end
 		for i, person in occupants do
 			local at = person.Kirtle.CFrame.Position - origin
 			-- The largest keep ends at 40.4, with entry trim to 42.28.
@@ -349,9 +370,24 @@ local function walkTheStreet()
 			assert(math.abs(math.min(ly, ry) - 0.6) < 0.002, "soles sank into or floated above StreetMain")
 			leftHigh, rightHigh = math.max(leftHigh, ly), math.max(rightHigh, ry)
 			local old = previous[i]
+			local reach = if i == 1 or i == 4 then parcel(person, i == 4) else nil
 			if old then
 				local distance = (old.at - at).Magnitude
 				assert(distance < dt * 10 + 0.25, "walker teleported")
+				if routine and reach then
+					assert((reach-old.reach).Magnitude < 0.23, "load snapped on departure")
+					if reach.Z > 0.7 then
+						assert(at.Z == 128 and person.Kirtle.CFrame.ZVector.X < -0.999, "goods raised away from market")
+						local head = person.Head.CFrame
+						if i == 1 and at.X == 11 and head.ZVector:Dot((person.BasketLoad.CFrame.Position-head.Position).Unit) > 0.94 then checks += 1 end
+						if i == 4 and at.X == -11 and reach.Z > 1.25 and head.ZVector.X < -0.95 and head.ZVector.Z > 0.15 then offers += 1 end
+					end
+				end
+				if routine and i ~= 3 and distance < 0.0001 and (at.Z == 63 or at.Z == 128) then
+					if ly < 0.6001 and old.ly < 0.6001 then slip = math.max(slip,(l.CFrame.Position-old.left).Magnitude) end
+					if ry < 0.6001 and old.ry < 0.6001 then slip = math.max(slip,(r.CFrame.Position-old.right).Magnitude) end
+					if math.max(ly,ry) > 0.7 then steps += 1 end
+				end
 				-- Compare planted soles only during straight, uninterrupted strides.
 				if routine and distance > dt * 5.9 and at.X == old.at.X and at.Z > 72 and at.Z < 117 then
 					if ly < 0.601 and old.ly < 0.601 and ry > 0.61 and old.ry > 0.61 then
@@ -361,7 +397,7 @@ local function walkTheStreet()
 					stride = math.max(stride, (l.CFrame.Position - r.CFrame.Position).Magnitude)
 				end
 			end
-			previous[i] = { at = at, left = l.CFrame.Position, ly = ly, ry = ry }
+			previous[i] = { at = at, left = l.CFrame.Position, right = r.CFrame.Position, ly = ly, ry = ry, reach = reach }
 		end
 		local baker = occupants[3]
 		assert(math.abs(baker.LoafOne.CFrame.Y - baker.BreadBoard.CFrame.Y - 0.225) < 0.001, "loaf left the tray")
@@ -373,6 +409,9 @@ local function walkTheStreet()
 	villagers.update(snapshot, 10)
 	local town = scene:FindFirstChild("VillageFolk")
 	for _ = 1, 41 * 24 do frame(1 / 24, true) end
+	print(("Market  corner slip %.4f studs, %d lifting frames, %d basket gaze frames, %d catch display frames"):format(slip,steps,checks,offers))
+	assert(slip < 0.005 and steps > 90, "turn on a planted foot instead of sliding both boots")
+	assert(checks >= 6 and offers >= 6, "missing market business")
 	assert(planted > 50 and leftHigh > 0.85 and rightHigh > 0.85 and stride > 1.8, "no alternating strides")
 	-- One warning among several, a partial withdrawal, a recall, then
 	-- another warning before the square is repopulated.
@@ -404,6 +443,58 @@ local function walkTheStreet()
 	print("PASS  paved courts, planted feet, loaded clearance, private watch, interrupted shelter and return")
 end
 walkTheStreet()
+
+-- Check each market stop at full reach and with motion turned down.
+-- A long frame can eat the whole next leg and end during a second stop.
+local function marketInterruptions()
+	for _, fish in {false,true} do
+		local arrival = if fish then 1.2 + 129/6 + 2*1 + 2*0.35 + 2.5 else 65/6 + 2*0.35
+		local hold = if fish then 0.75 else 1.75
+		for _, interruption in {"missed","warning","quiet","toggle"} do
+			guiService.ReducedMotionEnabled = interruption == "quiet"
+			villagers.update(snapshot,0)
+			local step = assert(next(callbacks))
+			step(arrival + hold)
+			local carrier = carriers()[if fish then 4 else 1]
+			local start = carrier.Kirtle.CFrame.Position
+			if interruption ~= "quiet" then assert(parcel(carrier,fish).Z > 0.8) end
+			if interruption == "warning" then
+				snapshot.watchReports = {{targetVillageId=home.id, status="approaching"}}
+				villagers.update(snapshot,30)
+				for n = 1, 9 do
+					step(1/30)
+					parcel(carrier,fish)
+					if n == 1 then assert((carrier.Kirtle.CFrame.Position-start).Magnitude > 0.29, "load delayed escape") end
+				end
+				assert(math.abs(parcel(carrier,fish).Z) < 0.002, "raised goods during evacuation")
+				snapshot.watchReports = nil
+				villagers.update(snapshot,31)
+				step(0.5)
+				assert((carrier.Kirtle.CFrame.Position-start).Magnitude < 0.002)
+			elseif interruption == "missed" then
+				step(2.5-hold + 22/6 + 0.1)
+				assert(math.abs((carrier.Kirtle.CFrame.Position-start).Magnitude - 22) < 0.002)
+			else
+				if interruption == "quiet" then assert(math.abs(parcel(carrier,fish).Z) < 0.002) end
+				guiService.ReducedMotionEnabled = true
+				for _ = 1, 9 do step(1/30) end
+				assert(math.abs(parcel(carrier,fish).Z) < 0.002)
+				guiService.ReducedMotionEnabled = false
+				step(0.01) -- enabling motion mid-pause must not replay a missed offer
+			end
+			assert(math.abs(parcel(carrier,fish).Z) < 0.002, "stale gesture after interruption")
+			if interruption == "toggle" then
+				-- One lap later, motion is back and the next visit works.
+				step(174/6 + 4*0.35 + 2*3.5 - 0.31)
+				assert(parcel(carrier,fish).Z > 0.8, "motion never resumed")
+			end
+			villagers.update(nil,32)
+			assert(not next(callbacks))
+		end
+	end
+	print("PASS  basket and catch follow each wrist through warnings, skipped legs and reduced motion toggles")
+end
+marketInterruptions()
 
 -- A whole return journey can finish outside the camera radius. A fresh
 -- alarm there must start at each errand, even while the last pose is stale.

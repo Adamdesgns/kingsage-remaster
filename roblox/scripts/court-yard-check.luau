@@ -47,6 +47,7 @@ local snapshot:any = {world={id="Emberfall",villages={home,other}}, kingdom={id=
 local workspace = r.Instance.new("Workspace")
 workspace.CurrentCamera.CFrame = origin*cf(0,5,88)
 local step:any
+services.GuiService = {ReducedMotionEnabled=false}
 services.RunService = {Heartbeat={Connect=function(_,fn)
 	assert(step==nil)
 	step=fn

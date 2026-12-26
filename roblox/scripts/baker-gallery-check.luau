@@ -19,6 +19,7 @@ local function environment(sim)
 		workspace=sim.world,Content={fromObject=function(editor) return editor end},
 		game={GetService=function(_,name)
 			if name=="RunService" then return run end
+			if name=="GuiService" then return {ReducedMotionEnabled=false} end
 			if name=="ReplicatedStorage" then return shared end
 			assert(name=="AssetService" and sim.studio,name)
 			requests+=1

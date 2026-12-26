@@ -82,11 +82,24 @@ services.VRService.VREnabled = false
 
 -- Run the same state gate and mount as the real client. An alert must
 -- take priority even before the battle banner is drawn.
-local source = fs.readFile("roblox/src/client/init.client.luau")
-local function slice(a,b)
-	local first = assert(source:find(a,1,true))
-	return source:sub(first,assert(source:find(b,first,true))-1)
+local function walkSource(source: string): string
+	-- Keep literal boundaries, including the blank line before print, on autocrlf checkouts.
+	source = source:gsub("\r\n", "\n")
+	local function slice(a: string, b: string): string
+		local first = assert(source:find(a,1,true), "Missing client start: " .. a)
+		local last = assert(source:find(b,first,true), "Missing client boundary after " .. a)
+		return source:sub(first,last-1)
+	end
+	return slice("local function openBattle(): any", "practiceReady = function")
+		.. slice("local clearForLens = false", "-- Cosmetic modules mount")
+		.. slice('local function mountWalkView(', '\nend\n\nprint(')
 end
+local source = fs.readFile("roblox/src/client/init.client.luau")
+local excerpt = walkSource(source)
+local lf = source:gsub("\r\n", "\n")
+local crlf = lf:gsub("\n", "\r\n")
+assert(walkSource(lf) == excerpt and walkSource(crlf) == excerpt, "Checkout changed the lens fixture")
+print("PASS  LF and CRLF extract identical client battle, readiness and walk code")
 local stop
 local story = false
 local client: any = {
@@ -100,9 +113,7 @@ local client: any = {
 	end,
 }
 local setMode = luau.load("local inTableView, inBattleView = false, false\n"
-	.. slice("local function openBattle(): any", "practiceReady = function")
-	.. slice("local clearForLens = false", "-- Cosmetic modules mount")
-	.. slice('local function mountWalkView(', '\nend\n\nprint(')
+	.. excerpt
 	.. "\nreturn function(a,b) inTableView, inBattleView = a,b end", { environment = client })()
 local normal = { status = "online", snapshot = {} }
 local function press() button.Activated:fire() end

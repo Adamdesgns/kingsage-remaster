@@ -19,6 +19,8 @@ function container:WaitForChild(name) return if name == "WorldShared" then self 
 function container:FindFirstChild(name) return if modules[name] then name else nil end
 local players = { PlayerAdded = { Connect = noop }, PlayerRemoving = { Connect = noop }, GetPlayers = function() return {} end }
 local services: any = { ReplicatedStorage = container, ServerStorage = r.Instance.new("Folder"), Players = players }
+local lighting = r.Instance.new("Lighting")
+services.Lighting = lighting
 local gui = r.Instance.new("PlayerGui")
 local player = { Parent = players, UserId = 100, Name = "Home", FindFirstChildOfClass = function(_, key)
 	return if key == "PlayerGui" then gui else nil
@@ -41,12 +43,12 @@ local other = { id = "village-freehold-3", name = "Dun", kingdomId = "theirs", x
 for _, building in modules.Buildings.ORDER do home.buildings[building] = 14 end
 modules.SettlementBuilder.onState(player, { world = { villages = { home, other } } }, "ours")
 stateChanged(player)
-local detail = assert(gui:FindFirstChild("SettlementDetail_" .. home.id, true)):Clone()
+local publication = assert(gui:FindFirstChild("SettlementDetail_" .. home.id, true))
+local detail = publication:Clone()
 assert(detail:GetAttribute("PublishedDescendants") == #detail:GetDescendants() and detail:GetAttribute("Publication") >= 1)
 detail:SetAttribute("PrivatePlayerGuiSource", nil)
 detail.Parent = world
 local street = detail.StreetMain.CFrame
-local lighting = r.Instance.new("Lighting")
 local clock = 0
 local position = { CurrentCamera = { CFrame = street }, GetServerTimeNow = function() return clock end }
 local callback
@@ -57,12 +59,19 @@ local signal = { Heartbeat = { Connect = function(_, listener)
 end } }
 local sky = luau.load(fs.readFile("roblox/src/client/EmberSky.luau"), { environment = env })()
 local previous, hours = sky.sample(0), 0
+local function smoothColor(a, b)
+	return math.max(math.abs(a.R - b.R), math.abs(a.G - b.G), math.abs(a.B - b.B)) < 1 / 255
+end
 for second = 1, 2160 do
 	local data = sky.sample(second)
 	local delta = (data.hour - previous.hour) % 24
 	assert(delta > 0 and delta < 0.045 and math.abs(data.fill.R - previous.fill.R) < 0.01, "Sun jump")
 	assert(data.brightness >= 1.64 and math.abs(previous.hearths - data.hearths) < 0.01)
-	assert(data.hour == sky.sample(2160 * 666 + second).hour)
+	assert(smoothColor(data.air, previous.air) and smoothColor(data.decay, previous.decay))
+	assert(math.abs(data.glare - previous.glare) < 0.003 and data.glare >= 0 and data.glare < 0.4)
+	local later = sky.sample(2160 * 666 + second)
+	assert(data.hour == later.hour)
+	assert(data.air == later.air and data.decay == later.decay and data.glare == later.glare)
 	hours += delta
 	previous = data
 end
@@ -82,6 +91,10 @@ end
 
 local details = { [home.id] = detail }
 local online = true
+local pool = detail.GateLantern.FocalLight
+local original = pool.Brightness
+local source = publication.GateLantern.FocalLight
+assert(pool.Enabled and not pool.Shadows and original > 0 and source.Brightness == original)
 local stop = sky.start(lighting, signal, position, details, player.UserId, function(id)
 	return online and id == home.id
 end)
@@ -93,20 +106,36 @@ local function at(t)
 end
 at(1320)
 assert(lit(detail) == 0 and count(detail,"HearthFlue") == 3)
+assert(not pool.Enabled and pool.Brightness == 0, "Unlit gate glass still casts a pool of light at midday")
+assert(source.Enabled and source.Brightness == original)
 local freshGlass = count(detail, "Window", r.Enum.Material.Glass)
 callback(0.001)
 assert(count(detail, "HearthFlue") == 3)
-local grade = r.Instance.new("ColorCorrectionEffect")
-grade.Name, grade.Parent = "Grade", lighting
-local air = r.Instance.new("Atmosphere")
-air.Name, air.Parent = "Atmosphere", lighting
-local rays = r.Instance.new("SunRaysEffect")
-rays.Name, rays.Parent = "SunRays", lighting
+-- Deliver the actual base effects after the first tick.
+modules.WorldStyle.applyLighting()
+local grade, air, rays = lighting.Grade, lighting.Atmosphere, lighting.SunRays
+local base, decay, glare = air.Color, air.Decay, air.Glare
+local density, offset = air.Density, air.Offset
+at(286)
+assert(air.Color.B > air.Color.R and air.Decay.B > air.Decay.R, "Dawn lacks cool mist")
+local dawn = air.Color
+at(963)
+assert(air.Color ~= dawn and air.Glare < glare and not pool.Enabled)
+at(1320)
+assert(air.Color == base and air.Decay == decay and air.Glare == glare, "Afternoon lost the base art direction")
+at(1570)
+assert(air.Color.R - air.Color.B > 0.16 and air.Decay.B > air.Decay.R and air.Glare > glare,
+	"Low sun needs warm air and a cooler opposite skyline")
 at(1620)
 local early = lit(detail)
+assert(pool.Enabled and pool.Brightness > 0 and pool.Brightness < original)
+local duskPool = pool.Brightness
 at(1840)
 local night = lit(detail)
 assert(early > 0 and night > early and night <= 64)
+assert(pool.Enabled and pool.Brightness == original and not pool.Shadows)
+assert(air.Color.B - air.Color.R > 0.14 and air.Glare < glare / 2 and air.Decay ~= decay)
+assert(air.Density == density and air.Offset == offset)
 assert(grade.TintColor.B > grade.TintColor.R and math.abs(air.Haze - 1.62) < 0.001 and rays.Intensity == 0)
 assert(detail.GateLantern.Material == r.Enum.Material.Neon)
 assert(count(detail, "LaneLantern", r.Enum.Material.Neon) == 2)
@@ -125,16 +154,40 @@ end
 print("PASS  raised hall shield, clear panes, lit lane and 80-part street")
 assert(count(gui, "HearthFlue") == 0 and lit(gui) == 0)
 print(string.format("PASS  real level 14 town, %d panes lit at sunset, %d by night, unmodified source",early,night))
+at(2160 * 666 + 1620)
+assert(pool.Brightness == duskPool)
+print("PASS  late base effects, dawn mist, noon, amber sun and blue night with one fading gate light")
+-- A replacement scene may use the same name and class.
+local otherAir = r.Instance.new("Atmosphere")
+air.Parent = nil
+otherAir.Name, otherAir.Parent = "Atmosphere", lighting
+local otherColor, otherHaze = otherAir.Color, otherAir.Haze
+at(1570)
+assert(otherAir.Color == otherColor and otherAir.Haze == otherHaze, "A different scene lost its atmosphere")
+otherAir:Destroy()
+air.Parent = lighting
+at(286)
+assert(air.Color == dawn)
+-- The first lane lamp crosses its threshold inside one cached shade.
+-- Compare a continuous walk with entering the same street on that tick.
+at(1612)
+at(1613)
+local walked = count(detail, "LaneLantern", r.Enum.Material.Neon)
 at(963)
 assert(count(detail,"LaneLantern",r.Enum.Material.Glass)==2)
 assert(count(detail,"Window",r.Enum.Material.Glass) == freshGlass and lit(detail) == 0)
 position.CurrentCamera.CFrame = street * r.CFrame.new(360,0,0)
 at(0)
 assert(count(detail,"HearthFlue")==0 and lit(detail)==0)
+assert(pool.Enabled and pool.Brightness == original, "Departure left the original light disabled")
 position.CurrentCamera.CFrame = street
+at(1613)
+local entered = count(detail, "LaneLantern", r.Enum.Material.Neon)
+assert(walked == entered and entered == 1, string.format("Same evening, %d lamps walking and %d arriving", walked, entered))
+print("PASS  one lane lamp on the same dusk tick, walking or arriving, and no writes to a replacement atmosphere")
 at(0)
 assert(lit(detail) == night)
-local new = gui:FindFirstChild("SettlementDetail_" .. home.id, true):Clone()
+local new = publication:Clone()
 new.Parent = world
 new:SetAttribute("PrivatePlayerGuiSource", nil)
 details[home.id] = new
@@ -149,14 +202,21 @@ for _, attr in { {"OwnerUserId", 199}, {"VisibilityLayer","Shell"}, {"VillageId"
 	at(0)
 	assert(lit(new) == night)
 end
+at(963)
+local muted = new.GateLantern.FocalLight
+assert(not muted.Enabled)
 online = false
 at(0)
 assert(lit(new)==0 and count(world,"HearthFlue")==0)
+assert(muted.Enabled and muted.Brightness == original)
+muted.Enabled = false
 online = true
 at(0)
 assert(lit(new)==night)
+assert(not muted.Enabled and muted.Brightness == original)
 stop()
 assert(not callback and count(world,"HearthFlue") == 0 and lit(new)==0)
+assert(not muted.Enabled and source.Enabled and source.Brightness == original)
 print("PASS  hearth removal, replacement, ownership, range and teardown")
 
 assert(world.Wilderness:FindFirstChild("SaltmarshBanks"),"Missing banks")

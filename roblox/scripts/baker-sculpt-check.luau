@@ -11,7 +11,7 @@ local snapshot:any={world={id="Emberfall",villages={home}},kingdom={id="ours"}}
 scene.CurrentCamera.CFrame=origin*cf(-11,4,71)
 local step:any
 local shared={WaitForChild=function(self,name) return if name=="WorldShared" then self else name end}
-local services={ReplicatedStorage=shared, RunService={Heartbeat={Connect=function(_,fn)
+local services={ReplicatedStorage=shared, GuiService={ReducedMotionEnabled=false}, RunService={Heartbeat={Connect=function(_,fn)
 	assert(not step)
 	step=fn
 	return {Disconnect=function() step=nil end}

@@ -8,6 +8,7 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local GuiService = game:GetService("GuiService")
 
 local worldShared = ReplicatedStorage:WaitForChild("WorldShared")
 local Config = require(worldShared:WaitForChild("Config"))
@@ -40,7 +41,7 @@ local parts: { BasePart } = {}
 local poses: { CFrame } = {}
 local stopGallery: (() -> ())? = nil
 
-type Carry = { shoulder: Vector3, wrist: Vector3, arrived: number?, offering: number }
+type Carry = { shoulder: Vector3, wrist: Vector3, sleeve: string?, offering: number, glance: number, quiet: boolean }
 type Face = { surface: SurfaceGui, slot: number, shown: boolean }
 type Villager = {
 	face: Face?,
@@ -56,6 +57,7 @@ type Villager = {
 	pausing: number,
 	errandPosition: Vector3,
 	facing: number,
+	arrivedHeading: number?,
 }
 
 local state: {
@@ -128,21 +130,23 @@ local function errand(v: Villager, dt: number): (Point, Point, number, number)
 		local waited = math.min(dt, v.pausing)
 		v.pausing -= waited
 		dt -= waited
+		if v.arrivedHeading and dt > 0 then
+			-- Even a frame that skips this entire leg must finish the
+			-- turn and put the goods down before starting the next stop.
+			v.facing = math.atan2(b.x - a.x, b.z - a.z)
+			v.arrivedHeading = nil
+			if v.carry then v.carry.offering, v.carry.glance = 0, 0 end
+		end
 		local seconds = (span - v.progress) / speed
 		if dt < seconds then
 			v.progress += dt * speed
-			local carry = v.carry
-			if carry and carry.arrived and v.progress > 0 then
-				-- A slow frame can include the whole turn and the first step.
-				v.facing = math.atan2(b.x - a.x, b.z - a.z)
-				carry.arrived = nil
-			end
 			return a, b, v.progress, span
 		end
 		dt -= seconds
 		v.leg, v.progress = nextLeg, 0
 		v.pausing = VillagerSpec.pause(v.archetype, b.z)
-		if v.carry then v.carry.arrived = math.atan2(b.x - a.x, b.z - a.z) end
+		v.arrivedHeading = math.atan2(b.x - a.x, b.z - a.z)
+		if v.carry then v.carry.quiet = false end
 	end
 end
 
@@ -207,26 +211,63 @@ local function pivot(v: Villager, at: Vector3, from: number, angle: number, phas
 	return rear, lead
 end
 
--- At the western end of the keep court he turns to the door, offers
--- the board, then brings it back before crossing the lane. Keep both
--- loaves in his hands. There is no receiver or transaction in the world.
-local function offer(v: Villager, carry: Carry, a: Point, position: Vector3, heading: number, dt: number): (CFrame?, CFrame?)
-	local from = carry.arrived
+local function lower(carry: Carry, dt: number)
+	carry.offering = math.max(0, carry.offering - dt * 4)
+	carry.glance = math.max(0, carry.glance - dt * 4)
+end
+
+-- Use the existing pauses, including for people carrying no tray. They
+-- keep their loads. No extra route time or transactions in the world.
+local function stopPose(v: Villager, a: Point, position: Vector3, heading: number, dt: number): (CFrame?, CFrame?)
+	local from, carry = v.arrivedHeading, v.carry
 	if not from then
-		carry.offering = math.max(0, carry.offering - dt * 4)
+		if carry then lower(carry, dt) end
 		return nil, nil
 	end
 	local pause = VillagerSpec.pause(v.archetype, a.z)
 	local time = pause - v.pausing
 	local angle = math.atan2(math.sin(heading - from), math.cos(heading - from))
 	if math.abs(angle) < 0.01 then return nil, nil end
-	if a.x < 0 and a.z == 63 then
+	if carry and v.archetype == "baker" and a.x < 0 and a.z == 63 then
+		-- Offer bread at the keep door before crossing the lane.
 		local doorway = math.atan2(-a.x, 40 - a.z)
 		carry.offering = smooth((time - 0.40) / 0.55) * smooth((1.82 - time) / 0.44)
 		if time < 1.78 then return pivot(v, position, from, doorway - from, time / 0.40, 1) end
 		return pivot(v, position, doorway, heading - doorway, (time - 1.78) / (pause - 1.78), 2)
 	end
+	if carry and carry.sleeve and a.z == 128 then
+		-- Face the western stalls. On the way in, turn first and check
+		-- the basket. At the far end show the catch, then turn north.
+		local fish = v.archetype == "fishmonger"
+		if (a.x < 0) == fish then
+			local turn = if fish then time - (pause - 1) else time
+			-- Keep walking and evacuation responsive. Suppress the
+			-- optional gesture for this whole visit if motion is reduced.
+			if GuiService.ReducedMotionEnabled then carry.quiet = true end
+			if carry.quiet then
+				lower(carry, dt)
+			else
+				local t = if fish then time else time - 1
+				carry.offering = smooth(t / 0.5) * smooth((pause - 1 - t) / 0.5)
+				carry.glance = smooth((t - 0.1) / 0.4) * smooth((pause - 1.15 - t) / 0.5)
+			end
+			return pivot(v, position, from, angle, turn, 2)
+		end
+	end
 	return pivot(v, position, from, angle, time / math.min(1.05, pause), 2)
+end
+
+-- Turn the loaded sleeve about its shoulder. Both box and contents
+-- follow the wrist's translation but never its rotation.
+local function market(upper: CFrame, carry: Carry): (CFrame, CFrame, CFrame)
+	local fish = carry.sleeve == "RightSleeve"
+	local arm = CFrame.new(carry.shoulder) * CFrame.Angles(-(if fish then 0.95 else 0.54) * carry.offering, 0, 0)
+		* CFrame.new(-carry.shoulder)
+	local load = upper * CFrame.new(arm:PointToWorldSpace(carry.wrist) - carry.wrist)
+	local look = if fish then CFrame.Angles(-0.08 * carry.glance, 0.27 * carry.glance, 0)
+		else CFrame.Angles(0, -0.78 * carry.glance, 0) * CFrame.Angles(0.57 * carry.glance, 0, 0)
+	local head = upper * CFrame.new(0, 4.4, 0) * look * CFrame.new(0, -4.4, 0)
+	return upper * arm, load, head
 end
 
 local function carrying(root: CFrame, carry: Carry, swing: number): (CFrame, CFrame, CFrame, CFrame)
@@ -257,12 +298,9 @@ local function animate(v: Villager, dt: number)
 	local position = Vector3.new(a.x + dx * d / span, 0, a.z + dz * d / span)
 	if onErrand then v.errandPosition = position end
 	local heading = math.atan2(dx, dz)
-	local turnLeft, turnRight
 	local carry = v.carry
-	if carry then
-		if not onErrand then carry.arrived = nil end
-		turnLeft, turnRight = offer(v, carry, a, position, heading, dt)
-	end
+	if not onErrand then v.arrivedHeading = nil end
+	local turnLeft, turnRight = stopPose(v, a, position, heading, dt)
 	if not turnLeft then
 		local turn = heading - v.facing
 		v.facing += math.atan2(math.sin(turn), math.cos(turn)) * (1 - math.exp(-14 * dt))
@@ -272,18 +310,23 @@ local function animate(v: Villager, dt: number)
 	local left, ly, right, ry = stepPose(d, span, v.step)
 	local swing = (left - right) * 0.5
 	local upper, arms, tray, head
-	if carry then
+	if carry and not carry.sleeve then
 		upper, arms, tray, head = carrying(root, carry, swing)
 	else
 		upper = root * CFrame.new(0, -0.15 * swing^2, 0)
+		if carry and (carry.offering > 0 or carry.glance > 0) then
+			arms, tray, head = market(upper, carry)
+		end
 	end
 	for i, bodyPart in v.parts do
 		local name = bodyPart.Name
 		local pose = upper
 		if turnLeft and (name == "LeftShoe" or name == "LeftLeg") then pose = turnLeft
 		elseif turnRight and (name == "RightShoe" or name == "RightLeg") then pose = turnRight
-		elseif arms and (name == "LeftSleeve" or name == "RightSleeve") then pose = arms
-		elseif tray and (name == "BreadBoard" or name == "LoafOne" or name == "LoafTwo") then pose = tray
+		elseif arms and carry and (name == "LeftSleeve" or name == "RightSleeve")
+			and (not carry.sleeve or name == carry.sleeve) then pose = arms
+		elseif tray and (name == "BreadBoard" or name == "LoafOne" or name == "LoafTwo"
+			or name == "FishCrate" or name == "Fish" or name == "Basket" or name == "BasketLoad") then pose = tray
 		elseif head and (name == "Head" or name == "Headwear") then pose = head
 		elseif name == "LeftShoe" or name == "RightShoe" then
 			local shift, lift = if name == "LeftShoe" then left else right, if name == "LeftShoe" then ly else ry
@@ -425,9 +468,11 @@ local function buildFolk(origin: CFrame)
 				if ok then villager.face = face end
 			end
 			local offset = CFrame.new(spec.ox, spec.oy, spec.oz) * CFrame.Angles(spec.rx, spec.ry, spec.rz)
-			if archetype == "baker" and spec.name == "LeftSleeve" then
+			if ((archetype == "baker" or archetype == "goodwife") and spec.name == "LeftSleeve")
+				or (archetype == "fishmonger" and spec.name == "RightSleeve") then
 				local tip = offset.YVector * (spec.sy / 2)
-				villager.carry = { shoulder = offset.Position + tip, wrist = offset.Position - tip, arrived = nil, offering = 0 }
+				villager.carry = { shoulder = offset.Position + tip, wrist = offset.Position - tip,
+					sleeve = if archetype == "baker" then nil else spec.name, offering = 0, glance = 0, quiet = false }
 			end
 			table.insert(villager.parts, bodyPart)
 			table.insert(parts, bodyPart)

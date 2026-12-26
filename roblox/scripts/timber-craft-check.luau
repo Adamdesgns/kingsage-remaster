@@ -84,8 +84,8 @@ local function test(feet,distant)
 		contact(group.Curl[1+(i-1)*5],root.Bench)
 	end
 	local top=edge(root.Beam,1)
-	local function sample(t,effort,alarm)
-		rig.pose(t,effort,alarm)
+	local function sample(t,effort,alarm,notice)
+		rig.pose(t,effort,alarm,notice)
 		frames+=1
 		local changed=0
 		for _,p in parts do
@@ -177,6 +177,35 @@ local function test(feet,distant)
 	for _,p in parts do assert(stop[p]==p.CFrame,"warning pose kept moving") end
 	sample(1.873,1,0)
 	for _,p in parts do assert(lifted[p]==p.CFrame,"pose depends on history") end
+	-- Isolate the reaction without advancing the stroke. Eyes and brows
+	-- lead the head. The grips, shaving and paid work must not change.
+	local function offset(name)
+		return root.Face.CFrame:PointToObjectSpace(root[name].CFrame.Position)
+	end
+	local iris,brow=offset("Iris"),offset("Brow")
+	sample(1.873,1,0,.32)
+	assert(offset("Iris").X>iris.X+.019 and offset("Brow").Y>brow.Y+.033,"no startled glance")
+	sample(1.873,1,0,1)
+	local toward=(rack.SawBlade.CFrame.Position-root.Face.CFrame.Position).Unit
+	assert(root.Face.CFrame.ZVector:Dot(toward)>.77,"carpenter missed the mark on the rack")
+	for _,key in {"Runner","Palm","Shaving","Forearm","Elbow","Shirt"} do
+		for _,p in group[key] do assert(lifted[p]==p.CFrame,"glance changed "..key) end
+	end
+	sample(1.873,1,1,1)
+	for _,p in parts do assert(stop[p]==p.CFrame,"a flash overrode the warning") end
+	-- The cast can land at any phase. In particular, a half turn at
+	-- full reach used to put the brim of the cap through the saw.
+	for i=0,12 do
+		for _,notice in {.35,.55,.65,.8,1} do
+			sample(2.68*i/12,1,0,notice)
+			if notice==1 then
+				local sight=(rack.SawBlade.CFrame.Position-root.Face.CFrame.Position).Unit
+				assert(root.Face.CFrame.ZVector:Dot(sight)>.77,"glance drifted off the saw during the cut")
+			end
+		end
+	end
+	sample(1.873,1,0,0)
+	for _,p in parts do assert(lifted[p]==p.CFrame,"glance did not release") end
 	do
 		local oldX=x0
 		-- At 33,063 studs neighboring floats are 1/256 stud apart.

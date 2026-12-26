@@ -101,7 +101,18 @@ function Watch.start(run: RunService, world: Workspace, details: {[string]: Mode
 		return localPos.Z < -2 and (c.here-rig.anchor.CFrame.Position).Magnitude <= Watch.range
 	end
 	local function atBench(c: any): boolean
-		return (c.here-c.center-walk.stops[#walk.stops]).Magnitude <= 5.7
+		local seal = c.center + walk.stops[#walk.stops]
+		local delta = c.here-seal
+		if delta.Magnitude <= 5.7 then return true end
+		-- The seal is a viewing spot, several steps short of the tool.
+		-- Let the player walk along the front edge, never behind the rack.
+		if delta.Magnitude > 10 or math.abs(delta.Y)>5.7 then return false end
+		local shop = c.home:FindFirstChild("CampCarpenter")
+		local bench = shop and shop:FindFirstChild("Bench")
+		if not bench or not bench:IsA("BasePart") then return false end
+		local position = bench.CFrame:PointToObjectSpace(c.here)
+		return math.abs(position.X)<=bench.Size.X/2 and position.Z>=bench.Size.Z/2
+			and position.Z<=bench.CFrame:PointToObjectSpace(seal).Z
 	end
 	local function atMerlin(c: any): boolean
 		local p = c.merlin

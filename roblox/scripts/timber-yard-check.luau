@@ -45,7 +45,7 @@ local function bounds(part)
 end
 
 services.GuiService = { ReducedMotionEnabled = false }
-for _, name in { "TimberWork", "TimberCraft" } do
+for _, name in { "TimberWork", "TimberCraft", "RowanWaymarks" } do
 	local file = "roblox/src/client/" .. name .. ".luau"
 	modules[name] = luau.load(fs.readFile(file), { debugName = file, environment = env })()
 end
@@ -259,6 +259,46 @@ sync(false)
 step(1)
 assert(span() < .001,"waiting or foreign work moved the plane")
 local rough=actor().Stave1.Color
+do
+	local worker=actor()
+	local function glance()
+		return worker.Face.CFrame.ZVector:Dot(feet.XVector)
+	end
+	local function cast()
+		return modules.RowanWaymarks.reveal(worker,worker.SawBlade)
+	end
+	local rest=worker.Runner.CFrame
+	local light=cast()
+	assert(glance()<0)
+	step(1)
+	assert(glance()<.1,"Instant turn")
+	step(9)
+	assert(glance()>.89 and worker.Runner.CFrame==rest,"The resting carpenter ignored True Sight or began work")
+	step(30)
+	assert(glance()<0,"Waiting for the player left the head turned")
+	light:Destroy()
+	step(1)
+	local again=cast()
+	step(9)
+	assert(glance()>.89)
+	again:Destroy()
+	step(1)
+	assert(glance()>.5,"Snapped back on early close")
+	step(12)
+	assert(glance()<0)
+	services.GuiService.ReducedMotionEnabled=true
+	local quiet=cast()
+	step(1)
+	local before=worker.Face.CFrame
+	step(10)
+	assert(before==worker.Face.CFrame and glance()<0)
+	services.GuiService.ReducedMotionEnabled=false
+	step(10)
+	assert(glance()<0,"Replayed a suppressed reaction")
+	quiet:Destroy()
+	step(1)
+	print("PASS  carpenter spots the private spell once, settles, releases early and respects reduced motion")
+end
 sync(true,"away")
 step(10)
 assert(actor().Stave1.Color~=rough and actor().Stave2.Color==rough)

@@ -1,6 +1,6 @@
 --!strict
 -- The west timber yard. An owner-only carving, driven entirely by a
--- supplied clock and two blends. No service, listener, prompt or order.
+-- supplied clock and pose blends. No service, listener, prompt or order.
 local Timber = {}
 local cf, v, turn, rgb = CFrame.new, Vector3.new, CFrame.Angles, Color3.fromRGB
 local ball, cylinder = Enum.PartType.Ball, Enum.PartType.Cylinder
@@ -108,6 +108,8 @@ function Timber.build(root: Model,feet: CFrame)
 
 	local coat: {Bit}={}
 	local head: {Bit}={}
+	local brows: {Bit}={}
+	local eyes: {Bit}={}
 	local tool: {Bit}={}
 	local curl: {Bit}={}
 	local function wear(name: string,at: CFrame,size: Vector3,tint: Color3,shape: Enum.PartType?)
@@ -140,9 +142,9 @@ function Timber.build(root: Model,feet: CFrame)
 		face("Ear",cf(s*0.615,-0.031,0.038),v(0.212,0.379,0.244),sun)
 		face("Temple",cf(0.535*s,0.074,0.223)*turn(0.275,0,0),v(0.189,0.659,0.435),ash)
 		face("Eye",cf(s*0.248,0.071,0.628)*turn(0,s*0.41,0),v(0.211,0.12,0.079),cream)
-		face("Iris",cf(s*0.24,0.052,0.656),v(0.128,0.122,0.095),ink)
+		join(eyes,"Iris",cf(s*0.24,0.052,0.656),v(0.128,0.122,0.095),ink,ball)
 		face("Crease",cf(s*0.317,-0.028,0.597)*turn(0,s*0.492,-s*0.118),v(0.168,0.031,0.037),crease)
-		face("Brow",cf(s*0.25,0.209,0.609)*turn(0,s*0.381,s*0.145),v(0.354,0.099,0.113),silver)
+		join(brows,"Brow",cf(s*0.25,0.209,0.609)*turn(0,s*0.381,s*0.145),v(0.354,0.099,0.113),silver,ball)
 		face("Whiskers",cf(s*0.17,-0.281,0.683)*turn(0,s*0.214,-s*0.314),v(0.477,0.185,0.234),silver)
 	end
 	face("Nose",cf(0,-0.077,0.683)*turn(-0.168,0,0),v(0.222,0.322,0.226),sun)
@@ -198,13 +200,16 @@ function Timber.build(root: Model,feet: CFrame)
 	local lastTime: number?=nil
 	local lastEffort: number?=nil
 	local lastAlarm: number?=nil
-	local function pose(clockSeconds: number,effort: number,alarm: number)
+	local lastFocus = 0
+	local function pose(clockSeconds: number,effort: number,alarm: number,notice: number?)
 		local hush=math.clamp(alarm,0,1)
 		local work=math.clamp(effort,0,1)*(1-hush)
+		local focus=math.clamp(notice or 0,0,1)*(1-hush)
 		local t=if hush==1 then 0 else clockSeconds
-		if t==lastTime and work==lastEffort and hush==lastAlarm then return end
+		if t==lastTime and work==lastEffort and hush==lastAlarm and focus==lastFocus then return end
 		local movingTool=work>0 or lastEffort~=0
 		lastTime,lastEffort,lastAlarm=t,work,hush
+		lastFocus=focus
 		local phase=t%2.68
 		local drive=pulse((phase-0.1)/1.106)
 		local reset=pulse((phase-1.481)/0.847)
@@ -227,9 +232,22 @@ function Timber.build(root: Model,feet: CFrame)
 		local hips=cf(0,2.423,-0.807)
 		local chest=hips*turn(0.172+0.132*loading+0.052*hush+0.015*breath,0.145,-0.386*shift)
 		place(coat,feet*chest)
-		local gaze=chest*cf(0,1.805,0.069)
-			*turn(0.112+0.266*hush+0.025*breath,0.463*shift-0.129,0.193*shift)*cf(0,0.633,0.035)
-		place(head,feet*gaze)
+		local neck=chest*cf(0,1.805,0.069)
+			*turn(0.112+0.266*hush+0.025*breath,0.463*shift-0.129,0.193*shift)
+		-- Catch the flash with the eyes first, then turn over the shoulder.
+		-- Pivot at the neck so neither hand leaves the tool during a cut.
+		if focus>0 then
+			local glance=cf(neck.Position)*turn(0,1.515,0)*turn(.325,0,-.05)
+			neck=neck:Lerp(glance,pulse((focus-.14)/.86))
+			-- Draw the chin back over the scarf before the brim sweeps
+			-- past the blade, even at the far end of a full stroke.
+			neck-=v(math.max(0,neck.X-.04)*pulse(focus*2),0,0)
+		end
+		local gaze=feet*(neck*cf(0,0.633,0.035))
+		local alert=pulse(focus*3.5)
+		place(head,gaze)
+		place(eyes,gaze*cf(.027*alert,.009*alert,0))
+		place(brows,gaze*cf(0,.056*alert,0))
 		for _,arm in arms do
 			local joint=chest*arm.root
 			local wrist=base*arm.wrist
